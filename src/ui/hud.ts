@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AircraftEntity } from '../entities/aircraftEntity';
-import { TimeOfDay } from '../input/settings';
+import { TimeOfDay, WeatherMode } from '../input/settings';
 import { FLAPS_LABELS_RU, FlightState } from '../physics/aerodynamics';
 import { getTotalAmmo } from '../physics/ballistics';
 import { Vec3 } from '../physics/math';
@@ -8,6 +8,7 @@ import { DamageDoll } from './damageDoll';
 
 export interface HudCallbacks {
   onToggleTimeOfDay: () => void;
+  onToggleWeather: () => void;
   onCycleQuality: () => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
@@ -27,6 +28,7 @@ export class HudView {
   private readonly radarCtx: CanvasRenderingContext2D;
   private readonly toastEl: HTMLElement;
   private readonly todBtn: HTMLButtonElement;
+  private readonly weatherBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly installBtn: HTMLButtonElement;
 
@@ -48,6 +50,9 @@ export class HudView {
         <div class="quick-icons">
           <button class="icon-pill" id="btn-tod" title="Время суток">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>
+          </button>
+          <button class="icon-pill" id="btn-weather" title="Погода">
+            <svg viewBox="0 0 24 24"><path d="M18 17H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 10a3.5 3.5 0 0 1 1 7z"/></svg>
           </button>
           <button class="icon-pill" id="btn-quality" title="Качество графики">
             <svg viewBox="0 0 24 24"><path d="M4 17l6-6 4 4 6-8"/><path d="M16 7h4v4"/></svg>
@@ -96,12 +101,14 @@ export class HudView {
     this.radarCanvas = this.root.querySelector('.mini-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
     this.todBtn = this.root.querySelector('#btn-tod')!;
+    this.weatherBtn = this.root.querySelector('#btn-weather')!;
     this.muteBtn = this.root.querySelector('#btn-mute')!;
     this.installBtn = this.root.querySelector('#btn-install-hud')!;
 
     this.damageDoll = new DamageDoll(this.root);
 
     this.todBtn.addEventListener('click', callbacks.onToggleTimeOfDay);
+    this.weatherBtn.addEventListener('click', callbacks.onToggleWeather);
     this.root.querySelector('#btn-quality')!.addEventListener('click', callbacks.onCycleQuality);
     this.muteBtn.addEventListener('click', callbacks.onToggleMute);
     this.root.querySelector('#btn-respawn')!.addEventListener('click', callbacks.onRespawn);
@@ -122,12 +129,28 @@ export class HudView {
   }
 
   public setTimeOfDayIcon(mode: TimeOfDay): void {
-    if (mode === 'day') {
+    if (mode === 'cycle') {
+      this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
+    } else if (mode === 'day') {
       this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>`;
-    } else if (mode === 'sunset') {
+    } else if (mode === 'dawn' || mode === 'sunset') {
       this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="3" x2="12" y2="9"/><line x1="4.2" y1="10.2" x2="5.6" y2="11.6"/><line x1="19.8" y1="10.2" x2="18.4" y2="11.6"/><line x1="2" y1="18" x2="22" y2="18"/></svg>`;
     } else {
       this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`;
+    }
+  }
+
+  public setWeatherIcon(mode: WeatherMode): void {
+    if (mode === 'auto') {
+      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>`;
+    } else if (mode === 'clear') {
+      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/></svg>`;
+    } else if (mode === 'cloudy') {
+      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 17H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 10a3.5 3.5 0 0 1 1 7z"/></svg>`;
+    } else if (mode === 'rain') {
+      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 14H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 1 7z"/><path d="M8 17l-1 3m5-3l-1 3m5-3l-1 3"/></svg>`;
+    } else {
+      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 14H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 1 7z"/><path d="M13 14l-2 4h3l-2 4"/></svg>`;
     }
   }
 

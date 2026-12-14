@@ -191,6 +191,18 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     cab.castShadow = true;
     tr.add(cab);
     group.add(tr);
+
+    const tz = -40 + t * 55;
+    colliders.addBox({
+      id: `fuel_truck_${t}`,
+      minX: 68 - 2.3,
+      maxX: 68 + 2.3,
+      minY: y,
+      maxY: y + 2.8,
+      minZ: tz - 5.8,
+      maxZ: tz + 4.0,
+      kind: 'building',
+    });
   }
 
   scene.add(group);

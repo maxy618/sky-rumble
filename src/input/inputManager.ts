@@ -10,8 +10,15 @@ export interface InputActions {
   freeLook: boolean;
   freeLookYawDelta: number;
   freeLookPitchDelta: number;
+  /** Positive = RIGHT, Negative = LEFT */
   aimYawDelta: number;
+  /** Positive = UP, Negative = DOWN */
   aimPitchDelta: number;
+  usingCursorScreenAim: boolean;
+  cursorNdcX: number;
+  cursorNdcY: number;
+  hasCursorPos: boolean;
+  altCursorMode: boolean;
   brake: number;
   toggleGearPressed: boolean;
   cycleFlapsPressed: boolean;
@@ -31,14 +38,16 @@ export class InputManager {
   public touchRoll = 0;
   public pointerLocked = false;
   public isFlightActive = false;
+  public altCursorMode = false;
 
   private aimDeltaX = 0;
   private aimDeltaY = 0;
   private freeLookDeltaX = 0;
   private freeLookDeltaY = 0;
-  private draggingFallback = false;
-  private lastPointerX = 0;
-  private lastPointerY = 0;
+
+  private cursorNdcX = 0;
+  private cursorNdcY = 0;
+  private hasCursorPos = false;
 
   private toggleGearQueued = false;
   private cycleFlapsQueued = false;
@@ -57,6 +66,25 @@ export class InputManager {
 
   public updateSettings(settings: GameSettings): void {
     this.settings = settings;
+    this.syncCursorStyle();
+  }
+
+  public setFlightActive(active: boolean): void {
+    this.isFlightActive = active;
+    if (!active) {
+      this.altCursorMode = false;
+      this.mouseFiring = false;
+      this.releasePointerLock();
+    }
+    this.syncCursorStyle();
+  }
+
+  public syncCursorStyle(): void {
+    if (!this.isFlightActive || this.isTouchDevice() || this.altCursorMode) {
+      this.canvas.style.cursor = 'auto';
+    } else {
+      this.canvas.style.cursor = 'none';
+    }
   }
 
   public isTouchDevice(): boolean {
@@ -66,16 +94,16 @@ export class InputManager {
   }
 
   public requestPointerLockSafe(): void {
-    if (this.isTouchDevice()) return;
+    if (this.isTouchDevice() || this.altCursorMode || !this.isFlightActive) return;
     try {
       const maybePromise = this.canvas.requestPointerLock?.() as unknown as Promise<void> | undefined;
       if (maybePromise && typeof maybePromise.catch === 'function') {
         maybePromise.catch(() => {
-          // Embedded/sandboxed documents disallow pointer lock; drag-aim fallback handles this cleanly
+          // Embedded/sandboxed documents disallow pointer lock; circle-first cursor aim handles this cleanly
         });
       }
     } catch {
-      // Fallback drag aim still works seamlessly
+      // Fallback cursor aim handles this seamlessly
     }
   }
 
@@ -113,6 +141,19 @@ export class InputManager {
 
     window.addEventListener('keydown', (e) => {
       notifyGesture();
+
+      // Hold Alt to temporarily free OS cursor in flight; release Alt to return!
+      if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.isFlightActive && !this.isTouchDevice()) {
+        e.preventDefault();
+        if (!this.altCursorMode) {
+          this.altCursorMode = true;
+          this.mouseFiring = false;
+          this.releasePointerLock();
+          this.syncCursorStyle();
+        }
+        return;
+      }
+
       if (e.repeat) return;
       this.keys.add(e.code);
 
@@ -125,69 +166,69 @@ export class InputManager {
     });
 
     window.addEventListener('keyup', (e) => {
+      if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.altCursorMode) {
+        e.preventDefault();
+        this.altCursorMode = false;
+        this.syncCursorStyle();
+        if (this.isFlightActive && !this.isTouchDevice()) {
+          this.requestPointerLockSafe();
+        }
+      }
       this.keys.delete(e.code);
     });
 
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.mouseFiring = false;
+      this.altCursorMode = false;
+      this.syncCursorStyle();
     });
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
+      this.syncCursorStyle();
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
       notifyGesture();
-      if (!this.isFlightActive || this.isTouchDevice()) return;
+      if (!this.isFlightActive || this.isTouchDevice() || this.altCursorMode) return;
       if (e.button === 0) {
         this.mouseFiring = true;
         if (!this.pointerLocked) {
           this.requestPointerLockSafe();
         }
-      } else if (e.button === 2) {
-        this.draggingFallback = true;
       }
-      this.lastPointerX = e.clientX;
-      this.lastPointerY = e.clientY;
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseFiring = false;
-      if (e.button === 2) this.draggingFallback = false;
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('mousemove', (e) => {
       if (!this.isFlightActive || this.isTouchDevice()) return;
-      let dx = 0;
-      let dy = 0;
-      if (this.pointerLocked) {
-        dx = e.movementX;
-        dy = e.movementY;
-      } else if (this.draggingFallback || e.buttons === 0) {
-        // Gentle fallback tracking when pointer lock isn't active
-        dx = e.clientX - this.lastPointerX;
-        dy = e.clientY - this.lastPointerY;
-        this.lastPointerX = e.clientX;
-        this.lastPointerY = e.clientY;
-        if (Math.abs(dx) > 120 || Math.abs(dy) > 120) {
-          dx = 0;
-          dy = 0;
-        }
+
+      // Track live screen NDC on every move (even while LMB is held!) for unlocked cursor aim
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        this.cursorNdcX = clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -0.96, 0.96);
+        this.cursorNdcY = clamp(-(((e.clientY - rect.top) / rect.height) * 2 - 1), -0.92, 0.92);
+        this.hasCursorPos = true;
       }
 
+      if (this.altCursorMode) return;
+
       if (this.keys.has(this.settings.keybinds.freeLook)) {
-        this.freeLookDeltaX += dx;
-        this.freeLookDeltaY += dy;
-      } else {
-        this.aimDeltaX += dx;
-        this.aimDeltaY += dy;
+        this.freeLookDeltaX += e.movementX || 0;
+        this.freeLookDeltaY += e.movementY || 0;
+      } else if (this.pointerLocked) {
+        this.aimDeltaX += e.movementX;
+        this.aimDeltaY += e.movementY;
       }
     });
 
-    // Crisp ~10% mouse wheel throttle control (easy to hit 40%, 100%, WEP, or 0%)
+    // Crisp ~10% mouse wheel throttle control (0% -> 100% -> WEP)
     this.canvas.addEventListener(
       'wheel',
       (e) => {
@@ -195,7 +236,6 @@ export class InputManager {
         if (!this.isFlightActive) return;
         e.preventDefault();
         const dir = e.deltaY < 0 ? 1 : -1;
-        // Snap smoothly in 10% increments (110% = WEP)
         const nextPct = Math.round(this.throttle * 10) * 10 + dir * 10;
         this.throttle = clamp(nextPct / 100, 0, 1.1);
       },
@@ -206,7 +246,6 @@ export class InputManager {
   public sample(dt: number): InputActions {
     const kb = this.settings.keybinds;
 
-    // Continuous keyboard throttle (Shift / Ctrl)
     if (this.keys.has(kb.throttleUp)) {
       this.throttle = clamp(this.throttle + 0.55 * dt, 0, 1.1);
     }
@@ -220,18 +259,24 @@ export class InputManager {
 
     const sens = 0.0024 * this.settings.mouseSensitivity;
     const ySign = this.settings.invertMouseY ? 1 : -1;
+    const useScreenCursor = !this.pointerLocked && !this.isTouchDevice() && !this.altCursorMode;
 
     const actions: InputActions = {
       roll: clamp(rollKey + this.touchRoll, -1, 1),
       pitch: pitchKey,
       yaw: yawKey,
       throttle: this.throttle,
-      firing: this.mouseFiring || this.touchFiring,
+      firing: (this.mouseFiring || this.touchFiring) && !this.altCursorMode,
       freeLook: this.keys.has(kb.freeLook),
       freeLookYawDelta: this.freeLookDeltaX * 0.004,
       freeLookPitchDelta: this.freeLookDeltaY * 0.004,
       aimYawDelta: this.aimDeltaX * sens,
       aimPitchDelta: this.aimDeltaY * sens * ySign,
+      usingCursorScreenAim: useScreenCursor,
+      cursorNdcX: this.cursorNdcX,
+      cursorNdcY: this.cursorNdcY,
+      hasCursorPos: this.hasCursorPos,
+      altCursorMode: this.altCursorMode,
       brake: this.keys.has(kb.brake) ? 1 : 0,
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,

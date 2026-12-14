@@ -48,6 +48,7 @@ export interface WorldHitQuery {
 }
 
 export interface FiredShotAudioEvent {
+  gunIndex: number;
   weapon: WeaponSpec;
   worldPos: Vec3;
   pan: number;
@@ -108,7 +109,8 @@ export class BallisticsSystem {
     const audioEvents: FiredShotAudioEvent[] = [];
     const fwd = qRotateVec(flight.quat, { x: 0, y: 0, z: -1 });
 
-    for (const gun of guns) {
+    for (let gunIdx = 0; gunIdx < guns.length; gunIdx++) {
+      const gun = guns[gunIdx];
       gun.cooldownSec -= dt;
       if (!triggerHeld || gun.ammo <= 0 || damage.parts[gun.attachedTo].detached) {
         gun.cooldownSec = Math.max(0, gun.cooldownSec);
@@ -144,6 +146,7 @@ export class BallisticsSystem {
         );
 
         audioEvents.push({
+          gunIndex: gunIdx,
           weapon: gun.weapon,
           worldPos: muzzleWorld,
           pan: gun.pan,

@@ -1,4 +1,5 @@
-export type TimeOfDay = 'day' | 'sunset' | 'dusk';
+export type TimeOfDay = 'cycle' | 'dawn' | 'day' | 'sunset' | 'night';
+export type WeatherMode = 'auto' | 'clear' | 'cloudy' | 'rain' | 'storm';
 export type QualityPreset = 'low' | 'medium' | 'high';
 export type TouchMode = 'auto' | 'on' | 'off';
 
@@ -21,6 +22,8 @@ export interface Keybinds {
 
 export interface GameSettings {
   timeOfDay: TimeOfDay;
+  customHour: number;
+  weather: WeatherMode;
   quality: QualityPreset;
   sfxVolume: number;
   musicVolume: number;
@@ -65,7 +68,7 @@ export const KEYBIND_LABELS_RU: Record<keyof Keybinds, string> = {
   respawn: 'Возрождение на ВПП',
 };
 
-const STORAGE_KEY = 'sky_rumble_settings_v1';
+const STORAGE_KEY = 'sky_rumble_settings_v2';
 
 function detectDefaultQuality(): QualityPreset {
   if (typeof window === 'undefined') return 'medium';
@@ -75,7 +78,9 @@ function detectDefaultQuality(): QualityPreset {
 
 export function loadSettings(): GameSettings {
   const defaults: GameSettings = {
-    timeOfDay: 'day',
+    timeOfDay: 'cycle',
+    customHour: 10.5,
+    weather: 'auto',
     quality: detectDefaultQuality(),
     sfxVolume: 0.78,
     musicVolume: 0.34,
@@ -86,12 +91,25 @@ export function loadSettings(): GameSettings {
     keybinds: { ...DEFAULT_KEYBINDS },
   };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('sky_rumble_settings_v1');
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    const parsed = JSON.parse(raw) as Omit<Partial<GameSettings>, 'timeOfDay'> & { timeOfDay?: string };
+    let tod: TimeOfDay = defaults.timeOfDay;
+    if (parsed.timeOfDay === 'dusk') tod = 'night';
+    else if (
+      parsed.timeOfDay === 'cycle' ||
+      parsed.timeOfDay === 'dawn' ||
+      parsed.timeOfDay === 'day' ||
+      parsed.timeOfDay === 'sunset' ||
+      parsed.timeOfDay === 'night'
+    ) {
+      tod = parsed.timeOfDay;
+    }
+
     return {
       ...defaults,
       ...parsed,
+      timeOfDay: tod,
       keybinds: {
         ...DEFAULT_KEYBINDS,
         ...(parsed.keybinds ?? {}),

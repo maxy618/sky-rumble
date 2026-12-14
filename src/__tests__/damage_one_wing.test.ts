@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
 import { createFlightState, stepFlightPhysics } from '../physics/aerodynamics';
 import { createGunRuntimes } from '../physics/ballistics';
-import { applyPartDamage, computeCurrentMassKg, createDamageState } from '../physics/damage';
+import { applyPartDamage, computeCurrentMassKg, createDamageState, triggerFullBreakup } from '../physics/damage';
 
 const openSky = (_x: number, _z: number) => ({ height: 0, onRunway: false });
 
@@ -83,5 +83,17 @@ describe('One-Wing Structural Damage & Asymmetric Flight', () => {
     expect(highSpeed.rollRate).toBeLessThan(1.5);
     expect(highSpeed.altLoss).toBeLessThan(120);
     expect(lowSpeed.stalling || lowSpeed.rollRate > highSpeed.rollRate).toBe(true);
+  });
+
+  it('breaks apart into all remaining structural pieces on fatal crash', () => {
+    const flight = createFlightState('crash', { x: 0, y: 50, z: 0 }, 0, 75, false);
+    const damage = createDamageState(spec);
+    const evs = triggerFullBreakup('crash', spec, damage, flight.pos, flight.quat, flight.vel, 'collision');
+    expect(damage.destroyed).toBe(true);
+    expect(damage.parts.wing_l.detached).toBe(true);
+    expect(damage.parts.wing_r.detached).toBe(true);
+    expect(damage.parts.tail_v.detached).toBe(true);
+    expect(damage.parts.propeller.detached).toBe(true);
+    expect(evs.length).toBe(8);
   });
 });

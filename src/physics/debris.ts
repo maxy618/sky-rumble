@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ColliderWorld } from '../world/colliderWorld';
 import { Vec3 } from './math';
 
 export interface DebrisPiece {
@@ -67,6 +68,7 @@ export class DebrisSystem {
     dt: number,
     getTerrainHeight: (x: number, z: number) => number,
     onWaterSplash?: (x: number, z: number) => void,
+    colliders?: ColliderWorld,
   ): void {
     for (let i = this.pieces.length - 1; i >= 0; i--) {
       const p = this.pieces[i];
@@ -92,6 +94,25 @@ export class DebrisSystem {
       p.mesh.rotation.z += rz;
       p.angVel.multiplyScalar(Math.max(0, 1 - 0.25 * dt));
 
+      if (colliders) {
+        const hit = colliders.queryPointCollisionDetailed(
+          { x: p.mesh.position.x, y: p.mesh.position.y, z: p.mesh.position.z },
+          0.55,
+        );
+        if (hit && hit.collider.kind !== 'balloon') {
+          p.mesh.position.x += hit.pushOut.x;
+          p.mesh.position.y += hit.pushOut.y;
+          p.mesh.position.z += hit.pushOut.z;
+          const vn = p.vel.x * hit.normal.x + p.vel.y * hit.normal.y + p.vel.z * hit.normal.z;
+          if (vn < 0) {
+            p.vel.x -= 1.25 * vn * hit.normal.x;
+            p.vel.y -= 1.25 * vn * hit.normal.y;
+            p.vel.z -= 1.25 * vn * hit.normal.z;
+          }
+          p.vel.multiplyScalar(0.55);
+        }
+      }
+
       const groundY = getTerrainHeight(p.mesh.position.x, p.mesh.position.z);
       if (groundY <= 0.05 && p.mesh.position.y <= 0.1) {
         if (!p.splashed) {
@@ -105,17 +126,23 @@ export class DebrisSystem {
         if (p.mesh.position.y < -3.0) {
           p.settled = true;
         }
-      } else if (p.mesh.position.y <= groundY + 0.35) {
-        p.mesh.position.y = groundY + 0.35;
-        if (Math.abs(p.vel.y) > 2.2) {
-          p.vel.y = -p.vel.y * 0.28;
-          p.vel.x *= 0.65;
-          p.vel.z *= 0.65;
-          p.angVel.multiplyScalar(0.6);
+      } else if (p.mesh.position.y <= groundY + 0.36) {
+        p.mesh.position.y = groundY + 0.36;
+        // High ground sliding friction so broken wings/parts decelerate realistically instead of skating
+        const groundFriction = Math.exp(-5.5 * dt);
+        p.vel.x *= groundFriction;
+        p.vel.z *= groundFriction;
+        p.angVel.multiplyScalar(Math.exp(-4.0 * dt));
+
+        if (Math.abs(p.vel.y) > 2.4) {
+          p.vel.y = -p.vel.y * 0.18;
         } else {
-          p.vel.set(0, 0, 0);
-          p.angVel.set(0, 0, 0);
-          p.settled = true;
+          p.vel.y = 0;
+          if (Math.hypot(p.vel.x, p.vel.z) < 0.8) {
+            p.vel.set(0, 0, 0);
+            p.angVel.set(0, 0, 0);
+            p.settled = true;
+          }
         }
       }
     }

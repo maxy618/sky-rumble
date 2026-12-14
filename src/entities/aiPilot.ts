@@ -5,6 +5,7 @@ import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
 import { DebrisSystem } from '../physics/debris';
 import { WarThunderInstructor } from '../physics/instructor';
 import { Vec3, clamp, v3DistSq, v3Norm, v3Sub } from '../physics/math';
+import { APRON_SURFACE_Y } from '../world/islandTerrain';
 import { AircraftEntity } from './aircraftEntity';
 
 export interface AiSlot {
@@ -46,7 +47,7 @@ export class AiFleetManager {
         spec,
         LIVERIES[s.liv],
         this.templateScene,
-        { x: s.x, y: 11.4, z: s.z },
+        { x: s.x, y: APRON_SURFACE_Y + 1.15, z: s.z },
         s.yaw,
         0,
         true,

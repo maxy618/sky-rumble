@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createToyMaterial } from '../render/toonPbrMaterial';
 import { ColliderWorld } from './colliderWorld';
-import { getTerrainHeight } from './islandTerrain';
+import { getVisualTerrainHeight } from './islandTerrain';
 
 export interface TownAndHarborRuntime {
   update: (dt: number, nightFactor: number) => void;
@@ -46,7 +46,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       if (gx === 5 && gz >= 2 && gz <= 4) continue;
       const hx = -720 + gx * 36 + Math.sin(gx * 3.1 + gz) * 5;
       const hz = -660 + gz * 44 + Math.cos(gz * 2.7 + gx) * 5;
-      const hy = getTerrainHeight(hx, hz);
+      const hy = getVisualTerrainHeight(hx, hz);
       if (hy < 6) continue;
 
       const w = 13 + ((gx * 7 + gz * 13) % 7);
@@ -54,9 +54,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       const h = 10 + ((gx * 3 + gz * 9) % 14);
       const rotY = ((gx + gz) % 4) * (Math.PI / 2) * 0.2;
 
-      dummy.position.set(hx, hy + h * 0.5, hz);
+      dummy.position.set(hx, hy + (h - 2.5) * 0.5, hz);
       dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, h, d);
+      dummy.scale.set(w, h + 2.5, d);
       dummy.updateMatrix();
       walls.setMatrixAt(idx, dummy.matrix);
       walls.setColorAt(idx, c.setHex(wallPalette[(gx + gz) % wallPalette.length]));
@@ -98,9 +98,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   // Town Clock Tower landmark
   const ctX = -525;
   const ctZ = -480;
-  const ctY = getTerrainHeight(ctX, ctZ);
-  const ctBody = new THREE.Mesh(new THREE.BoxGeometry(14, 42, 14), createToyMaterial({ color: 0xf7e7ce }));
-  ctBody.position.set(ctX, ctY + 21, ctZ);
+  const ctY = getVisualTerrainHeight(ctX, ctZ);
+  const ctBody = new THREE.Mesh(new THREE.BoxGeometry(14, 44, 14), createToyMaterial({ color: 0xf7e7ce }));
+  ctBody.position.set(ctX, ctY + 20, ctZ);
   ctBody.castShadow = true;
   group.add(ctBody);
   const ctSpire = new THREE.Mesh(new THREE.ConeGeometry(11, 18, 4), createToyMaterial({ color: 0x2d7bd6 }));
@@ -141,6 +141,16 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     cont.position.set(cx, 6.8, cz);
     cont.castShadow = true;
     group.add(cont);
+    colliders.addBox({
+      id: `harbor_container_${k}`,
+      minX: cx - 7.0,
+      maxX: cx + 7.0,
+      minY: 3.3,
+      maxY: 10.3,
+      minZ: cz - 3.5,
+      maxZ: cz + 3.5,
+      kind: 'building',
+    });
   }
 
   // Harbor Crane
@@ -153,11 +163,31 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   craneArm.position.set(-152, 36, -690);
   craneArm.castShadow = true;
   group.add(craneArm);
+  colliders.addBox({
+    id: 'harbor_crane_tower',
+    minX: -168,
+    maxX: -162,
+    minY: 1,
+    maxY: 37,
+    minZ: -693,
+    maxZ: -687,
+    kind: 'building',
+  });
+  colliders.addBox({
+    id: 'harbor_crane_arm',
+    minX: -170,
+    maxX: -134,
+    minY: 34,
+    maxY: 38.5,
+    minZ: -692.5,
+    maxZ: -687.5,
+    kind: 'building',
+  });
 
   // 3. Red-and-White Striped Lighthouse with Rotating Volumetric Beam!
   const lhX = 460;
   const lhZ = -1020;
-  const lhY = getTerrainHeight(lhX, lhZ);
+  const lhY = getVisualTerrainHeight(lhX, lhZ);
   for (let s = 0; s < 5; s++) {
     const stripe = new THREE.Mesh(
       new THREE.CylinderGeometry(6.8 - s * 0.65, 7.45 - s * 0.65, 10, 14),
@@ -334,10 +364,10 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     [-790, 510],
     [-590, 560],
   ];
-  for (const [wx, wz] of wmCoords) {
-    const wy = getTerrainHeight(wx, wz);
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.2, 26, 10), createToyMaterial({ color: 0xf9f6ee }));
-    tower.position.set(wx, wy + 13, wz);
+  wmCoords.forEach(([wx, wz], wmIdx) => {
+    const wy = getVisualTerrainHeight(wx, wz);
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.4, 29, 10), createToyMaterial({ color: 0xf9f6ee }));
+    tower.position.set(wx, wy + 11.5, wz);
     tower.castShadow = true;
     group.add(tower);
 
@@ -356,7 +386,18 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     }
     group.add(blades);
     windmillBlades.push(blades);
-  }
+
+    colliders.addBox({
+      id: `windmill_${wmIdx}`,
+      minX: wx - 5.5,
+      maxX: wx + 5.5,
+      minY: wy - 2.0,
+      maxY: wy + 31.0,
+      minZ: wz - 5.5,
+      maxZ: wz + 5.5,
+      kind: 'building',
+    });
+  });
 
   scene.add(group);
 

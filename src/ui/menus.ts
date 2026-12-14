@@ -6,14 +6,24 @@ import {
   QualityPreset,
   TimeOfDay,
   TouchMode,
+  WeatherMode,
   formatKeyCode,
 } from '../input/settings';
+import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
+
+function formatHourLabel(hour: number): string {
+  const hNorm = ((hour % 24) + 24) % 24;
+  const hh = Math.floor(hNorm);
+  const mm = Math.floor((hNorm - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
 
 export interface MenuCallbacks {
   onStartFlight: () => void;
   onResumeFlight: () => void;
   onRespawn: () => void;
   onSettingsChanged: (settings: GameSettings) => void;
+  onHourScrub: (hour: number) => void;
   onInstallPwa: () => void;
   onApplyPwaUpdate: () => void;
 }
@@ -49,7 +59,10 @@ export class MenusView {
           <button class="fly-btn" id="btn-fly">В ПОЛЁТ</button>
           <div class="title-sub-icons">
             <button class="icon-pill icon-pill-lg" id="btn-title-tod" title="Время суток">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </button>
+            <button class="icon-pill icon-pill-lg" id="btn-title-weather" title="Погода">
+              <svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>
             </button>
             <button class="icon-pill icon-pill-lg" id="btn-title-settings" title="Настройки и управление">
               <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
@@ -73,9 +86,27 @@ export class MenusView {
             <div class="set-row">
               <span>Время суток</span>
               <div class="seg-group" id="seg-tod">
+                <button data-val="cycle">Цикл</button>
+                <button data-val="dawn">Утро</button>
                 <button data-val="day">День</button>
                 <button data-val="sunset">Закат</button>
-                <button data-val="dusk">Вечер</button>
+                <button data-val="night">Ночь</button>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <span>Часы (<span id="lbl-hour">10:30</span>)</span>
+              <input type="range" id="rng-hour" min="0" max="239" />
+            </div>
+
+            <div class="set-row">
+              <span>Погода</span>
+              <div class="seg-group" id="seg-weather">
+                <button data-val="auto">Авто</button>
+                <button data-val="clear">Ясно</button>
+                <button data-val="cloudy">Облачно</button>
+                <button data-val="rain">Дождь</button>
+                <button data-val="storm">Гроза</button>
               </div>
             </div>
 
@@ -126,7 +157,7 @@ export class MenusView {
                 <button class="text-link" id="btn-reset-keys">Сброс</button>
               </div>
               <div class="keybinds-grid" id="keybinds-grid"></div>
-              <div class="keybinds-hint">Газ: Колёсико мыши (~10% шаг до WEP) · Огонь: ЛКМ</div>
+              <div class="keybinds-hint">Газ: Колёсико мыши (~10% шаг до WEP) · Огонь: ЛКМ · Курсор: удерж. Alt</div>
             </div>
           </div>
 
@@ -164,9 +195,17 @@ export class MenusView {
     });
 
     this.root.querySelector('#btn-title-tod')!.addEventListener('click', () => {
-      const order: TimeOfDay[] = ['day', 'sunset', 'dusk'];
+      const order: TimeOfDay[] = ['cycle', 'dawn', 'day', 'sunset', 'night'];
       const next = order[(order.indexOf(this.settings.timeOfDay) + 1) % order.length];
       this.settings.timeOfDay = next;
+      this.syncInputs();
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+
+    this.root.querySelector('#btn-title-weather')!.addEventListener('click', () => {
+      const order: WeatherMode[] = ['auto', 'clear', 'cloudy', 'rain', 'storm'];
+      const next = order[(order.indexOf(this.settings.weather) + 1) % order.length];
+      this.settings.weather = next;
       this.syncInputs();
       this.callbacks.onSettingsChanged(this.settings);
     });
@@ -193,8 +232,17 @@ export class MenusView {
     };
 
     bindSeg<TimeOfDay>('#seg-tod', (v) => (this.settings.timeOfDay = v));
+    bindSeg<WeatherMode>('#seg-weather', (v) => (this.settings.weather = v));
     bindSeg<QualityPreset>('#seg-qual', (v) => (this.settings.quality = v));
     bindSeg<TouchMode>('#seg-touch', (v) => (this.settings.touchMode = v));
+
+    this.root.querySelector('#rng-hour')!.addEventListener('input', (e) => {
+      const h = Number((e.target as HTMLInputElement).value) / 10;
+      this.settings.customHour = h;
+      this.settings.timeOfDay = 'cycle';
+      this.syncInputs();
+      this.callbacks.onHourScrub(h);
+    });
 
     this.root.querySelector('#rng-sfx')!.addEventListener('input', (e) => {
       this.settings.sfxVolume = Number((e.target as HTMLInputElement).value) / 100;
@@ -270,6 +318,14 @@ export class MenusView {
     this.syncInputs();
   }
 
+  public setClockHour(hour: number): void {
+    const hNorm = ((hour % 24) + 24) % 24;
+    const rng = this.root.querySelector('#rng-hour') as HTMLInputElement | null;
+    const lbl = this.root.querySelector('#lbl-hour');
+    if (rng) rng.value = String(Math.round(hNorm * 10));
+    if (lbl) lbl.textContent = formatHourLabel(hNorm);
+  }
+
   private syncInputs(): void {
     const syncSeg = (selector: string, val: string) => {
       this.root.querySelectorAll(`${selector} button`).forEach((b) => {
@@ -277,8 +333,15 @@ export class MenusView {
       });
     };
     syncSeg('#seg-tod', this.settings.timeOfDay);
+    syncSeg('#seg-weather', this.settings.weather);
     syncSeg('#seg-qual', this.settings.quality);
     syncSeg('#seg-touch', this.settings.touchMode);
+
+    const displayHour =
+      this.settings.timeOfDay === 'cycle'
+        ? this.settings.customHour
+        : TIME_PRESET_HOURS[this.settings.timeOfDay];
+    this.setClockHour(displayHour);
 
     (this.root.querySelector('#rng-sfx') as HTMLInputElement).value = String(Math.round(this.settings.sfxVolume * 100));
     (this.root.querySelector('#rng-music') as HTMLInputElement).value = String(Math.round(this.settings.musicVolume * 100));

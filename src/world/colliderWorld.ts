@@ -14,6 +14,12 @@ export interface BoxCollider {
   onHit?: () => void;
 }
 
+export interface CollisionHit {
+  collider: BoxCollider;
+  pushOut: Vec3;
+  normal: Vec3;
+}
+
 export class ColliderWorld {
   public readonly boxes: BoxCollider[] = [];
   public readonly dynamicBalloons: Array<{
@@ -32,7 +38,7 @@ export class ColliderWorld {
     this.dynamicBalloons.push({ id, pos, radius, alive: true, onPop });
   }
 
-  public queryPointCollision(pos: Vec3, radius: number): BoxCollider | null {
+  public queryPointCollisionDetailed(pos: Vec3, radius: number): CollisionHit | null {
     for (const b of this.boxes) {
       if (
         pos.x + radius >= b.minX &&
@@ -42,7 +48,33 @@ export class ColliderWorld {
         pos.z + radius >= b.minZ &&
         pos.z - radius <= b.maxZ
       ) {
-        return b;
+        const penNegX = pos.x + radius - b.minX;
+        const penPosX = b.maxX - (pos.x - radius);
+        const penNegY = pos.y + radius - b.minY;
+        const penPosY = b.maxY - (pos.y - radius);
+        const penNegZ = pos.z + radius - b.minZ;
+        const penPosZ = b.maxZ - (pos.z - radius);
+
+        const candidates: Array<{ pen: number; nx: number; ny: number; nz: number }> = [
+          { pen: penNegX, nx: -1, ny: 0, nz: 0 },
+          { pen: penPosX, nx: 1, ny: 0, nz: 0 },
+          { pen: penNegY, nx: 0, ny: -1, nz: 0 },
+          { pen: penPosY, nx: 0, ny: 1, nz: 0 },
+          { pen: penNegZ, nx: 0, ny: 0, nz: -1 },
+          { pen: penPosZ, nx: 0, ny: 0, nz: 1 },
+        ];
+        let best = candidates[0];
+        for (let i = 1; i < candidates.length; i++) {
+          if (candidates[i].pen < best.pen) {
+            best = candidates[i];
+          }
+        }
+        const pushDist = best.pen + 0.02;
+        return {
+          collider: b,
+          pushOut: { x: best.nx * pushDist, y: best.ny * pushDist, z: best.nz * pushDist },
+          normal: { x: best.nx, y: best.ny, z: best.nz },
+        };
       }
     }
     for (const bl of this.dynamicBalloons) {
@@ -51,22 +83,36 @@ export class ColliderWorld {
       const dy = pos.y - bl.pos.y;
       const dz = pos.z - bl.pos.z;
       const rSum = radius + bl.radius;
-      if (dx * dx + dy * dy + dz * dz <= rSum * rSum) {
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq <= rSum * rSum) {
         bl.alive = false;
         bl.onPop();
+        const dist = Math.sqrt(dSq) || 1;
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const nz = dz / dist;
+        const pushDist = Math.max(0, rSum - dist);
         return {
-          id: bl.id,
-          minX: bl.pos.x - bl.radius,
-          maxX: bl.pos.x + bl.radius,
-          minY: bl.pos.y - bl.radius,
-          maxY: bl.pos.y + bl.radius,
-          minZ: bl.pos.z - bl.radius,
-          maxZ: bl.pos.z + bl.radius,
-          kind: 'balloon',
+          collider: {
+            id: bl.id,
+            minX: bl.pos.x - bl.radius,
+            maxX: bl.pos.x + bl.radius,
+            minY: bl.pos.y - bl.radius,
+            maxY: bl.pos.y + bl.radius,
+            minZ: bl.pos.z - bl.radius,
+            maxZ: bl.pos.z + bl.radius,
+            kind: 'balloon',
+          },
+          pushOut: { x: nx * pushDist, y: ny * pushDist, z: nz * pushDist },
+          normal: { x: nx, y: ny, z: nz },
         };
       }
     }
     return null;
+  }
+
+  public queryPointCollision(pos: Vec3, radius: number): BoxCollider | null {
+    return this.queryPointCollisionDetailed(pos, radius)?.collider ?? null;
   }
 
   public querySegmentHit(

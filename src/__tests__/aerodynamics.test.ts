@@ -3,15 +3,42 @@ import { AIRCRAFT_SPECS } from '../data/aircraft';
 import { createFlightState, stepFlightPhysics } from '../physics/aerodynamics';
 import { createDamageState } from '../physics/damage';
 import { WarThunderInstructor } from '../physics/instructor';
+import { qFromYawPitchRoll, qInvRotateVec, qRotateVec } from '../physics/math';
+import { RUNWAY_SURFACE_Y, getVisualTerrainHeight, queryTerrainForPhysics } from '../world/islandTerrain';
 
-const flatGround = (_x: number, _z: number) => ({ height: 10, onRunway: true });
+const runwayGround = (_x: number, _z: number) => ({ height: RUNWAY_SURFACE_Y, onRunway: true });
 const openSky = (_x: number, _z: number) => ({ height: 0, onRunway: false });
 
-describe('I-16 Type 10 Aerodynamics', () => {
+describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
   const spec = AIRCRAFT_SPECS.i16_type10;
 
+  it('rests with tires ON TOP of tarmac without sinking or creeping/sliding when idle', () => {
+    const flight = createFlightState('parked', { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 345 }, 0, 0, true);
+    const damage = createDamageState(spec);
+    const dt = 1 / 120;
+
+    for (let i = 0; i < 120 * 2; i++) {
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0, gearDown: true, flapsStage: 0, brake: 1 },
+        dt,
+        runwayGround,
+      );
+    }
+
+    const mainTireBottom = flight.pos.y + qRotateVec(flight.quat, { x: -1.52, y: -1.46, z: -0.92 }).y;
+    const tailTireBottom = flight.pos.y + qRotateVec(flight.quat, { x: 0, y: -0.45, z: 2.52 }).y;
+
+    expect(mainTireBottom).toBeGreaterThanOrEqual(RUNWAY_SURFACE_Y - 0.04);
+    expect(mainTireBottom).toBeLessThanOrEqual(RUNWAY_SURFACE_Y + 0.06);
+    expect(tailTireBottom).toBeGreaterThanOrEqual(RUNWAY_SURFACE_Y - 0.04);
+    expect(Math.hypot(flight.vel.x, flight.vel.z)).toBeLessThan(0.2);
+  });
+
   it('accelerates down the runway and lifts off cleanly with nose-up pitch', () => {
-    const flight = createFlightState('test', { x: 0, y: 11.4, z: 350 }, 0, 0, true);
+    const flight = createFlightState('test', { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 350 }, 0, 0, true);
     const damage = createDamageState(spec);
     const dt = 1 / 120;
 
@@ -30,13 +57,13 @@ describe('I-16 Type 10 Aerodynamics', () => {
           yaw: 0,
           throttle: 1.0,
           gearDown: true,
-          flapsStage: 2, // Takeoff flaps
+          flapsStage: 2,
           brake: 0,
         },
         dt,
-        flatGround,
+        runwayGround,
       );
-      if (!flight.isOnGround && flight.pos.y > 14) {
+      if (!flight.isOnGround && flight.pos.y > RUNWAY_SURFACE_Y + 4) {
         liftedOff = true;
         liftoffSpeedKmh = flight.iasKmh;
         break;
@@ -48,6 +75,39 @@ describe('I-16 Type 10 Aerodynamics', () => {
     expect(liftoffSpeedKmh).toBeLessThan(185);
   });
 
+  it('has nimble I-16 roll rate and damps lateral sideslip rapidly', () => {
+    const flight = createFlightState('agility', { x: 0, y: 600, z: 0 }, 0, 90, false);
+    const damage = createDamageState(spec);
+    for (let i = 0; i < 60; i++) {
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: 1, pitch: 0, yaw: 0, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    const rollDegPerSec = (Math.abs(flight.angVel.z) * 180) / Math.PI;
+    expect(rollDegPerSec).toBeGreaterThan(95);
+
+    // Inject lateral sideslip and verify keel/fin weathercock damps it cleanly
+    flight.vel.x += 18;
+    for (let i = 0; i < 180; i++) {
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    const vBody = qInvRotateVec(flight.quat, flight.vel);
+    const slipDeg = Math.abs((Math.atan2(vBody.x, Math.max(10, -vBody.z)) * 180) / Math.PI);
+    expect(slipDeg).toBeLessThan(3.5);
+  });
+
   it('reaches realistic sea-level and 3160m top speeds for I-16 Type 10', () => {
     const runCruiseAtAlt = (altM: number) => {
       const flight = createFlightState('cruise', { x: 0, y: altM, z: 0 }, 0, 100, false);
@@ -56,7 +116,6 @@ describe('I-16 Type 10 Aerodynamics', () => {
       const dt = 1 / 120;
 
       for (let i = 0; i < 120 * 22; i++) {
-        // Gentle altitude-hold pitch bias
         const altErr = altM - flight.pos.y;
         inst.aimDir = { x: 0, y: Math.max(-0.15, Math.min(0.15, altErr * 0.008)), z: -1 };
         const cmd = inst.update(flight, spec, damage, { roll: 0, pitch: 0, yaw: 0 });
@@ -91,8 +150,7 @@ describe('I-16 Type 10 Aerodynamics', () => {
   });
 
   it('triggers stall at high AoA and rips wings when diving past Vne (700 km/h)', () => {
-    // 1. Stall test
-    const slowFlight = createFlightState('stall', { x: 0, y: 600, z: 0 }, 0, 29, false); // ~104 km/h
+    const slowFlight = createFlightState('stall', { x: 0, y: 600, z: 0 }, 0, 29, false);
     const slowDmg = createDamageState(spec);
     let stalled = false;
     for (let i = 0; i < 120 * 2; i++) {
@@ -108,8 +166,7 @@ describe('I-16 Type 10 Aerodynamics', () => {
     }
     expect(stalled).toBe(true);
 
-    // 2. Overspeed Vne wing rip test (low-altitude steep dive > 700 km/h IAS)
-    const diveFlight = createFlightState('dive', { x: 0, y: 1200, z: 0 }, 0, 218, false); // ~734 km/h IAS!
+    const diveFlight = createFlightState('dive', { x: 0, y: 1200, z: 0 }, 0, 218, false);
     const diveDmg = createDamageState(spec);
     for (let i = 0; i < 120 * 3; i++) {
       stepFlightPhysics(
@@ -123,5 +180,32 @@ describe('I-16 Type 10 Aerodynamics', () => {
       if (diveDmg.parts.wing_l.detached || diveDmg.parts.wing_r.detached) break;
     }
     expect(diveDmg.parts.wing_l.detached || diveDmg.parts.wing_r.detached).toBe(true);
+  });
+
+  it('never sinks fuselage or canopy underground when crashing inverted onto a sloped hill', () => {
+    const startX = -540;
+    const startZ = 320;
+    const hillY = getVisualTerrainHeight(startX, startZ);
+    const invCrash = createFlightState('invCrash', { x: startX, y: hillY + 4.5, z: startZ }, 0.3, 55, false);
+    invCrash.quat = qFromYawPitchRoll(0.3, -0.22, Math.PI); // inverted dive into sloped hill
+    invCrash.vel = { x: 18, y: -14, z: -42 };
+    const invDmg = createDamageState(spec);
+
+    let minClearance = Infinity;
+    for (let i = 0; i < 120 * 2; i++) {
+      stepFlightPhysics(
+        invCrash,
+        spec,
+        invDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        queryTerrainForPhysics,
+      );
+      const localGround = getVisualTerrainHeight(invCrash.pos.x, invCrash.pos.z);
+      const clearance = invCrash.pos.y - localGround;
+      if (clearance < minClearance) minClearance = clearance;
+      expect(clearance).toBeGreaterThanOrEqual(0.72);
+    }
+    expect(minClearance).toBeGreaterThanOrEqual(0.72);
   });
 });

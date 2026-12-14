@@ -25,8 +25,8 @@ export class VfxSystem {
   private dirVec = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
-    // Glowing ShKAS tracer streaks (blooms warmly!)
-    const tracerGeo = new THREE.CylinderGeometry(0.06, 0.04, 1.0, 5);
+    // Glowing ShKAS tracer streaks (sleek forward bolts, never poking behind muzzle)
+    const tracerGeo = new THREE.CylinderGeometry(0.042, 0.022, 1.0, 5);
     const tracerMat = new THREE.MeshBasicMaterial({
       color: 0xffe47a,
       toneMapped: false,
@@ -79,10 +79,6 @@ export class VfxSystem {
     slot.startScale = startScale;
     slot.endScale = endScale;
     slot.color.setHex(colorHex);
-  }
-
-  public spawnMuzzleFlash(pos: Vec3, vel: Vec3): void {
-    this.spawnPuff(pos, vel, 0xffd266, 0.35, 0.05, 0.06);
   }
 
   public spawnImpactSparks(pos: Vec3): void {
@@ -142,15 +138,17 @@ export class VfxSystem {
   }
 
   public update(dt: number, projectiles: readonly Projectile[]): void {
-    // 1. Update glowing tracers
+    // 1. Update glowing tracers (only draw once clear ahead of gun barrel!)
     let tCount = 0;
     for (const p of projectiles) {
       if (!p.active || !p.isTracer || tCount >= this.maxTracers) continue;
       this.dirVec.set(p.vel.x, p.vel.y, p.vel.z);
       const speed = this.dirVec.length();
       if (speed < 1) continue;
+      const distTraveled = p.ageSec * speed;
+      if (distTraveled < 2.2) continue;
       this.dirVec.divideScalar(speed);
-      const streakLen = Math.min(18, Math.max(4, speed * 0.024));
+      const streakLen = Math.min(10.5, distTraveled - 1.0);
 
       this.dummy.position.set(p.pos.x, p.pos.y, p.pos.z).addScaledVector(this.dirVec, -streakLen * 0.5);
       this.dummy.quaternion.setFromUnitVectors(this.upVec, this.dirVec);

@@ -11,26 +11,33 @@ import {
   GameSettings,
   QualityPreset,
   TimeOfDay,
+  WeatherMode,
   loadSettings,
   saveSettings,
 } from './input/settings';
 import { FlapsStage, stepFlightPhysics } from './physics/aerodynamics';
 import { BallisticsSystem } from './physics/ballistics';
-import { DamageEvent, applyPartDamage } from './physics/damage';
+import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/damage';
 import { DebrisSystem } from './physics/debris';
 import { WarThunderInstructor } from './physics/instructor';
-import { qRotateVec, v3Add, v3Len } from './physics/math';
+import { qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Scale, v3Sub } from './physics/math';
 import { CAMERA_LABELS_RU, CameraRig } from './render/cameraRig';
 import { SceneManager } from './render/sceneManager';
 import { SkyAtmosphere } from './render/skyAtmosphere';
 import { VfxSystem } from './render/vfx';
 import { StylizedWater } from './render/water';
+import { WEATHER_LABELS_RU, WeatherSystem, computeTurbulenceVector } from './render/weather';
 import { HudView } from './ui/hud';
 import { MenusView } from './ui/menus';
 import { MobileControls } from './ui/mobileControls';
 import { buildAirfield } from './world/airfield';
 import { ColliderWorld } from './world/colliderWorld';
-import { buildIslandTerrainMesh, getTerrainHeight, queryTerrainForPhysics } from './world/islandTerrain';
+import {
+  RUNWAY_SURFACE_Y,
+  buildIslandTerrainMesh,
+  getVisualTerrainHeight,
+  queryTerrainForPhysics,
+} from './world/islandTerrain';
 import { buildLivingProps } from './world/livingProps';
 import { buildTownAndHarbor } from './world/townAndHarbor';
 
@@ -51,7 +58,16 @@ async function bootstrap(): Promise<void> {
   sound.setVolumes(settings.sfxVolume, settings.musicVolume, settings.muted);
 
   const sky = new SkyAtmosphere(sceneMgr.scene);
-  sky.applyTimeOfDay(settings.timeOfDay, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene);
+  const weather = new WeatherSystem(sceneMgr.scene);
+  weather.setMode(settings.weather);
+  sky.setTimeMode(
+    settings.timeOfDay,
+    sceneMgr.sunLight,
+    sceneMgr.hemiLight,
+    sceneMgr.scene,
+    settings.customHour,
+    weather.state,
+  );
 
   const water = new StylizedWater(sceneMgr.scene);
   const colliders = new ColliderWorld();
@@ -69,7 +85,7 @@ async function bootstrap(): Promise<void> {
   const spec = AIRCRAFT_SPECS.i16_type10;
   const i16Template = await preloadI16Model(spec.modelPath);
 
-  const spawnPos = { x: 0, y: 11.45, z: 345 };
+  const spawnPos = { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 345 };
   const player = new AircraftEntity(
     'player',
     spec,
@@ -95,6 +111,7 @@ async function bootstrap(): Promise<void> {
   let respawnDelayTimer = 0;
 
   let hud!: HudView;
+  let menus!: MenusView;
   const livingPropsRt = buildLivingProps(sceneMgr.scene, colliders, () => {
     hud?.showToast('Воздушный шар сбит!');
     sound.playWingRip();
@@ -121,10 +138,20 @@ async function bootstrap(): Promise<void> {
     saveSettings(next);
     input.updateSettings(next);
     sceneMgr.setQuality(next.quality);
-    sky.applyTimeOfDay(next.timeOfDay, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene);
+    weather.setMode(next.weather);
+    sky.setTimeMode(
+      next.timeOfDay,
+      sceneMgr.sunLight,
+      sceneMgr.hemiLight,
+      sceneMgr.scene,
+      next.customHour,
+      weather.state,
+    );
     sound.setVolumes(next.sfxVolume, next.musicVolume, next.muted);
     hud.setTimeOfDayIcon(next.timeOfDay);
+    hud.setWeatherIcon(next.weather);
     hud.setMuteState(next.muted);
+    menus?.setClockHour(sky.hour);
     document.body.classList.toggle('mobile-active', input.isTouchDevice() && mode === 'flight');
   };
 
@@ -148,11 +175,22 @@ async function bootstrap(): Promise<void> {
 
   hud = new HudView(hudRoot, {
     onToggleTimeOfDay: () => {
-      const order: TimeOfDay[] = ['day', 'sunset', 'dusk'];
+      const order: TimeOfDay[] = ['cycle', 'dawn', 'day', 'sunset', 'night'];
       settings.timeOfDay = order[(order.indexOf(settings.timeOfDay) + 1) % order.length];
       applySettings(settings);
-      const names: Record<TimeOfDay, string> = { day: 'День', sunset: 'Золотой закат', dusk: 'Вечер' };
-      hud.showToast(`Время суток: ${names[settings.timeOfDay]}`);
+      menus.syncSettings(settings);
+      hud.showToast(
+        settings.timeOfDay === 'cycle'
+          ? `Цикл дня и ночи (${sky.formatClock()})`
+          : `Время: ${sky.getPhaseLabelRu()} (${sky.formatClock()})`,
+      );
+    },
+    onToggleWeather: () => {
+      const order: WeatherMode[] = ['auto', 'clear', 'cloudy', 'rain', 'storm'];
+      settings.weather = order[(order.indexOf(settings.weather) + 1) % order.length];
+      applySettings(settings);
+      menus.syncSettings(settings);
+      hud.showToast(`Погода: ${WEATHER_LABELS_RU[settings.weather]}`);
     },
     onCycleQuality: () => {
       const order: QualityPreset[] = ['low', 'medium', 'high'];
@@ -167,7 +205,8 @@ async function bootstrap(): Promise<void> {
     },
     onOpenSettings: () => {
       mode = 'paused';
-      input.releasePointerLock();
+      input.setFlightActive(false);
+      menus.setClockHour(sky.hour);
       menus.openSettings(true);
     },
     onRespawn: () => {
@@ -179,31 +218,38 @@ async function bootstrap(): Promise<void> {
 
   const mobileControls = new MobileControls(mobileRoot, input, () => sound.unlock());
 
-  const menus = new MenusView(menuRoot, settings, {
+  menus = new MenusView(menuRoot, settings, {
     onStartFlight: () => {
       sound.unlock();
       mode = 'flight';
-      input.isFlightActive = true;
+      input.setFlightActive(true);
       input.throttle = 0.85;
       menus.setTitleVisible(false);
       hud.setVisible(true);
       cameraRig.resetToFlight(player.flight);
       input.requestPointerLockSafe();
       document.body.classList.toggle('mobile-active', input.isTouchDevice());
-      hud.showToast('Взлёт разрешён · Колёсико — газ, мышь — курс');
+      hud.showToast('Взлёт разрешён · Мышь — прицел, Alt — курсор, Колёсико — газ');
     },
     onResumeFlight: () => {
       mode = 'flight';
-      input.isFlightActive = true;
+      input.setFlightActive(true);
       input.requestPointerLockSafe();
       document.body.classList.toggle('mobile-active', input.isTouchDevice());
     },
     onRespawn: () => {
       respawnPlayer(false);
       mode = 'flight';
-      input.isFlightActive = true;
+      input.setFlightActive(true);
     },
     onSettingsChanged: applySettings,
+    onHourScrub: (hour: number) => {
+      settings.customHour = hour;
+      settings.timeOfDay = 'cycle';
+      saveSettings(settings);
+      sky.setHour(hour, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
+      hud.setTimeOfDayIcon('cycle');
+    },
     onInstallPwa: triggerInstallPwa,
     onApplyPwaUpdate: () => {
       void updateSwFn?.(true);
@@ -273,6 +319,20 @@ async function bootstrap(): Promise<void> {
     setTimeOfDay: (t: TimeOfDay) => {
       settings.timeOfDay = t;
       applySettings(settings);
+      menus.syncSettings(settings);
+    },
+    setHour: (h: number) => {
+      settings.customHour = h;
+      settings.timeOfDay = 'cycle';
+      saveSettings(settings);
+      sky.setHour(h, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
+      hud.setTimeOfDayIcon('cycle');
+      menus.syncSettings(settings);
+    },
+    setWeather: (w: WeatherMode) => {
+      settings.weather = w;
+      applySettings(settings);
+      menus.syncSettings(settings);
     },
     setTouchMode: (m: 'auto' | 'on' | 'off') => {
       settings.touchMode = m;
@@ -313,11 +373,15 @@ async function bootstrap(): Promise<void> {
       destroyed: player.damage.destroyed,
       aiAlive: aiFleet.flying.filter((s) => s.respawnTimer <= 0 && !s.entity.damage.destroyed).length,
       debrisCount: debris.pieces.length,
+      hour: Number(sky.hour.toFixed(2)),
+      weather: weather.state.effective,
+      rainIntensity: weather.state.rainIntensity,
     }),
   };
 
   // Fixed-timestep 120 Hz physics accumulator
   let lastTime = performance.now();
+  let elapsedTime = 0;
   let physAccum = 0;
   const fixedDt = 1 / 120;
 
@@ -325,13 +389,14 @@ async function bootstrap(): Promise<void> {
     requestAnimationFrame(tick);
     const frameDt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
+    elapsedTime += frameDt;
 
     const actions = input.sample(frameDt);
 
     if (mode === 'flight' && actions.pausePressed) {
       mode = 'paused';
-      input.isFlightActive = false;
-      input.releasePointerLock();
+      input.setFlightActive(false);
+      menus.setClockHour(sky.hour);
       menus.openSettings(true);
     } else if (mode === 'paused' && actions.pausePressed) {
       menus.closeSettings();
@@ -373,8 +438,18 @@ async function bootstrap(): Promise<void> {
         hud.showToast('И-16 на ВПП');
       }
 
-      if (!actions.freeLook) {
-        instructor.rotateAimByDelta(-actions.aimYawDelta, actions.aimPitchDelta);
+      if (!actions.freeLook && !actions.altCursorMode) {
+        if (actions.usingCursorScreenAim && actions.hasCursorPos) {
+          // Circle-first unlocked Mouse Aim: white circle tracks mouse cursor 1:1 on screen!
+          const rayVec = new THREE.Vector3(actions.cursorNdcX, actions.cursorNdcY, 0.5)
+            .unproject(sceneMgr.camera)
+            .sub(sceneMgr.camera.position)
+            .normalize();
+          instructor.aimDir = { x: rayVec.x, y: rayVec.y, z: rayVec.z };
+        } else {
+          // Pointer-Lock / Touch delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP)
+          instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
+        }
       }
 
       // 120 Hz Flight Physics + Ballistics
@@ -390,6 +465,7 @@ async function bootstrap(): Promise<void> {
           yaw: actions.yaw,
         });
 
+        const turbulence = computeTurbulenceVector(elapsedTime, weather.state.turbulence);
         const pEvs = stepFlightPhysics(
           player.flight,
           spec,
@@ -405,16 +481,21 @@ async function bootstrap(): Promise<void> {
           },
           fixedDt,
           queryTerrainForPhysics,
+          turbulence,
         );
         player.handleDamageEvents(pEvs, debris);
         processDamageNotifications(pEvs, true);
 
-        // World obstacle collisions (buildings, bridges, lighthouse, balloons)
+        // Solid World Obstacle Collisions (buildings, bridges, lighthouse, windmills, fuel trucks, balloons) — zero ghosting!
         const checkOffsets: Array<{ partId: PartId; offset: [number, number, number]; r: number }> = [
-          { partId: 'fuselage', offset: [0, 0, -0.3], r: 1.0 },
-          { partId: 'wing_l', offset: [-3.4, 0, -0.2], r: 1.1 },
-          { partId: 'wing_r', offset: [3.4, 0, -0.2], r: 1.1 },
-          { partId: 'tail_v', offset: [0, 0.6, 2.5], r: 0.7 },
+          { partId: 'propeller', offset: [0, 0, -2.55], r: 0.7 },
+          { partId: 'fuselage', offset: [0, 0, -0.3], r: 0.95 },
+          { partId: 'fuselage', offset: [0, 0.72, -0.15], r: 0.55 },
+          { partId: 'wing_l', offset: [-2.0, 0, -0.25], r: 0.75 },
+          { partId: 'wing_l', offset: [-3.8, 0, -0.15], r: 0.75 },
+          { partId: 'wing_r', offset: [2.0, 0, -0.25], r: 0.75 },
+          { partId: 'wing_r', offset: [3.8, 0, -0.15], r: 0.75 },
+          { partId: 'tail_v', offset: [0, 0.65, 2.45], r: 0.65 },
         ];
         for (const chk of checkOffsets) {
           if (player.damage.parts[chk.partId].detached) continue;
@@ -422,25 +503,132 @@ async function bootstrap(): Promise<void> {
             player.flight.pos,
             qRotateVec(player.flight.quat, { x: chk.offset[0], y: chk.offset[1], z: chk.offset[2] }),
           );
-          const colHit = colliders.queryPointCollision(wp, chk.r);
+          const colHit = colliders.queryPointCollisionDetailed(wp, chk.r);
           if (colHit) {
-            const colEvs = applyPartDamage(
-              'player',
-              spec,
-              player.damage,
-              chk.partId,
-              colHit.kind === 'balloon' ? 18 : 260,
-              player.flight.pos,
-              player.flight.quat,
-              player.flight.vel,
-              'collision',
-            );
-            player.handleDamageEvents(colEvs, debris);
-            processDamageNotifications(colEvs, true);
+            if (colHit.collider.kind === 'balloon') {
+              if (!player.damage.destroyed) {
+                const colEvs = applyPartDamage(
+                  'player',
+                  spec,
+                  player.damage,
+                  chk.partId,
+                  22,
+                  player.flight.pos,
+                  player.flight.quat,
+                  player.flight.vel,
+                  'collision',
+                );
+                player.handleDamageEvents(colEvs, debris);
+                processDamageNotifications(colEvs, true);
+              }
+              continue;
+            }
+
+            // Always push hull strictly outside solid AABB wall even if wrecked
+            player.flight.pos = v3Add(player.flight.pos, colHit.pushOut);
+            const vn = v3Dot(player.flight.vel, colHit.normal);
+            if (vn < 0) {
+              player.flight.vel = v3Sub(player.flight.vel, v3Scale(colHit.normal, vn * 1.05));
+            }
+            if (player.damage.destroyed) continue;
+
+            const impactSpd = v3Len(player.flight.vel);
+            if (chk.partId === 'fuselage' || chk.partId === 'propeller') {
+              player.flight.vel.x *= 0.2;
+              player.flight.vel.y *= 0.2;
+              player.flight.vel.z *= 0.2;
+              if (impactSpd > 12 || Math.abs(vn) > 6) {
+                const breakEvs = triggerFullBreakup(
+                  'player',
+                  spec,
+                  player.damage,
+                  player.flight.pos,
+                  player.flight.quat,
+                  player.flight.vel,
+                  'collision',
+                );
+                player.handleDamageEvents(breakEvs, debris);
+                processDamageNotifications(breakEvs, true);
+              }
+            } else {
+              // Wing/tail clip: detach that part with kinetic jolt & deceleration
+              const colEvs = applyPartDamage(
+                'player',
+                spec,
+                player.damage,
+                chk.partId,
+                260,
+                player.flight.pos,
+                player.flight.quat,
+                player.flight.vel,
+                'collision',
+              );
+              player.flight.vel.x *= 0.86;
+              player.flight.vel.y *= 0.86;
+              player.flight.vel.z *= 0.86;
+              player.flight.angVel.z += chk.partId === 'wing_l' ? -2.2 : chk.partId === 'wing_r' ? 2.2 : 0;
+              player.handleDamageEvents(colEvs, debris);
+              processDamageNotifications(colEvs, true);
+            }
           }
         }
 
-        // Fire ShKAS machine guns
+        // Aircraft-to-Aircraft Collisions (player vs parked target planes & flying AI planes)
+        if (!player.damage.destroyed) {
+          for (const other of allTargets) {
+            if (other.id === 'player' || other.damage.destroyed) continue;
+            if (v3DistSq(player.flight.pos, other.flight.pos) > 100) continue;
+
+            // Check wingtip & fuselage intersections
+            let collided = false;
+            const myParts: Array<{ partId: PartId; offset: [number, number, number]; r: number }> = [
+              { partId: 'fuselage', offset: [0, 0, -0.3], r: 1.05 },
+              { partId: 'wing_l', offset: [-2.8, 0, -0.2], r: 1.25 },
+              { partId: 'wing_r', offset: [2.8, 0, -0.2], r: 1.25 },
+            ];
+            for (const mp of myParts) {
+              if (player.damage.parts[mp.partId].detached) continue;
+              const mwp = v3Add(
+                player.flight.pos,
+                qRotateVec(player.flight.quat, { x: mp.offset[0], y: mp.offset[1], z: mp.offset[2] }),
+              );
+              for (const opId of ['fuselage', 'wing_l', 'wing_r'] as PartId[]) {
+                if (other.damage.parts[opId].detached) continue;
+                const opSpec = other.spec.parts[opId];
+                const owp = v3Add(
+                  other.flight.pos,
+                  qRotateVec(other.flight.quat, { x: opSpec.localPos[0], y: opSpec.localPos[1], z: opSpec.localPos[2] }),
+                );
+                const rSum = mp.r + opSpec.hitRadius * 0.8;
+                if (v3DistSq(mwp, owp) <= rSum * rSum) {
+                  collided = true;
+                  if (mp.partId === 'fuselage' && opId === 'fuselage') {
+                    player.flight.vel.x *= 0.25;
+                    player.flight.vel.y *= 0.25;
+                    player.flight.vel.z *= 0.25;
+                    const pBrk = triggerFullBreakup('player', spec, player.damage, player.flight.pos, player.flight.quat, player.flight.vel, 'collision');
+                    const oBrk = triggerFullBreakup(other.id, other.spec, other.damage, other.flight.pos, other.flight.quat, other.flight.vel, 'collision', 'player');
+                    player.handleDamageEvents(pBrk, debris);
+                    other.handleDamageEvents(oBrk, debris);
+                    processDamageNotifications(pBrk, true);
+                    processDamageNotifications(oBrk, false);
+                  } else {
+                    const pEv = applyPartDamage('player', spec, player.damage, mp.partId, 260, player.flight.pos, player.flight.quat, player.flight.vel, 'collision');
+                    const oEv = applyPartDamage(other.id, other.spec, other.damage, opId, 260, other.flight.pos, other.flight.quat, other.flight.vel, 'collision', 'player');
+                    player.handleDamageEvents(pEv, debris);
+                    other.handleDamageEvents(oEv, debris);
+                    processDamageNotifications(pEv, true);
+                    processDamageNotifications(oEv, false);
+                  }
+                  break;
+                }
+              }
+              if (collided) break;
+            }
+          }
+        }
+
+        // Fire ShKAS machine guns (attached muzzle flashes move 1:1 with barrel, zero trailing puff balls!)
         const shotEvents = ballistics.fireGuns(
           'player',
           player.flight,
@@ -451,13 +639,13 @@ async function bootstrap(): Promise<void> {
         );
         for (const se of shotEvents) {
           sound.playWeaponShot(se.weapon, se.pan, true);
-          vfx.spawnMuzzleFlash(se.worldPos, player.flight.vel);
-          cameraRig.addShake(0.035);
+          player.triggerMuzzleFlash(se.gunIndex);
+          cameraRig.addShake(0.025);
         }
 
         // Step projectiles against AI + parked planes + world
         const bRes = ballistics.step(fixedDt, allTargets, (prev, next) =>
-          colliders.querySegmentHit(prev, next, getTerrainHeight),
+          colliders.querySegmentHit(prev, next, getVisualTerrainHeight),
         );
         for (const dEv of bRes.damageEvents) {
           const hitEntity = allTargets.find((t) => t.id === dEv.targetId);
@@ -475,7 +663,7 @@ async function bootstrap(): Promise<void> {
 
       // Runway dust / water splash for player
       if (player.flight.isOnGround && player.flight.iasKmh > 35 && Math.random() < 0.35) {
-        if (getTerrainHeight(player.flight.pos.x, player.flight.pos.z) <= 0.2) {
+        if (getVisualTerrainHeight(player.flight.pos.x, player.flight.pos.z) <= 0.2) {
           vfx.spawnWaterSplash(player.flight.pos.x, player.flight.pos.z);
         } else {
           vfx.spawnRunwayDust({
@@ -525,6 +713,7 @@ async function bootstrap(): Promise<void> {
         }
       }
 
+      player.updateMuzzleFlashes(frameDt);
       player.syncVisuals();
       aiFleet.step(
         frameDt,
@@ -554,6 +743,7 @@ async function bootstrap(): Promise<void> {
         actions.freeLook,
         actions.freeLookYawDelta,
         actions.freeLookPitchDelta,
+        actions.usingCursorScreenAim,
         frameDt,
       );
 
@@ -568,14 +758,15 @@ async function bootstrap(): Promise<void> {
       mobileControls.sync(input.isTouchDevice(), input.throttle);
     }
 
-    // Always animate living world, debris, clouds, water, shadows
-    debris.update(frameDt, getTerrainHeight, (x, z) => vfx.spawnWaterSplash(x, z));
+    // Always animate living world, weather, debris, clouds, water, shadows
+    weather.update(frameDt, sceneMgr.camera.position);
+    debris.update(frameDt, getVisualTerrainHeight, (x, z) => vfx.spawnWaterSplash(x, z), colliders);
     vfx.update(frameDt, ballistics.projectiles);
-    sky.update(frameDt, sceneMgr.camera.position);
-    water.update(frameDt, sky.currentTheme, sky.currentTheme.nightFactor);
+    sky.update(frameDt, sceneMgr.camera.position, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
+    water.update(frameDt, sky.currentTheme, sky.currentTheme.nightFactor, weather.state);
     airfieldRt.update(frameDt, sky.currentTheme.nightFactor);
     townRt.update(frameDt, sky.currentTheme.nightFactor);
-    livingPropsRt.update(frameDt);
+    livingPropsRt.update(frameDt, sky.currentTheme.nightFactor);
     sceneMgr.updateShadowCenter(new THREE.Vector3(player.flight.pos.x, 0, player.flight.pos.z));
     sceneMgr.render();
   };

@@ -17,7 +17,13 @@ describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
 
     const audioEvs = ballistics.fireGuns('player', shooterFlight, shooterDmg, guns, true, 0.08);
     expect(audioEvs.length).toBeGreaterThan(4);
+    expect(audioEvs[0].gunIndex).toBeGreaterThanOrEqual(0);
     expect(getTotalAmmo(guns)).toBeLessThan(3100);
+
+    // Newly spawned projectile ageSec * speed is < 2.2 so tracer VFX never pokes behind muzzle
+    const activeP = ballistics.projectiles.find((p) => p.active)!;
+    const speed = Math.hypot(activeP.vel.x, activeP.vel.y, activeP.vel.z);
+    expect(activeP.ageSec * speed).toBeLessThan(2.2);
 
     // Detach left wing -> wing_l ShKAS must stop firing
     applyPartDamage('player', spec, shooterDmg, 'wing_l', 200, shooterFlight.pos, shooterFlight.quat, shooterFlight.vel, 'collision');

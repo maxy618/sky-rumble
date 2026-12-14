@@ -126,3 +126,44 @@ export function applyPartDamage(
 
   return events;
 }
+
+/**
+ * Triggers realistic multi-piece structural breakup when an aircraft suffers a fatal crash
+ * (e.g., slamming fuselage into terrain, building, bridge, or another aircraft).
+ */
+export function triggerFullBreakup(
+  targetId: string,
+  spec: AircraftSpec,
+  damage: DamageModelState,
+  aircraftPos: Vec3,
+  aircraftQuat: { x: number; y: number; z: number; w: number },
+  aircraftVel: Vec3,
+  reason: DamageEvent['reason'],
+  attackerId?: string,
+): DamageEvent[] {
+  const events: DamageEvent[] = [];
+  damage.engineDead = true;
+  damage.destroyed = true;
+  damage.parts.fuselage.hp = 0;
+
+  const order: PartId[] = ['wing_l', 'wing_r', 'tail_h_l', 'tail_h_r', 'tail_v', 'propeller', 'gear_l', 'gear_r'];
+  for (const partId of order) {
+    const p = damage.parts[partId];
+    if (!p || p.detached) continue;
+    p.hp = 0;
+    p.detached = true;
+    const partSpec = spec.parts[partId];
+    const localOffset = { x: partSpec.localPos[0], y: partSpec.localPos[1], z: partSpec.localPos[2] };
+    const worldPos = v3Add(aircraftPos, qRotateVec(aircraftQuat, localOffset));
+    events.push({
+      targetId,
+      partId,
+      wasDetached: true,
+      worldPos,
+      worldVel: { ...aircraftVel },
+      attackerId,
+      reason,
+    });
+  }
+  return events;
+}

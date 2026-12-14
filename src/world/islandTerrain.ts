@@ -37,6 +37,12 @@ function fbm(x: number, z: number): number {
   return v;
 }
 
+export const TERRAIN_SIZE = 3400;
+export const TERRAIN_SEGS = 240;
+
+export const RUNWAY_SURFACE_Y = 10.175;
+export const APRON_SURFACE_Y = 10.15;
+
 export const RUNWAY_BOUNDS = {
   minX: -24,
   maxX: 24,
@@ -52,6 +58,10 @@ export function isOnRunway(x: number, z: number): boolean {
     z >= RUNWAY_BOUNDS.minZ &&
     z <= RUNWAY_BOUNDS.maxZ
   );
+}
+
+export function isOnApron(x: number, z: number): boolean {
+  return x >= 37 && x <= 153 && z >= -130 && z <= 210;
 }
 
 /**
@@ -127,17 +137,106 @@ export function getTerrainHeight(x: number, z: number): number {
   return h;
 }
 
+let cachedTerrainGrid: Float32Array | null = null;
+
+function ensureTerrainGrid(): Float32Array {
+  if (cachedTerrainGrid) return cachedTerrainGrid;
+  const stride = TERRAIN_SEGS + 1;
+  const grid = new Float32Array(stride * stride);
+  const half = TERRAIN_SIZE * 0.5;
+  const step = TERRAIN_SIZE / TERRAIN_SEGS;
+  for (let iz = 0; iz <= TERRAIN_SEGS; iz++) {
+    const z = -half + iz * step;
+    for (let ix = 0; ix <= TERRAIN_SEGS; ix++) {
+      const x = -half + ix * step;
+      grid[iz * stride + ix] = getTerrainHeight(x, z);
+    }
+  }
+  cachedTerrainGrid = grid;
+  return grid;
+}
+
+/**
+ * Exact barycentric height matching the rendered Three.js PlaneGeometry triangles
+ * (`rotateX(-Math.PI / 2)` splits each quad along diagonal b(0,1)-d(1,0)).
+ */
+export function getVisualTerrainHeight(x: number, z: number): number {
+  const half = TERRAIN_SIZE * 0.5;
+  if (x <= -half || x >= half || z <= -half || z >= half) {
+    return getTerrainHeight(x, z);
+  }
+  const grid = ensureTerrainGrid();
+  const stride = TERRAIN_SEGS + 1;
+  const step = TERRAIN_SIZE / TERRAIN_SEGS;
+  const gx = (x + half) / step;
+  const gz = (z + half) / step;
+  const ix = Math.max(0, Math.min(TERRAIN_SEGS - 1, Math.floor(gx)));
+  const iz = Math.max(0, Math.min(TERRAIN_SEGS - 1, Math.floor(gz)));
+  const fx = gx - ix;
+  const fz = gz - iz;
+
+  const ha = grid[iz * stride + ix];
+  const hb = grid[(iz + 1) * stride + ix];
+  const hc = grid[(iz + 1) * stride + (ix + 1)];
+  const hd = grid[iz * stride + (ix + 1)];
+
+  if (fx + fz <= 1.0) {
+    return ha + fx * (hd - ha) + fz * (hb - ha);
+  }
+  return hc + (1.0 - fx) * (hb - hc) + (1.0 - fz) * (hd - hc);
+}
+
+function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const wx = px - ax;
+  const wz = pz - az;
+  const c1 = vx * wx + vz * wz;
+  if (c1 <= 0) return Math.hypot(px - ax, pz - az);
+  const c2 = vx * vx + vz * vz;
+  if (c2 <= c1) return Math.hypot(px - bx, pz - bz);
+  const t = c1 / c2;
+  return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+}
+
+function computeCountryRoadMask(x: number, z: number): number {
+  const wobble = (valueNoise(x * 0.008 + 1.7, z * 0.008 + 4.3) - 0.5) * 18;
+  const px = x + wobble;
+  const pz = z - wobble * 0.7;
+  const segments: Array<[number, number, number, number]> = [
+    [-115, 45, -310, 175],
+    [-310, 175, -540, 390],
+    [-310, 175, -455, -240],
+    [-540, 390, -210, 560],
+    [-210, 560, 190, 520],
+    [190, 520, 445, 360],
+    [225, -45, 395, -110],
+    [395, -110, 620, -120],
+  ];
+  let minD = 9999;
+  for (const [ax, az, bx, bz] of segments) {
+    const d = distToSegment(px, pz, ax, az, bx, bz);
+    if (d < minD) minD = d;
+  }
+  return 1 - smoothstep(4.5, 11.5, minD);
+}
+
 export function queryTerrainForPhysics(x: number, z: number): { height: number; onRunway: boolean } {
+  if (isOnRunway(x, z)) {
+    return { height: RUNWAY_SURFACE_Y, onRunway: true };
+  }
+  if (isOnApron(x, z)) {
+    return { height: APRON_SURFACE_Y, onRunway: true };
+  }
   return {
-    height: Math.max(0, getTerrainHeight(x, z)),
-    onRunway: isOnRunway(x, z),
+    height: Math.max(0, getVisualTerrainHeight(x, z)),
+    onRunway: false,
   };
 }
 
 export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
-  const size = 3400;
-  const segs = 180;
-  const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+  const grid = ensureTerrainGrid();
+  const geo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGS, TERRAIN_SEGS);
   geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -150,28 +249,65 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
   const rockCol = new THREE.Color(0x9a846c);
   const snowCol = new THREE.Color(0xf4f7fb);
   const apronCol = new THREE.Color(0x6e8b52);
+  const roadCol = new THREE.Color(0xd5b982);
+  const fieldPalette = [
+    new THREE.Color(0xd7be5a), // golden wheat
+    new THREE.Color(0x6cc44a), // bright meadow
+    new THREE.Color(0x49a644), // clover pasture
+    new THREE.Color(0xa67c4e), // warm plowed earth
+    new THREE.Color(0x88bf46), // spring hayfield
+  ];
 
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const y = getTerrainHeight(x, z);
-    pos.setY(i, y);
+  const stride = TERRAIN_SEGS + 1;
+  const step = TERRAIN_SIZE / TERRAIN_SEGS;
 
-    if (y < 2.2) {
-      col.copy(sandCol);
-    } else if (y < 11.5 && Math.abs(x - 65) < 190 && Math.abs(z + 20) < 530) {
-      col.copy(apronCol);
-    } else if (y < 46) {
-      col.copy(grassCol).lerp(lushCol, (y - 2) / 44);
-    } else if (y < 108) {
-      col.copy(lushCol).lerp(rockCol, smoothstep(46, 86, y));
-    } else {
-      col.copy(rockCol).lerp(snowCol, smoothstep(108, 134, y));
+  for (let iz = 0; iz <= TERRAIN_SEGS; iz++) {
+    for (let ix = 0; ix <= TERRAIN_SEGS; ix++) {
+      const i = iz * stride + ix;
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = grid[i];
+      pos.setY(i, y);
+
+      const hR = grid[iz * stride + Math.min(TERRAIN_SEGS, ix + 1)];
+      const hL = grid[iz * stride + Math.max(0, ix - 1)];
+      const hD = grid[Math.min(TERRAIN_SEGS, iz + 1) * stride + ix];
+      const hU = grid[Math.max(0, iz - 1) * stride + ix];
+      const slope = Math.hypot((hR - hL) / (2 * step), (hD - hU) / (2 * step));
+
+      const onAirfield = Math.abs(x - 65) < 195 && Math.abs(z + 20) < 535;
+      const onTown = Math.abs(x + 520) < 235 && Math.abs(z + 470) < 225;
+
+      if (y < 2.2) {
+        col.copy(sandCol);
+      } else if (y < 11.5 && onAirfield) {
+        col.copy(apronCol);
+      } else if (y < 46) {
+        col.copy(grassCol).lerp(lushCol, (y - 2) / 44);
+        if (!onAirfield && !onTown && y > 4.2 && slope < 0.28) {
+          const u = Math.floor((x * 0.8 + z * 0.6) / 96);
+          const v = Math.floor((-x * 0.6 + z * 0.8) / 132);
+          const patchId = Math.floor(hash2(u * 1.37, v * 2.19) * fieldPalette.length);
+          const patchStrength = (1 - smoothstep(0.16, 0.28, slope)) * (1 - smoothstep(32, 46, y)) * 0.72;
+          col.lerp(fieldPalette[patchId % fieldPalette.length], patchStrength);
+        }
+      } else if (y < 108) {
+        col.copy(lushCol).lerp(rockCol, smoothstep(46, 86, y));
+      } else {
+        col.copy(rockCol).lerp(snowCol, smoothstep(108, 134, y));
+      }
+
+      if (!onAirfield && !onTown && y > 3.2 && y < 65) {
+        const road = computeCountryRoadMask(x, z);
+        if (road > 0.01) {
+          col.lerp(roadCol, road * 0.85);
+        }
+      }
+
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
-
-    colors[i * 3] = col.r;
-    colors[i * 3 + 1] = col.g;
-    colors[i * 3 + 2] = col.b;
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));

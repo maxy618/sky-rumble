@@ -6,7 +6,7 @@ import { FlightState, createFlightState } from '../physics/aerodynamics';
 import { GunRuntime, createGunRuntimes } from '../physics/ballistics';
 import { DamageEvent, DamageModelState, createDamageState } from '../physics/damage';
 import { DebrisSystem } from '../physics/debris';
-import { Vec3 } from '../physics/math';
+import { Vec3, qRotateVec } from '../physics/math';
 import { addSelectiveAircraftOutline, applyToyToonShader } from '../render/toonPbrMaterial';
 
 let cachedI16Scene: THREE.Group | null = null;
@@ -48,6 +48,8 @@ export class AircraftEntity {
   private propBlurMesh: THREE.Mesh | null = null;
   private gearLBaseRotZ = 0;
   private gearRBaseRotZ = 0;
+  private muzzleFlashes: THREE.Mesh[] = [];
+  private muzzleTimers: number[] = [];
 
   constructor(
     id: string,
@@ -74,7 +76,56 @@ export class AircraftEntity {
     this.root = templateScene.clone(true);
     this.applyLiveryAndShader();
     this.bindNodes();
+    this.createMuzzleFlashes();
     this.syncVisuals();
+  }
+
+  private createMuzzleFlashes(): void {
+    const flashGeo = new THREE.ConeGeometry(0.14, 0.55, 6);
+    flashGeo.rotateX(-Math.PI / 2); // tip forward along -Z
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xffe074,
+      transparent: true,
+      opacity: 0.9,
+      toneMapped: false,
+      depthWrite: false,
+    });
+
+    for (const gun of this.spec.guns) {
+      const parentNode = this.nodes[this.spec.parts[gun.attachedTo].visualNodeName] ?? this.root;
+      const flash = new THREE.Mesh(flashGeo, flashMat);
+      // Position at barrel muzzle in parent's local coordinates
+      if (gun.attachedTo === 'wing_l' || gun.attachedTo === 'wing_r') {
+        const sign = gun.attachedTo === 'wing_l' ? -1 : 1;
+        flash.position.set(sign * 1.55, 0.09, -1.48);
+      } else {
+        flash.position.set(gun.localPos[0], gun.localPos[1], gun.localPos[2] - 0.28);
+      }
+      flash.visible = false;
+      flash.castShadow = false;
+      parentNode.add(flash);
+      this.muzzleFlashes.push(flash);
+      this.muzzleTimers.push(0);
+    }
+  }
+
+  public triggerMuzzleFlash(gunIndex: number): void {
+    const mesh = this.muzzleFlashes[gunIndex];
+    if (!mesh) return;
+    mesh.visible = true;
+    mesh.rotation.z = Math.random() * Math.PI * 2;
+    this.muzzleTimers[gunIndex] = 0.032;
+  }
+
+  public updateMuzzleFlashes(dt: number): void {
+    for (let i = 0; i < this.muzzleFlashes.length; i++) {
+      if (this.muzzleTimers[i] > 0) {
+        this.muzzleTimers[i] -= dt;
+        if (this.muzzleTimers[i] <= 0) {
+          this.muzzleFlashes[i].visible = false;
+        }
+      }
+    }
   }
 
   private applyLiveryAndShader(): void {
@@ -172,18 +223,27 @@ export class AircraftEntity {
   }
 
   public handleDamageEvents(events: DamageEvent[], debris: DebrisSystem): void {
+    if (events.length === 0) return;
+    // Sync world matrix BEFORE cloning detached parts so debris spawns at exact current 3D position!
+    this.root.position.set(this.flight.pos.x, this.flight.pos.y, this.flight.pos.z);
+    this.root.quaternion.set(this.flight.quat.x, this.flight.quat.y, this.flight.quat.z, this.flight.quat.w);
+    this.root.updateMatrixWorld(true);
+
     for (const ev of events) {
       if (!ev.wasDetached) continue;
       const nodeName = this.spec.parts[ev.partId]?.visualNodeName;
       const node = nodeName ? this.nodes[nodeName] : undefined;
       if (node && node.visible) {
-        const extra =
+        const localKick =
           ev.partId === 'wing_l'
-            ? { x: -4.5, y: 3.5, z: -1 }
+            ? { x: -5.5, y: 2.5, z: 4.0 }
             : ev.partId === 'wing_r'
-              ? { x: 4.5, y: 3.5, z: -1 }
-              : { x: 0, y: 3.5, z: 2.5 };
-        debris.spawnFromPart(node, this.flight.vel, extra);
+              ? { x: 5.5, y: 2.5, z: 4.0 }
+              : ev.partId === 'propeller'
+                ? { x: 0, y: 2.0, z: -3.0 }
+                : { x: (Math.random() - 0.5) * 4, y: 3.2, z: 6.0 };
+        const worldKick = qRotateVec(this.flight.quat, localKick);
+        debris.spawnFromPart(node, this.flight.vel, worldKick);
       }
     }
   }

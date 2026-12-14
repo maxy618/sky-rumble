@@ -1,0 +1,84 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { ColliderWorld } from '../world/colliderWorld';
+import {
+  APRON_SURFACE_Y,
+  RUNWAY_SURFACE_Y,
+  TERRAIN_SEGS,
+  TERRAIN_SIZE,
+  buildIslandTerrainMesh,
+  getVisualTerrainHeight,
+  queryTerrainForPhysics,
+} from '../world/islandTerrain';
+
+describe('Terrain Triangle Sync & Solid Building Colliders', () => {
+  it('matches Three.js PlaneGeometry triangles on hills and canyons to sub-millimeter precision', () => {
+    const scene = new THREE.Scene();
+    const mesh = buildIslandTerrainMesh(scene);
+    const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
+    const indexAttr = mesh.geometry.getIndex()!;
+
+    // Verify triangle vertex positions at steep canyon & western hill test coordinates
+    const testCoords: Array<[number, number]> = [
+      [-680, 450], // Western windmill hill peak
+      [-540, 320], // Steep western slope
+      [760, -120], // Canyon channel wall
+      [645, -185], // Steep canyon ridge
+      [240, 840],  // Southern peak
+      [-312, 173], // Arbitrary off-grid countryside farm point
+    ];
+
+    const raycaster = new THREE.Raycaster();
+    mesh.updateMatrixWorld(true);
+
+    for (const [x, z] of testCoords) {
+      raycaster.set(new THREE.Vector3(x, 500, z), new THREE.Vector3(0, -1, 0));
+      const hits = raycaster.intersectObject(mesh, false);
+      expect(hits.length).toBeGreaterThan(0);
+      const meshY = hits[0].point.y;
+      const physY = getVisualTerrainHeight(x, z);
+      expect(Math.abs(physY - meshY)).toBeLessThan(1e-3);
+    }
+
+    expect(posAttr.count).toBe((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
+    expect(indexAttr.count).toBe(TERRAIN_SEGS * TERRAIN_SEGS * 6);
+    expect(TERRAIN_SIZE).toBe(3400);
+    expect(queryTerrainForPhysics(0, 0).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(70, 50).height).toBe(APRON_SURFACE_Y);
+  });
+
+  it('pushes intersecting hull probes strictly outside BoxCollider AABBs on nearest face', () => {
+    const cw = new ColliderWorld();
+    cw.addBox({
+      id: 'hangar',
+      minX: 100,
+      maxX: 140,
+      minY: 10,
+      maxY: 28,
+      minZ: -20,
+      maxZ: 20,
+      kind: 'building',
+    });
+
+    const hitLeft = cw.queryPointCollisionDetailed({ x: 101.2, y: 16, z: 0 }, 1.0);
+    expect(hitLeft).not.toBeNull();
+    const resolvedLeft = {
+      x: 101.2 + hitLeft!.pushOut.x,
+      y: 16 + hitLeft!.pushOut.y,
+      z: 0 + hitLeft!.pushOut.z,
+    };
+    expect(resolvedLeft.x).toBeLessThan(100 - 1.0 + 0.001);
+    expect(cw.queryPointCollisionDetailed(resolvedLeft, 1.0)).toBeNull();
+
+    const hitTop = cw.queryPointCollisionDetailed({ x: 120, y: 27.6, z: 0 }, 1.0);
+    expect(hitTop).not.toBeNull();
+    expect(hitTop!.normal).toEqual({ x: 0, y: 1, z: 0 });
+    const resolvedTop = {
+      x: 120 + hitTop!.pushOut.x,
+      y: 27.6 + hitTop!.pushOut.y,
+      z: 0 + hitTop!.pushOut.z,
+    };
+    expect(resolvedTop.y).toBeGreaterThan(28 + 1.0);
+    expect(cw.queryPointCollisionDetailed(resolvedTop, 1.0)).toBeNull();
+  });
+});
