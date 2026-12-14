@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { QualityPreset } from '../input/settings';
 import { createToyMaterial } from '../render/toonPbrMaterial';
 import {
   buildToyBarn,
@@ -18,6 +19,7 @@ import {
 
 export interface LivingPropsRuntime {
   update: (dt: number, nightFactor?: number) => void;
+  setQuality: (quality: QualityPreset) => void;
 }
 
 interface ShipState {
@@ -96,9 +98,9 @@ export function buildLivingProps(
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
 
-  // 1a. Dense Cohesive Forest Belts (1,200 broadleaf + 1,000 conifers = ~32k total tris, zero dot noise!)
+  // 1a. Dense Cohesive Forest Belts (open-ended cylinder trunks cut hidden caps -> -15,000 tris!)
   const maxBroadleaf = 1200;
-  const trunkGeo = new THREE.CylinderGeometry(0.85, 1.3, 4.6, 5);
+  const trunkGeo = new THREE.CylinderGeometry(0.85, 1.3, 4.6, 5, 1, true);
   const crownGeo = new THREE.IcosahedronGeometry(3.6, 0); // Crisp 20-tri low-poly toy foliage!
   const trunkMat = createToyMaterial({ color: 0x734a2d, roughness: 0.8 });
   const crownMat = createToyMaterial({ color: 0xffffff, roughness: 0.68 });
@@ -150,10 +152,10 @@ export function buildLivingProps(
   if (blCrowns.instanceColor) blCrowns.instanceColor.needsUpdate = true;
   rawGroup.add(blTrunks, blCrowns);
 
-  // 1b. Merged 2-tier Alpine Conifers in Highland Taiga & Forest Belts (-1 draw call & 0 shadow-pass tree tris!)
+  // 1b. Merged 2-tier Alpine Conifers in Highland Taiga & Forest Belts (open-ended cones -> -1 draw call & -5,190 tris!)
   const maxPines = 1000;
-  const pLowG = new THREE.ConeGeometry(3.5, 6.8, 5).toNonIndexed();
-  const pTopG = new THREE.ConeGeometry(2.5, 5.4, 5).toNonIndexed();
+  const pLowG = new THREE.ConeGeometry(3.5, 6.8, 5, 1, true).toNonIndexed();
+  const pTopG = new THREE.ConeGeometry(2.5, 5.4, 5, 1, true).toNonIndexed();
   pTopG.translate(0, 3.4, 0);
   const pineMergedGeo = mergeGeometries([pLowG, pTopG], false) ?? pLowG;
   pLowG.dispose();
@@ -198,10 +200,10 @@ export function buildLivingProps(
   if (pineFoliage.instanceColor) pineFoliage.instanceColor.needsUpdate = true;
   rawGroup.add(pineTrunks, pineFoliage);
 
-  // 1c. Coastal Palms (220 cohesive shore clusters)
+  // 1c. Coastal Palms (220 cohesive shore clusters, open-ended trunk & crown)
   const maxPalms = 220;
-  const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.7, 7.2, 5), trunkMat, maxPalms);
-  const palmCrowns = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 2.2, 5), createToyMaterial({ color: 0x4bc250 }), maxPalms);
+  const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.7, 7.2, 5, 1, true), trunkMat, maxPalms);
+  const palmCrowns = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 2.2, 5, 1, true), createToyMaterial({ color: 0x4bc250 }), maxPalms);
   let palmIdx = 0;
   for (let i = 0; i < 4200 && palmIdx < maxPalms; i++) {
     const rx = (hash(i * 31.7 + 17) - 0.5) * 4800;
@@ -312,9 +314,9 @@ export function buildLivingProps(
     }
   });
 
-  // Hay Bales & Fences in Agricultural Valleys
+  // Hay Bales & Fences in Agricultural Valleys (6-sided hay bales save ~1,500 tris)
   const maxBales = 240;
-  const baleGeo = new THREE.CylinderGeometry(2.0, 2.0, 2.7, 8);
+  const baleGeo = new THREE.CylinderGeometry(2.0, 2.0, 2.7, 6);
   baleGeo.rotateZ(Math.PI / 2);
   const bales = new THREE.InstancedMesh(baleGeo, createToyMaterial({ color: 0xe6c14c, roughness: 0.78 }), maxBales);
   bales.receiveShadow = true;
@@ -594,7 +596,23 @@ export function buildLivingProps(
   }
 
   let t = 0;
+  let instUploadAccum = 0.05;
   return {
+    setQuality(quality: QualityPreset) {
+      const treeScale = quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
+      blTrunks.count = Math.round(blIdx * treeScale);
+      blCrowns.count = Math.round(blIdx * treeScale);
+      pineTrunks.count = Math.round(pineIdx * treeScale);
+      pineFoliage.count = Math.round(pineIdx * treeScale);
+      palmTrunks.count = Math.round(palmIdx * treeScale);
+      palmCrowns.count = Math.round(palmIdx * treeScale);
+
+      const showMediumProps = quality === 'high';
+      bales.visible = showMediumProps;
+      fences.visible = showMediumProps;
+      gulls.visible = showMediumProps;
+      ties.visible = quality !== 'low';
+    },
     update(dt: number, nightFactor = 0) {
       t += dt;
       farmWinMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
@@ -637,100 +655,105 @@ export function buildLivingProps(
         v.group.position.set(v.posX, gy, v.posZ);
       }
 
-      for (let i = 0; i < balloons.length; i++) {
-        const b = balloons[i];
-        const fb = b.fallingBasket;
-        if (!b.alive) {
-          // Hide burst envelope cleanly with scale 0
-          dummy.position.set(b.baseX, -500, b.baseZ);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.setScalar(0.0001);
+      instUploadAccum += dt;
+      const shouldUploadInst = instUploadAccum >= 0.033;
+      if (shouldUploadInst) {
+        instUploadAccum = 0;
+        for (let i = 0; i < balloons.length; i++) {
+          const b = balloons[i];
+          const fb = b.fallingBasket;
+          if (!b.alive) {
+            dummy.position.set(b.baseX, -500, b.baseZ);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.setScalar(0.0001);
+            dummy.updateMatrix();
+            balloonEnvelopes.setMatrixAt(i, dummy.matrix);
+            balloonStripes.setMatrixAt(i, dummy.matrix);
+
+            if (fb.active && !fb.grounded) {
+              fb.vel.y -= 9.81 * 0.033;
+              fb.vel.multiplyScalar(Math.max(0, 1 - 0.14 * 0.033));
+              fb.pos.addScaledVector(fb.vel, 0.033);
+
+              const groundY = getVisualTerrainHeight(fb.pos.x, fb.pos.z);
+              const floorY = Math.max(0, groundY) + 1.8;
+              if (fb.pos.y <= floorY) {
+                fb.pos.y = floorY;
+                if (groundY <= 0.2 && !fb.splashTriggered) {
+                  fb.splashTriggered = true;
+                  onWaterSplash?.(fb.pos.x, fb.pos.z);
+                }
+                if (Math.abs(fb.vel.y) > 4.5 && groundY > 0.2) {
+                  fb.vel.y = -fb.vel.y * 0.28;
+                  fb.vel.x *= 0.5;
+                  fb.vel.z *= 0.5;
+                  fb.angVel.multiplyScalar(0.5);
+                } else {
+                  fb.grounded = true;
+                  fb.vel.set(0, 0, 0);
+                }
+              }
+            }
+
+            dummy.position.copy(fb.pos);
+            dummy.rotation.set(
+              fb.grounded ? 0.35 : t * fb.angVel.x,
+              fb.grounded ? b.rotY : t * fb.angVel.y,
+              fb.grounded ? 0.22 : t * fb.angVel.z,
+            );
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            balloonBaskets.setMatrixAt(i, dummy.matrix);
+
+            b.respawnTimer -= 0.033;
+            if (b.respawnTimer <= 0) {
+              b.alive = true;
+              fb.active = false;
+              const cEntry = colliders.dynamicBalloons.find((db) => db.id === b.id);
+              if (cEntry) cEntry.alive = true;
+            }
+            continue;
+          }
+
+          const ny = b.baseY + Math.sin(t * 0.9 + b.phase) * 7.5;
+          b.rotY += 0.033 * 0.15;
+          dummy.position.set(b.baseX, ny, b.baseZ);
+          dummy.rotation.set(0, b.rotY, 0);
+          dummy.scale.set(1, 1.24, 1);
           dummy.updateMatrix();
           balloonEnvelopes.setMatrixAt(i, dummy.matrix);
           balloonStripes.setMatrixAt(i, dummy.matrix);
 
-          // Simulate tumbling physical falling basket until impact on ground or ocean!
-          if (fb.active && !fb.grounded) {
-            fb.vel.y -= 9.81 * dt;
-            fb.vel.multiplyScalar(Math.max(0, 1 - 0.14 * dt));
-            fb.pos.addScaledVector(fb.vel, dt);
-
-            const groundY = getVisualTerrainHeight(fb.pos.x, fb.pos.z);
-            const floorY = Math.max(0, groundY) + 1.8;
-            if (fb.pos.y <= floorY) {
-              fb.pos.y = floorY;
-              if (groundY <= 0.2 && !fb.splashTriggered) {
-                fb.splashTriggered = true;
-                onWaterSplash?.(fb.pos.x, fb.pos.z);
-              }
-              if (Math.abs(fb.vel.y) > 4.5 && groundY > 0.2) {
-                fb.vel.y = -fb.vel.y * 0.28;
-                fb.vel.x *= 0.5;
-                fb.vel.z *= 0.5;
-                fb.angVel.multiplyScalar(0.5);
-              } else {
-                fb.grounded = true;
-                fb.vel.set(0, 0, 0);
-              }
-            }
-          }
-
-          dummy.position.copy(fb.pos);
-          dummy.rotation.set(
-            fb.grounded ? 0.35 : (t * fb.angVel.x),
-            fb.grounded ? b.rotY : (t * fb.angVel.y),
-            fb.grounded ? 0.22 : (t * fb.angVel.z),
-          );
-          dummy.scale.setScalar(1);
+          dummy.position.set(b.baseX, ny - 18.5, b.baseZ);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           balloonBaskets.setMatrixAt(i, dummy.matrix);
 
-          b.respawnTimer -= dt;
-          if (b.respawnTimer <= 0) {
-            b.alive = true;
-            fb.active = false;
-            const cEntry = colliders.dynamicBalloons.find((db) => db.id === b.id);
-            if (cEntry) cEntry.alive = true;
-          }
-          continue;
+          const cEntry = colliders.dynamicBalloons.find((db) => db.id === b.id);
+          if (cEntry) cEntry.pos.y = ny;
         }
+        balloonEnvelopes.instanceMatrix.needsUpdate = true;
+        balloonStripes.instanceMatrix.needsUpdate = true;
+        balloonBaskets.instanceMatrix.needsUpdate = true;
 
-        const ny = b.baseY + Math.sin(t * 0.9 + b.phase) * 7.5;
-        b.rotY += dt * 0.15;
-        dummy.position.set(b.baseX, ny, b.baseZ);
-        dummy.rotation.set(0, b.rotY, 0);
-        dummy.scale.set(1, 1.24, 1);
-        dummy.updateMatrix();
-        balloonEnvelopes.setMatrixAt(i, dummy.matrix);
-        balloonStripes.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(b.baseX, ny - 18.5, b.baseZ);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        balloonBaskets.setMatrixAt(i, dummy.matrix);
-
-        const cEntry = colliders.dynamicBalloons.find((db) => db.id === b.id);
-        if (cEntry) cEntry.pos.y = ny;
+        if (gulls.visible) {
+          for (let i = 0; i < 32; i++) {
+            const a = t * 0.45 + (i / 32) * Math.PI * 2;
+            const r = 140 + (i % 4) * 75;
+            const cx = i < 20 ? -1020 : 1720;
+            const cz = i < 20 ? -820 : -1480;
+            const gx = cx + Math.cos(a) * r;
+            const gz = cz + Math.sin(a) * r;
+            const gy = 56 + Math.sin(t * 3 + i) * 4;
+            dummy.position.set(gx, gy, gz);
+            dummy.rotation.set(0, -a, Math.sin(t * 8 + i) * 0.25);
+            dummy.scale.setScalar(1);
+            dummy.updateMatrix();
+            gulls.setMatrixAt(i, dummy.matrix);
+          }
+          gulls.instanceMatrix.needsUpdate = true;
+        }
       }
-      balloonEnvelopes.instanceMatrix.needsUpdate = true;
-      balloonStripes.instanceMatrix.needsUpdate = true;
-      balloonBaskets.instanceMatrix.needsUpdate = true;
-
-      for (let i = 0; i < 32; i++) {
-        const a = t * 0.45 + (i / 32) * Math.PI * 2;
-        const r = 140 + (i % 4) * 75;
-        const cx = i < 20 ? -1020 : 1720;
-        const cz = i < 20 ? -820 : -1480;
-        const gx = cx + Math.cos(a) * r;
-        const gz = cz + Math.sin(a) * r;
-        const gy = 56 + Math.sin(t * 3 + i) * 4;
-        dummy.position.set(gx, gy, gz);
-        dummy.rotation.set(0, -a, Math.sin(t * 8 + i) * 0.25);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        gulls.setMatrixAt(i, dummy.matrix);
-      }
-      gulls.instanceMatrix.needsUpdate = true;
     },
   };
 }

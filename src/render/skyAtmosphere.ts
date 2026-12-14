@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QualityPreset } from '../input/settings';
 import { TimeOfDay } from '../input/settings';
 import { clamp, lerp } from '../physics/math';
 import { WeatherState } from './weather';
@@ -268,10 +269,14 @@ export class SkyAtmosphere {
   };
 
   private cloudMesh: THREE.InstancedMesh;
-  private cloudMat: THREE.MeshStandardMaterial;
+  private cloudMat: THREE.MeshLambertMaterial;
   private clouds: CloudCluster[] = [];
   private readonly cloudPuffCount = 240;
+  private activeQuality: QualityPreset = 'high';
   private lastOvercastScale = 1.0;
+  private lastAppliedHour = -999;
+  private lastAppliedOvercast = -1;
+  private lastAppliedLightning = -1;
   private cloudUpdateAccum = 0;
 
   // Pre-allocated scratch math objects (0 per-frame GC allocations!)
@@ -415,12 +420,10 @@ export class SkyAtmosphere {
     this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
 
-    // 80-tri crisp low-poly rounded puff (55% fewer triangles than subdiv 2 with identical toy silhouette!)
+    // 80-tri crisp low-poly rounded puff shaded with fast Lambert material
     const puffGeo = new THREE.IcosahedronGeometry(1, 1);
-    this.cloudMat = new THREE.MeshStandardMaterial({
+    this.cloudMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 0.86,
-      metalness: 0.0,
     });
     this.cloudMesh = new THREE.InstancedMesh(puffGeo, this.cloudMat, this.cloudPuffCount);
     this.cloudMesh.frustumCulled = false;
@@ -437,6 +440,11 @@ export class SkyAtmosphere {
     }
     this.updateCloudMatrices(1.0);
     scene.add(this.cloudMesh);
+  }
+
+  public setQuality(quality: QualityPreset): void {
+    this.activeQuality = quality;
+    this.cloudMesh.count = quality === 'high' ? this.cloudPuffCount : quality === 'medium' ? 150 : 84;
   }
 
   public formatClock(): string {
@@ -531,6 +539,10 @@ export class SkyAtmosphere {
     this.cloudMat.emissiveIntensity =
       (this.currentMode === 'night' || t.nightFactor > 0.7 ? 0.16 : 0.14) + flash * 0.9;
 
+    this.lastAppliedHour = this.hour;
+    this.lastAppliedOvercast = overcast;
+    this.lastAppliedLightning = flash;
+    void this.activeQuality;
     void TMP_COL_A;
   }
 
@@ -566,9 +578,16 @@ export class SkyAtmosphere {
     if (this.currentMode === 'cycle') {
       this.hour = (this.hour + dt * this.cycleSpeedHoursPerSec) % 24;
     }
-    this.applyCurrentHour(sunLight, hemiLight, scene, weather);
-
     const overcast = weather?.overcast ?? 0;
+    const flash = weather?.lightningFlash ?? 0;
+    if (
+      Math.abs(this.hour - this.lastAppliedHour) > 0.002 ||
+      Math.abs(overcast - this.lastAppliedOvercast) > 0.002 ||
+      Math.abs(flash - this.lastAppliedLightning) > 0.002
+    ) {
+      this.applyCurrentHour(sunLight, hemiLight, scene, weather);
+    }
+
     const scaleMul = 1.0 + overcast * 0.45;
     const windSpeedMul = 1.0 + overcast * 1.2;
 

@@ -435,12 +435,15 @@ export class HudView {
       const dz = tf.pos.z - f.pos.z;
       const d = Math.hypot(dx, dy, dz);
 
-      if (t.team !== player.team && !t.isParked && d <= 1000 && d > 5) {
+      if (t.team !== player.team && !t.isParked && d <= 850 && d > 5) {
         const alignDot = (dx * noseDirWorld.x + dy * noseDirWorld.y + dz * noseDirWorld.z) / d;
-        const score = (1 - alignDot) * 900 + d * 0.35;
-        if (score < bestScore) {
-          bestScore = score;
-          bestTarget = t;
+        // Require target inside wide forward cone so enemies behind/beside never hijack lead reticle
+        if (alignDot > 0.45) {
+          const score = (1 - alignDot) * 900 + d * 0.35;
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = t;
+          }
         }
       }
 
@@ -455,7 +458,7 @@ export class HudView {
           const m = this.getPooledMarker(activeCount++);
           const isAlly = t.team === player.team;
           m.el.classList.toggle('is-ally', isAlly);
-          m.labelEl.textContent = t.isParked ? 'Target' : t.spec.nameRu;
+          m.labelEl.textContent = t.isParked ? 'Target' : isAlly ? 'Ally · I-16' : t.spec.nameRu;
           m.distEl.textContent = `${Math.round(d)} m`;
           m.el.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${(scr.y - 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
           if (m.el.style.display !== 'flex') m.el.style.display = 'flex';
@@ -483,7 +486,12 @@ export class HudView {
         bestTarget.flight.vel,
         activeGun.weapon,
       );
-      this.tmpLead.set(leadRes.point.x, leadRes.point.y, leadRes.point.z);
+      // Project lead point on the EXACT 800 m sphere as nose crosshair -> zero chase camera parallax!
+      this.tmpLead.set(
+        this.tmpPos.x + leadRes.aimDir.x * 800,
+        this.tmpPos.y + leadRes.aimDir.y * 800,
+        this.tmpPos.z + leadRes.aimDir.z * 800,
+      );
       const leadScreen = this.projectToScreen(this.tmpLead, camera, w, h);
       if (leadScreen) {
         this.leadPip.classList.remove('hidden');

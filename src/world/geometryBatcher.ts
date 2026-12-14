@@ -9,12 +9,15 @@ interface MergeBucket {
   geometries: THREE.BufferGeometry[];
 }
 
-function canBakeToVertexColor(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
+function canBakeToVertexColor(
+  mat: THREE.Material,
+): mat is THREE.MeshStandardMaterial | THREE.MeshLambertMaterial {
   const std = mat as THREE.MeshStandardMaterial;
-  if (!std.isMeshStandardMaterial) return false;
+  const lam = mat as THREE.MeshLambertMaterial;
+  if (!std.isMeshStandardMaterial && !lam.isMeshLambertMaterial) return false;
   if (std.transparent || std.vertexColors) return false;
   if (std.emissive && std.emissive.getHex() !== 0) return false;
-  if ((std.metalness ?? 0) > 0.25) return false;
+  if (std.isMeshStandardMaterial && (std.metalness ?? 0) > 0.25) return false;
   return true;
 }
 
@@ -73,13 +76,16 @@ function pushMeshToBucket(
   let key = `${mat.uuid}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}`;
 
   if (canBakeToVertexColor(mat)) {
-    const roughBucket = (mat.roughness ?? 0.5) < 0.65 ? 0.5 : 0.85;
+    const rawRough = (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial
+      ? ((mat as THREE.MeshStandardMaterial).roughness ?? 0.5)
+      : 0.78;
+    const roughBucket = rawRough < 0.42 ? 0.35 : 0.78;
     const rimS = 0.2;
     const mapTex = mat.map ?? undefined;
     targetMat = getSharedToyMaterial({
       color: 0xffffff,
       roughness: roughBucket,
-      metalness: 0.05,
+      metalness: rawRough < 0.42 ? 0.1 : 0.0,
       rimStrength: rimS,
       vertexColors: true,
       map: mapTex,

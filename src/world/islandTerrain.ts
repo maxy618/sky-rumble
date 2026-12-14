@@ -43,7 +43,7 @@ function fbm(x: number, z: number): number {
 }
 
 export const TERRAIN_SIZE = 8400;
-export const TERRAIN_SEGS = 176;
+export const TERRAIN_SEGS = 152;
 
 export const RUNWAY_SURFACE_Y = 10.175;
 export const APRON_SURFACE_Y = 10.15;

@@ -146,25 +146,48 @@ export function computeBallisticLeadPoint(
   targetPos: Vec3,
   targetVel: Vec3,
   weapon: WeaponSpec,
-): { point: Vec3; tof: number; distM: number } {
-  const relPos = v3Sub(targetPos, shooterPos);
-  const distM = v3Len(relPos);
-  const relVel = v3Sub(targetVel, shooterVel);
-  let tof = clamp(distM / Math.max(100, weapon.muzzleVelocityMs), 0.01, 2.5);
-  let aimPoint: Vec3 = { ...targetPos };
+): { point: Vec3; aimDir: Vec3; tof: number; distM: number } {
+  const dx0 = targetPos.x - shooterPos.x;
+  const dy0 = targetPos.y - shooterPos.y;
+  const dz0 = targetPos.z - shooterPos.z;
+  const distM = Math.hypot(dx0, dy0, dz0);
+  const muzzle = Math.max(100, weapon.muzzleVelocityMs);
+  const k = weapon.ballisticDrag;
 
-  for (let i = 0; i < 4; i++) {
-    aimPoint = {
-      x: targetPos.x + relVel.x * tof,
-      y: targetPos.y + relVel.y * tof + 0.5 * 9.81 * tof * tof,
-      z: targetPos.z + relVel.z * tof,
+  let tof = clamp(distM / muzzle, 0.01, 2.4);
+  let aimDir: Vec3 = distM > 1e-4 ? { x: dx0 / distM, y: dy0 / distM, z: dz0 / distM } : { x: 0, y: 0, z: -1 };
+  let reqDisp: Vec3 = { x: dx0, y: dy0, z: dz0 };
+
+  // 6-iteration exact analytical quadratic-drag + gravity + shooter-velocity solver
+  for (let i = 0; i < 6; i++) {
+    const vInitX = shooterVel.x + aimDir.x * muzzle;
+    const vInitY = shooterVel.y + aimDir.y * muzzle;
+    const vInitZ = shooterVel.z + aimDir.z * muzzle;
+    const speed0 = Math.hypot(vInitX, vInitY, vInitZ);
+    const ks = k * speed0;
+    const dragT = ks > 1e-6 ? Math.log(1 + ks * tof) / ks : tof;
+
+    reqDisp = {
+      x: dx0 + targetVel.x * tof - shooterVel.x * dragT,
+      y: dy0 + targetVel.y * tof - shooterVel.y * dragT + 0.5 * 9.81 * tof * tof,
+      z: dz0 + targetVel.z * tof - shooterVel.z * dragT,
     };
-    const d = v3Len(v3Sub(aimPoint, shooterPos));
-    const avgBulletSpeed = weapon.muzzleVelocityMs / (1 + 0.5 * weapon.ballisticDrag * weapon.muzzleVelocityMs * tof);
-    tof = clamp(d / Math.max(180, avgBulletSpeed), 0.01, 2.5);
+    const dispLen = Math.hypot(reqDisp.x, reqDisp.y, reqDisp.z) || 1;
+    aimDir = { x: reqDisp.x / dispLen, y: reqDisp.y / dispLen, z: reqDisp.z / dispLen };
+
+    const dragTNeeded = dispLen / muzzle;
+    tof =
+      ks > 1e-6
+        ? clamp((Math.exp(clamp(ks * dragTNeeded, 0, 1.8)) - 1) / ks, 0.01, 2.4)
+        : clamp(dragTNeeded, 0.01, 2.4);
   }
 
-  return { point: aimPoint, tof, distM };
+  const point: Vec3 = {
+    x: shooterPos.x + reqDisp.x,
+    y: shooterPos.y + reqDisp.y,
+    z: shooterPos.z + reqDisp.z,
+  };
+  return { point, aimDir, tof, distM };
 }
 
 export class BallisticsSystem {

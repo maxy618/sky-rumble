@@ -16,19 +16,17 @@ export interface ToyToonOptions {
   unique?: boolean;
 }
 
-const sharedToyMatCache = new Map<string, THREE.MeshStandardMaterial>();
+export type ToyMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+
+const sharedToyMatCache = new Map<string, ToyMaterial>();
 const sharedOutlineMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
-/**
- * Hybrid Stylized Cel-Shading + Soft Toy PBR material.
- * Preserves Three.js shadows & bloom while quantizing harsh lighting into smooth
- * toy-like painterly bands + adding a subtle warm rim highlight.
- */
-export function applyToyToonShader(
-  mat: THREE.MeshStandardMaterial,
-  rimColor = 0xffe4b5,
-  rimStrength = 0.24,
-): THREE.MeshStandardMaterial {
+function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.MeshLambertMaterial>(
+  mat: T,
+  rimColor: number,
+  rimStrength: number,
+  cacheTag: string,
+): T {
   const rimCol = new THREE.Color(rimColor);
   mat.userData.rimUniform = { value: rimCol };
   mat.userData.rimStrengthUniform = { value: rimStrength };
@@ -43,18 +41,15 @@ export function applyToyToonShader(
       uniform float uRimStrength;
       ` + shader.fragmentShader;
 
-    // Add soft cel-ramp contrast & warm toy rim light right before final output
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
       vec3 viewDir = normalize(vViewPosition);
       float fresnel = pow(1.0 - saturate(dot(normal, viewDir)), 3.0);
       outgoingLight += uRimColor * fresnel * uRimStrength * diffuseColor.rgb;
-      // Warm ground-bounce GI (illuminates underwings, bellies & eaves gently from sunlit terrain/sea)
       vec3 worldN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
       float groundBounce = pow(max(0.0, -worldN.y), 1.35);
       outgoingLight += vec3(0.16, 0.14, 0.10) * groundBounce * diffuseColor.rgb;
-      // Soft painterly tone curve (between smooth PBR and crisp cel shading)
       float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
       float toonBoost = mix(0.92, 1.14, smoothstep(0.18, 0.65, lum));
       outgoingLight *= toonBoost;
@@ -62,11 +57,70 @@ export function applyToyToonShader(
       `,
     );
   };
-  mat.customProgramCacheKey = () => `toy-toon-pbr-v2`;
+  mat.customProgramCacheKey = () => cacheTag;
   return mat;
 }
 
-export function getSharedToyMaterial(opts: ToyToonOptions = {}): THREE.MeshStandardMaterial {
+/**
+ * Full-PBR stylized cel-shading material for glossy/metallic hero meshes (aircraft, dome).
+ */
+export function applyToyToonShader(
+  mat: THREE.MeshStandardMaterial,
+  rimColor = 0xffe4b5,
+  rimStrength = 0.24,
+): THREE.MeshStandardMaterial {
+  return injectToyRimAndBounce(mat, rimColor, rimStrength, 'toy-toon-pbr-v2');
+}
+
+/**
+ * Ultra-fast stylized Lambert cel-shading material (~2.5x lower fragment ALU cost vs GGX PBR!)
+ * preserving identical painterly cel-contrast, warm rim & ground-bounce GI for matte world geometry.
+ */
+export function applyToyLambertShader(
+  mat: THREE.MeshLambertMaterial,
+  rimColor = 0xffe4b5,
+  rimStrength = 0.20,
+): THREE.MeshLambertMaterial {
+  return injectToyRimAndBounce(mat, rimColor, rimStrength, 'toy-toon-lambert-v1');
+}
+
+function buildToyMatInstance(opts: ToyToonOptions): ToyMaterial {
+  const roughness = opts.roughness ?? 0.45;
+  const metalness = opts.metalness ?? 0.05;
+  const rimColor = opts.rimColor ?? 0xffe6bd;
+  const rimStrength = opts.rimStrength ?? 0.22;
+
+  // Use ultra-fast Lambert cel-shader for matte non-metallic surfaces (terrain, trees, houses, clouds)
+  if (metalness <= 0.05 && roughness >= 0.45) {
+    const lam = new THREE.MeshLambertMaterial({
+      color: opts.color ?? 0xffffff,
+      emissive: opts.emissive ?? 0x000000,
+      emissiveIntensity: opts.emissiveIntensity ?? 1.0,
+      transparent: opts.transparent ?? false,
+      opacity: opts.opacity ?? 1.0,
+      vertexColors: opts.vertexColors ?? false,
+      side: opts.side ?? THREE.FrontSide,
+      map: opts.map ?? null,
+    });
+    return applyToyLambertShader(lam, rimColor, rimStrength);
+  }
+
+  const std = new THREE.MeshStandardMaterial({
+    color: opts.color ?? 0xffffff,
+    roughness,
+    metalness,
+    emissive: opts.emissive ?? 0x000000,
+    emissiveIntensity: opts.emissiveIntensity ?? 1.0,
+    transparent: opts.transparent ?? false,
+    opacity: opts.opacity ?? 1.0,
+    vertexColors: opts.vertexColors ?? false,
+    side: opts.side ?? THREE.FrontSide,
+    map: opts.map ?? null,
+  });
+  return applyToyToonShader(std, rimColor, rimStrength);
+}
+
+export function getSharedToyMaterial(opts: ToyToonOptions = {}): ToyMaterial {
   const color = opts.color ?? 0xffffff;
   const roughness = opts.roughness ?? 0.45;
   const metalness = opts.metalness ?? 0.05;
@@ -79,45 +133,22 @@ export function getSharedToyMaterial(opts: ToyToonOptions = {}): THREE.MeshStand
   const vertexColors = opts.vertexColors ?? false;
   const side = opts.side ?? THREE.FrontSide;
   const mapUuid = opts.map ? opts.map.uuid : 'nomap';
+  const kind = metalness <= 0.05 && roughness >= 0.45 ? 'lam' : 'std';
 
-  const key = `${color}|${roughness.toFixed(2)}|${metalness.toFixed(2)}|${emissive}|${emissiveIntensity.toFixed(2)}|${rimColor}|${rimStrength.toFixed(2)}|${transparent ? 1 : 0}|${opacity.toFixed(2)}|${vertexColors ? 1 : 0}|${side}|${mapUuid}`;
+  const key = `${kind}|${color}|${roughness.toFixed(2)}|${metalness.toFixed(2)}|${emissive}|${emissiveIntensity.toFixed(2)}|${rimColor}|${rimStrength.toFixed(2)}|${transparent ? 1 : 0}|${opacity.toFixed(2)}|${vertexColors ? 1 : 0}|${side}|${mapUuid}`;
   const cached = sharedToyMatCache.get(key);
   if (cached) return cached;
 
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness,
-    emissive,
-    emissiveIntensity,
-    transparent,
-    opacity,
-    vertexColors,
-    side,
-    map: opts.map ?? null,
-  });
-  applyToyToonShader(mat, rimColor, rimStrength);
+  const mat = buildToyMatInstance(opts);
   sharedToyMatCache.set(key, mat);
   return mat;
 }
 
-export function createToyMaterial(opts: ToyToonOptions = {}): THREE.MeshStandardMaterial {
+export function createToyMaterial(opts: ToyToonOptions = {}): ToyMaterial {
   if (!opts.unique) {
     return getSharedToyMaterial(opts);
   }
-  const mat = new THREE.MeshStandardMaterial({
-    color: opts.color ?? 0xffffff,
-    roughness: opts.roughness ?? 0.45,
-    metalness: opts.metalness ?? 0.05,
-    emissive: opts.emissive ?? 0x000000,
-    emissiveIntensity: opts.emissiveIntensity ?? 1.0,
-    transparent: opts.transparent ?? false,
-    opacity: opts.opacity ?? 1.0,
-    vertexColors: opts.vertexColors ?? false,
-    side: opts.side ?? THREE.FrontSide,
-    map: opts.map ?? null,
-  });
-  return applyToyToonShader(mat, opts.rimColor ?? 0xffe6bd, opts.rimStrength ?? 0.22);
+  return buildToyMatInstance(opts);
 }
 
 export function getCachedOutlineMaterial(
@@ -148,10 +179,6 @@ export function getCachedOutlineMaterial(
   return outlineMat;
 }
 
-/**
- * Adds a thin crisp inverted-hull outline to aircraft meshes using a cached outline material
- * so 20+ aircraft share a tiny material set and stay visible against clouds & ocean.
- */
 export function addSelectiveAircraftOutline(
   root: THREE.Object3D,
   thickness = 0.028,
@@ -165,7 +192,6 @@ export function addSelectiveAircraftOutline(
     if ((obj as THREE.Mesh).isMesh) {
       const mesh = obj as THREE.Mesh;
       const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-      // Skip transparent glass / prop blur / decals
       if (mat && (mat as THREE.Material).transparent) return;
       if (mesh.name.includes('star') || mesh.name.includes('blur') || mesh.name.includes('windscreen')) return;
       if (meshFilter && !meshFilter(mesh)) return;

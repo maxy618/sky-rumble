@@ -212,6 +212,8 @@ async function bootstrap(): Promise<void> {
     saveSettings(next);
     input.updateSettings(next);
     sceneMgr.setQuality(next.quality);
+    sky.setQuality(next.quality);
+    livingPropsRt.setQuality(next.quality);
     weather.setMode(next.weather);
     sky.setTimeMode(
       next.timeOfDay,
@@ -364,8 +366,9 @@ async function bootstrap(): Promise<void> {
 
   try {
     if ('serviceWorker' in navigator) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (!reloadingForUpdate) {
+        if (hadController && !reloadingForUpdate) {
           reloadingForUpdate = true;
           window.location.reload();
         }
@@ -387,21 +390,28 @@ async function bootstrap(): Promise<void> {
       if (ev.reason !== 'overheat' && (ev.wasDetached || ev.severity !== 'hit' || Math.random() < 0.35)) {
         vfx.spawnImpactSparks(ev.worldPos);
       }
-      if (ev.wasDetached) {
-        sound.playWingRip();
-        cameraRig.addShake(isPlayerTarget ? 0.75 : 0.25);
-        if (isPlayerTarget) {
+
+      if (isPlayerTarget) {
+        if (ev.severity === 'fatal') {
+          sound.playKillConfirm();
+          cameraRig.addShake(0.85);
+          if (ev.partId === 'pilot') {
+            hud.showToast('PILOT KNOCKED OUT', 3.0);
+          }
+        } else if (ev.wasDetached) {
+          sound.playWingRip();
+          cameraRig.addShake(0.75);
           hud.showToast(`Detached: ${spec.parts[ev.partId].labelRu}`);
+        } else if (ev.severity === 'critical') {
+          sound.playCriticalHit();
+          cameraRig.addShake(0.38);
+          if (ev.partId === 'fuel_tank') hud.showToast('FUEL TANK LEAKING!', 2.4);
+          else if (ev.partId === 'engine') hud.showToast('ENGINE / OIL DAMAGED!', 2.4);
+        } else if (ev.reason === 'ballistic') {
+          sound.playHitConfirm();
+          cameraRig.addShake(0.10);
         }
-      }
-      if (isPlayerTarget && !ev.wasDetached && ev.severity === 'critical') {
-        if (ev.partId === 'fuel_tank') hud.showToast('FUEL TANK LEAKING!', 2.4);
-        else if (ev.partId === 'engine') hud.showToast('ENGINE / OIL DAMAGED!', 2.4);
-      }
-      if (isPlayerTarget && ev.partId === 'pilot' && ev.severity === 'fatal') {
-        hud.showToast('PILOT KNOCKED OUT', 3.0);
-      }
-      if (ev.attackerId === 'player') {
+      } else if (ev.attackerId === 'player') {
         hud.triggerHitMarker(ev.severity);
         if (ev.severity === 'fatal') {
           playerKills++;
@@ -414,7 +424,12 @@ async function bootstrap(): Promise<void> {
         } else {
           sound.playHitConfirm();
         }
+        if (ev.wasDetached && ev.severity !== 'fatal') {
+          sound.playWingRip();
+          cameraRig.addShake(0.10);
+        }
       }
+      // AI-vs-AI hits/crits/fatals/detachments stay silent so player only hears their own combat cues!
     }
   };
 
@@ -586,11 +601,11 @@ async function bootstrap(): Promise<void> {
       for (const s of aiFleet.flying) {
         if (s.respawnTimer > 0) continue;
         const d = v3Len(v3Sub(s.entity.flight.pos, sceneMgr.camera.position));
-        s.entity.updateLodAndCulling(d, false);
+        s.entity.updateLodAndCulling(d, false, settings.quality);
       }
       for (const p of aiFleet.parked) {
         const d = v3Len(v3Sub(p.flight.pos, sceneMgr.camera.position));
-        p.updateLodAndCulling(d, false);
+        p.updateLodAndCulling(d, false, settings.quality);
       }
       sound.updateFlightAudio(0.22, 0, true, false);
     } else if (mode === 'flight') {
@@ -985,7 +1000,7 @@ async function bootstrap(): Promise<void> {
           y: slot.entity.flight.pos.y - player.flight.pos.y,
           z: slot.entity.flight.pos.z - player.flight.pos.z,
         });
-        slot.entity.updateLodAndCulling(d, !slot.entity.damage.destroyed && d <= 1000);
+        slot.entity.updateLodAndCulling(d, !slot.entity.damage.destroyed && d <= 1000, settings.quality);
         if (d < 130) {
           sound.playFlyby(d);
         }
@@ -996,7 +1011,7 @@ async function bootstrap(): Promise<void> {
           y: p.flight.pos.y - player.flight.pos.y,
           z: p.flight.pos.z - player.flight.pos.z,
         });
-        p.updateLodAndCulling(d, !p.damage.destroyed && d <= 1000);
+        p.updateLodAndCulling(d, !p.damage.destroyed && d <= 1000, settings.quality);
       }
 
       cameraRig.updateFlight(

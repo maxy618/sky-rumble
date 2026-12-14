@@ -144,4 +144,42 @@ describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
     expect(leadSlow.tof).toBeGreaterThan(leadFast.tof);
     expect(leadSlow.point.x).toBeGreaterThan(leadFast.point.x);
   });
+
+  it('lands live rounds on a fast crossing target 420m away when aiming along computeBallisticLeadPoint.aimDir', () => {
+    const b = new BallisticsSystem();
+    const shooter = createFlightState('player', { x: 0, y: 400, z: 0 }, 0, 95, false);
+    const shooterDmg = createDamageState(spec);
+    const guns = createGunRuntimes(spec);
+
+    const target = createFlightState('red_cross', { x: -45, y: 380, z: -420 }, 0, 85, false);
+    target.vel = { x: 85, y: -12, z: -18 };
+    const targetDmg = createDamageState(spec);
+
+    const lead = computeBallisticLeadPoint(shooter.pos, shooter.vel, target.pos, target.vel, WEAPONS.shkas_762);
+    // Orient shooter nose strictly onto solved aimDir (-Z forward)
+    const dir = lead.aimDir;
+    const yaw = Math.atan2(-dir.x, -dir.z);
+    const pitch = Math.asin(Math.max(-0.99, Math.min(0.99, dir.y)));
+    const qx = Math.sin(pitch * 0.5) * Math.cos(yaw * 0.5);
+    const qy = Math.sin(yaw * 0.5) * Math.cos(pitch * 0.5);
+    const qz = -Math.sin(yaw * 0.5) * Math.sin(pitch * 0.5);
+    const qw = Math.cos(yaw * 0.5) * Math.cos(pitch * 0.5);
+    shooter.quat = { x: qx, y: qy, z: qz, w: qw };
+
+    let hitCount = 0;
+    const dt = 1 / 120;
+    for (let s = 0; s < 140; s++) {
+      b.fireGuns('player', shooter, shooterDmg, guns, s < 14, dt, 'blue');
+      shooter.pos.x += shooter.vel.x * dt;
+      shooter.pos.y += shooter.vel.y * dt;
+      shooter.pos.z += shooter.vel.z * dt;
+      target.pos.x += target.vel.x * dt;
+      target.pos.y += target.vel.y * dt;
+      target.pos.z += target.vel.z * dt;
+      const res = b.step(dt, [{ id: 'red_cross', team: 'red', spec, flight: target, damage: targetDmg }]);
+      hitCount += res.damageEvents.length;
+    }
+
+    expect(hitCount).toBeGreaterThan(0);
+  });
 });

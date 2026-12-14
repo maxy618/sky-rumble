@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AircraftSpec, PartId } from '../data/aircraft';
+import { QualityPreset } from '../input/settings';
 import { BaseVehicleEntity } from './baseVehicleEntity';
 import { LiverySpec } from '../data/liveries';
 import { FlightState, createFlightState } from '../physics/aerodynamics';
@@ -54,7 +55,7 @@ interface AircraftBlueprint {
   articulatedTemplate: THREE.Group;
   lodFlyingGeo: THREE.BufferGeometry;
   lodParkedGeo: THREE.BufferGeometry;
-  sharedMat: THREE.MeshStandardMaterial;
+  sharedMat: THREE.Material;
 }
 
 const blueprintCache = new Map<string, AircraftBlueprint>();
@@ -475,10 +476,10 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     }
   }
 
-  public updateLodAndCulling(camDist: number, highlighted: boolean): void {
+  public updateLodAndCulling(camDist: number, highlighted: boolean, quality: QualityPreset = 'high'): void {
     if (this.isPlayer) {
       this.articulatedRoot.visible = true;
-      this.setShadowCasting(true);
+      this.setShadowCasting(quality !== 'low');
       this.setOutlineHighlighted(true);
       return;
     }
@@ -491,9 +492,11 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       }
     }
 
-    const showHighlight = !this.damage.destroyed && highlighted;
-    const useLod = !anyDetached && camDist > 140;
-    const castShadows = camDist < 145 && !this.damage.destroyed;
+    const lodDist = quality === 'high' ? 140 : quality === 'medium' ? 95 : 55;
+    const shadowDist = quality === 'high' ? 145 : quality === 'medium' ? 90 : 0;
+    const showHighlight = quality !== 'low' && !this.damage.destroyed && highlighted;
+    const useLod = !anyDetached && camDist > lodDist;
+    const castShadows = shadowDist > 0 && camDist < shadowDist && !this.damage.destroyed;
 
     if (useLod && this.lodMesh) {
       this.articulatedRoot.visible = false;

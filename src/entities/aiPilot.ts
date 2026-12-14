@@ -28,6 +28,7 @@ export interface AiSlot {
   smokeTimer: number;
   fuelLeakTimer: number;
   thinkTimer: number;
+  physAccum: number;
   throttleCmd: number;
   triggerHeld: boolean;
   killReported: boolean;
@@ -160,6 +161,7 @@ export class AiFleetManager {
         smokeTimer: 0,
         fuelLeakTimer: 0,
         thinkTimer: (i * 0.011) % 0.1,
+        physAccum: 0,
         throttleCmd: 0.88,
         triggerHeld: false,
         killReported: false,
@@ -226,6 +228,7 @@ export class AiFleetManager {
         smokeTimer: 0,
         fuelLeakTimer: 0,
         thinkTimer: (i * 0.013) % 0.1,
+        physAccum: 0,
         throttleCmd: 0.88,
         triggerHeld: false,
         killReported: false,
@@ -470,23 +473,25 @@ export class AiFleetManager {
           // Lead-Pursuit Dogfight Attack
           const weapon = ent.guns[0].weapon;
           const lead = computeBallisticLeadPoint(pos, ent.flight.vel, bestEnemy.flight.pos, bestEnemy.flight.vel, weapon);
-          const aimTarget = { ...lead.point };
           if (lead.distM > 460) {
-            // High yo-yo energy retention at medium distance
-            aimTarget.y += 24;
+            desiredAimDir = v3Norm({
+              x: lead.aimDir.x,
+              y: lead.aimDir.y + 0.04,
+              z: lead.aimDir.z,
+            });
+          } else {
+            desiredAimDir = lead.aimDir;
           }
-          desiredAimDir = v3Norm(v3Sub(aimTarget, pos));
           const aimCos = v3Dot(fwd, desiredAimDir);
 
           if (lead.distM < 210 && ent.flight.iasKmh > bestEnemy.flight.iasKmh + 40) {
-            slot.throttleCmd = 0.62; // Cut throttle slightly to stay behind target tail instead of overshooting
+            slot.throttleCmd = 0.62;
           } else {
             slot.throttleCmd = aimCos < 0.72 || pos.y < 320 ? 1.05 : 0.90;
           }
 
           // Pull trigger within effective 7.62 ShKAS range with friendly-fire ray safety check!
-          const pureLead = v3Norm(v3Sub(lead.point, pos));
-          const leadAngleDot = v3Dot(fwd, pureLead);
+          const leadAngleDot = v3Dot(fwd, lead.aimDir);
           if (lead.distM < 560 && leadAngleDot > 0.992) {
             let friendInLine = false;
             for (const fnd of combatTargets) {
@@ -541,43 +546,50 @@ export class AiFleetManager {
         slot.triggerHeld = false;
       }
 
-      const instCmd = slot.instructor.update(
-        ent.flight,
-        spec,
-        ent.damage,
-        {
-          roll: deadOrCrippled ? 0.35 : 0,
-          pitch: 0,
-          yaw: 0,
-        },
-        dt,
-      );
+      // Distant AI outside visual dogfight (> 1100 m) step cleanly at 30 Hz (saves ~50% AI physics CPU!)
+      const camDist = v3Len(v3Sub(ent.flight.pos, cameraPos));
+      const physDtTarget = camDist > 1100 ? 1 / 30 : 0;
+      slot.physAccum += dt;
+      if (slot.physAccum >= physDtTarget) {
+        const effDt = Math.min(0.05, slot.physAccum);
+        slot.physAccum = 0;
 
-      // Efficient 1–2 substep integration keeping 19 AI planes < 1ms total frame time
-      const subSteps = dt > 1 / 55 ? 2 : 1;
-      const subDt = dt / subSteps;
-      for (let i = 0; i < subSteps; i++) {
-        const evs = stepFlightPhysics(
+        const instCmd = slot.instructor.update(
           ent.flight,
           spec,
           ent.damage,
           {
-            roll: clamp(instCmd.roll, -1, 1),
-            pitch: clamp(instCmd.pitch, -1, 1),
-            yaw: clamp(instCmd.yaw, -1, 1),
-            throttle: deadOrCrippled ? 0 : slot.throttleCmd,
-            gearDown: false,
-            flapsStage: 0,
-            brake: 0,
+            roll: deadOrCrippled ? 0.35 : 0,
+            pitch: 0,
+            yaw: 0,
           },
-          subDt,
-          terrainQuery,
+          effDt,
         );
-        ent.handleDamageEvents(evs, debris);
+
+        const subSteps = effDt > 1 / 55 ? 2 : 1;
+        const subDt = effDt / subSteps;
+        for (let i = 0; i < subSteps; i++) {
+          const evs = stepFlightPhysics(
+            ent.flight,
+            spec,
+            ent.damage,
+            {
+              roll: clamp(instCmd.roll, -1, 1),
+              pitch: clamp(instCmd.pitch, -1, 1),
+              yaw: clamp(instCmd.yaw, -1, 1),
+              throttle: deadOrCrippled ? 0 : slot.throttleCmd,
+              gearDown: false,
+              flapsStage: 0,
+              brake: 0,
+            },
+            subDt,
+            terrainQuery,
+          );
+          ent.handleDamageEvents(evs, debris);
+        }
       }
 
       // Fire AI guns via shared BallisticsSystem
-      const camDist = v3Len(v3Sub(ent.flight.pos, cameraPos));
       if (!deadOrCrippled) {
         const shotEvents = ballistics.fireGuns(
           ent.id,

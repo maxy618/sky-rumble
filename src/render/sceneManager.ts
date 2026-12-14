@@ -129,13 +129,13 @@ export class SceneManager {
       ? quality === 'high'
         ? 1.15
         : quality === 'medium'
-          ? 0.95
-          : 0.78
+          ? 0.90
+          : 0.72
       : quality === 'high'
         ? 1.25
         : quality === 'medium'
           ? 1.0
-          : 0.85;
+          : 0.80;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.renderer.setPixelRatio(dpr);
 
@@ -150,6 +150,16 @@ export class SceneManager {
         : quality === 'medium'
           ? 768
           : 512;
+
+    const shadowHalf = quality === 'high' ? 145 : quality === 'medium' ? 115 : 100;
+    this.sunLight.shadow.camera.left = -shadowHalf;
+    this.sunLight.shadow.camera.right = shadowHalf;
+    this.sunLight.shadow.camera.top = shadowHalf;
+    this.sunLight.shadow.camera.bottom = -shadowHalf;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+
+    this.camera.far = quality === 'high' ? 18000 : quality === 'medium' ? 11000 : 8200;
+    this.camera.updateProjectionMatrix();
 
     this.sunLight.castShadow = quality !== 'low';
     if (this.sunLight.shadow.mapSize.width !== shadowMapSize) {
@@ -210,8 +220,9 @@ export class SceneManager {
     this.sunLight.target.updateMatrixWorld();
 
     if (this.sunLight.castShadow) {
+      const interval = this.quality === 'high' ? 1 / 60 : 1 / 30;
       this.shadowUpdateAccum += dt;
-      if (this.forceShadowRefresh || this.shadowUpdateAccum >= 1 / 60) {
+      if (this.forceShadowRefresh || this.shadowUpdateAccum >= interval) {
         this.shadowUpdateAccum = 0;
         this.forceShadowRefresh = false;
         this.renderer.shadowMap.needsUpdate = true;
