@@ -9,6 +9,7 @@ import { AiFleetManager } from './entities/aiPilot';
 import { InputManager } from './input/inputManager';
 import {
   GameSettings,
+  QualityPreset,
   TimeOfDay,
   WeatherMode,
   loadSettings,
@@ -27,7 +28,7 @@ import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/dama
 import { DebrisSystem } from './physics/debris';
 import { WarThunderInstructor } from './physics/instructor';
 import { clamp, lerp, qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Scale, v3Sub } from './physics/math';
-import { CAMERA_LABELS_RU, CameraRig } from './render/cameraRig';
+import { CAMERA_LABELS_RU, CameraMode, CameraRig } from './render/cameraRig';
 import { SceneManager } from './render/sceneManager';
 import { SkyAtmosphere } from './render/skyAtmosphere';
 import { VfxSystem } from './render/vfx';
@@ -123,6 +124,9 @@ async function bootstrap(): Promise<void> {
   let runwayRepairTimer = 0;
   let respawnDelayTimer = 0;
   let smoothedFps = 60;
+  let playerKills = 0;
+  let playerDeaths = 0;
+  let playerBalloons = 0;
 
   let hud!: HudView;
   let menus!: MenusView;
@@ -131,6 +135,7 @@ async function bootstrap(): Promise<void> {
     colliders,
     (pos, colorHex) => {
       vfx.spawnBalloonBurst(pos, colorHex);
+      playerBalloons++;
       hud?.showToast('Balloon burst!');
       sound.playWingRip();
     },
@@ -141,19 +146,66 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('pointerdown', () => sound.unlock(), { passive: true });
   window.addEventListener('keydown', () => sound.unlock(), { passive: true });
 
-  // PWA install & update support
+  // Native-feeling touch/gesture hygiene: suppress long-press context menu, selection, and vibration on canvas
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('selectstart', (e) => e.preventDefault());
+  document.addEventListener('dragstart', (e) => e.preventDefault());
+  canvas.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+
+  // PWA install & reliable update support
   let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | undefined;
+  let reloadingForUpdate = false;
 
-  const triggerInstallPwa = async () => {
-    if (!deferredInstallPrompt) return;
+  const triggerInstallPwa = async (): Promise<'prompted' | 'unavailable'> => {
+    if (!deferredInstallPrompt) return 'unavailable';
     await deferredInstallPrompt.prompt();
     const res = await deferredInstallPrompt.userChoice;
     if (res.outcome === 'accepted') {
       deferredInstallPrompt = null;
       hud.setInstallAvailable(false);
-      menus.setInstallAvailable(false);
+      menus.markInstalled();
     }
+    return 'prompted';
+  };
+
+  const forceCleanReload = async () => {
+    if (reloadingForUpdate) return;
+    reloadingForUpdate = true;
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+        for (const r of regs) {
+          r.waiting?.postMessage({ type: 'SKIP_WAITING' });
+        }
+      }
+      if (updateSwFn) {
+        await updateSwFn(true);
+      }
+    } catch {
+      // Fall through to clean reload
+    }
+    window.location.reload();
+  };
+
+  const checkForUpdates = async (): Promise<'updated' | 'up-to-date'> => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update()));
+        if (regs.some((r) => Boolean(r.waiting || r.installing))) {
+          return 'updated';
+        }
+      }
+    } catch {
+      // Ignore network offline checks
+    }
+    return 'up-to-date';
   };
 
   const applySettings = (next: GameSettings) => {
@@ -205,25 +257,46 @@ async function bootstrap(): Promise<void> {
       respawnPlayer(false);
       hud.showToast('I-16 on Runway');
     },
-    onInstallPwa: triggerInstallPwa,
+    onInstallPwa: () => {
+      void triggerInstallPwa();
+    },
   });
 
   const mobileControls = new MobileControls(mobileRoot, input, () => sound.unlock());
 
-  menus = new MenusView(menuRoot, settings, {
-    onStartFlight: () => {
-      sound.unlock();
-      mode = 'flight';
-      input.setFlightActive(true);
+  const startActiveFlight = (isFreshLaunch: boolean) => {
+    sound.unlock();
+    mode = 'flight';
+    input.setFlightActive(true);
+    if (isFreshLaunch) {
       input.throttle = 0.0;
       player.flight.throttle = 0.0;
-      menus.setTitleVisible(false);
-      hud.setVisible(true);
-      cameraRig.resetToFlight(player.flight);
-      input.requestPointerLockSafe();
-      document.body.classList.toggle('mobile-active', input.isTouchDevice());
-      hud.showToast('Ready on Allied Runway · W/S: Throttle · Mouse: Aim · RMB: Zoom · Alt: Cursor');
-    },
+    }
+    menus.setTitleVisible(false);
+    hud.setVisible(true);
+    cameraRig.resetToFlight(player.flight);
+    input.requestPointerLockSafe();
+    const isTouch = input.isTouchDevice();
+    document.body.classList.toggle('mobile-active', isTouch);
+    if (isTouch) {
+      const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches;
+      if (!isStandalone) {
+        void document.documentElement.requestFullscreen?.().catch(() => {});
+        const ori = screen.orientation as unknown as { lock?: (o: string) => Promise<void> } | undefined;
+        void ori?.lock?.('landscape').catch(() => {});
+      }
+    }
+    if (isFreshLaunch) {
+      hud.showToast(
+        isTouch
+          ? 'Ready on Allied Runway · Left Bar: Throttle · Drag Right: Aim'
+          : 'Ready on Allied Runway · W/S: Throttle · Mouse: Aim · C: Look · RMB: Zoom',
+      );
+    }
+  };
+
+  menus = new MenusView(menuRoot, settings, {
+    onStartFlight: () => startActiveFlight(true),
     onResumeFlight: () => {
       mode = 'flight';
       input.setFlightActive(true);
@@ -235,6 +308,14 @@ async function bootstrap(): Promise<void> {
       mode = 'flight';
       input.setFlightActive(true);
     },
+    onPlayAgain: () => {
+      aiFleet.resetMatch();
+      playerKills = 0;
+      playerDeaths = 0;
+      playerBalloons = 0;
+      respawnPlayer(false);
+      startActiveFlight(true);
+    },
     onSettingsChanged: applySettings,
     onHourScrub: (hour: number) => {
       settings.customHour = hour;
@@ -244,8 +325,9 @@ async function bootstrap(): Promise<void> {
     },
     onInstallPwa: triggerInstallPwa,
     onApplyPwaUpdate: () => {
-      void updateSwFn?.(true);
+      void forceCleanReload();
     },
+    onCheckForUpdate: checkForUpdates,
   });
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -253,6 +335,12 @@ async function bootstrap(): Promise<void> {
     deferredInstallPrompt = e as BeforeInstallPromptEvent;
     hud.setInstallAvailable(true);
     menus.setInstallAvailable(true);
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    hud.setInstallAvailable(false);
+    menus.markInstalled();
   });
 
   // Optional F8 structural wing-detach demo/QA shortcut during flight
@@ -275,6 +363,14 @@ async function bootstrap(): Promise<void> {
   });
 
   try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!reloadingForUpdate) {
+          reloadingForUpdate = true;
+          window.location.reload();
+        }
+      });
+    }
     updateSwFn = registerSW({
       onNeedRefresh() {
         menus.showUpdateBanner();
@@ -308,6 +404,7 @@ async function bootstrap(): Promise<void> {
       if (ev.attackerId === 'player') {
         hud.triggerHitMarker(ev.severity);
         if (ev.severity === 'fatal') {
+          playerKills++;
           sound.playKillConfirm();
           const note = ev.partId === 'pilot' ? 'PILOT KNOCKED OUT' : spec.nameRu;
           hud.showToast(`AIRCRAFT DESTROYED · ${note}`, 3.2);
@@ -346,6 +443,24 @@ async function bootstrap(): Promise<void> {
     setTouchMode: (m: 'auto' | 'on' | 'off') => {
       settings.touchMode = m;
       applySettings(settings);
+    },
+    setQuality: (q: QualityPreset) => {
+      settings.quality = q;
+      applySettings(settings);
+      menus.syncSettings(settings);
+    },
+    setCameraMode: (m: CameraMode) => {
+      cameraRig.mode = m;
+    },
+    getCameraDebug: () => cameraRig.getDebugState(),
+    setScoresForTest: (blue: number, red: number) => {
+      aiFleet.setScoresForTest(blue, red);
+    },
+    openSettings: (inFlight = true) => {
+      mode = 'paused';
+      input.setFlightActive(false);
+      menus.setClockHour(sky.hour);
+      menus.openSettings(inFlight);
     },
     spawnAirborne: () => respawnPlayer(true),
     teleportTo: (x: number, y: number, z: number, yawRad = 0, speedMs = 92) => {
@@ -413,8 +528,8 @@ async function bootstrap(): Promise<void> {
           vel: { ...s.entity.flight.vel },
         })),
       debrisCount: debris.pieces.length,
-      drawCalls: sceneMgr.renderer.info.render.calls,
-      triangles: sceneMgr.renderer.info.render.triangles,
+      drawCalls: sceneMgr.lastDrawCalls,
+      triangles: sceneMgr.lastTriangles,
       hour: Number(sky.hour.toFixed(2)),
       weather: weather.state.effective,
       rainIntensity: weather.state.rainIntensity,
@@ -811,9 +926,10 @@ async function bootstrap(): Promise<void> {
         runwayRepairTimer = 0;
       }
 
-      // Auto-respawn shortly after fatal destruction
+      // Auto-respawn shortly after fatal destruction (unless match already ended at 20 points)
       if (player.damage.destroyed) {
         if (respawnDelayTimer === 0) {
+          playerDeaths++;
           aiFleet.notifyKill('blue');
           hud.showToast(
             player.damage.pilotDead
@@ -823,7 +939,7 @@ async function bootstrap(): Promise<void> {
           );
         }
         respawnDelayTimer += frameDt;
-        if (respawnDelayTimer > 3.2) {
+        if (respawnDelayTimer > 3.2 && aiFleet.matchWinner === null) {
           respawnPlayer(false);
         }
       }
@@ -846,6 +962,20 @@ async function bootstrap(): Promise<void> {
           hud.showToast(`${teamTag} ${name} Shot Down!`, 2.6);
         },
       });
+
+      const teamCounts = aiFleet.getTeamCounts(player);
+      if (teamCounts.matchWinner !== null) {
+        mode = 'paused';
+        input.setFlightActive(false);
+        menus.showMatchResult({
+          winner: teamCounts.matchWinner,
+          blueScore: teamCounts.blueScore,
+          redScore: teamCounts.redScore,
+          playerKills,
+          playerDeaths,
+          playerBalloons,
+        });
+      }
 
       // Highlight blue/red outline & LOD1/LOD0 switch strictly within 1000 m, plus flyby audio cue
       for (const slot of aiFleet.flying) {
@@ -901,9 +1031,9 @@ async function bootstrap(): Promise<void> {
         smoothedFps,
         settings.showFps,
         interpAlpha,
-        aiFleet.getTeamCounts(player),
+        teamCounts,
       );
-      mobileControls.sync(input.isTouchDevice(), input.throttle);
+      mobileControls.sync(input.isTouchDevice(), input.throttle, gearDown, flapsStage);
     }
 
     // Always animate living world, weather, debris, clouds, water, shafts & shadows
@@ -916,7 +1046,7 @@ async function bootstrap(): Promise<void> {
     townRt.update(frameDt, sky.currentTheme.nightFactor);
     livingPropsRt.update(frameDt, sky.currentTheme.nightFactor);
     shadowTargetTmp.set(player.flight.pos.x, 0, player.flight.pos.z);
-    sceneMgr.updateShadowCenter(shadowTargetTmp);
+    sceneMgr.updateShadowCenter(shadowTargetTmp, frameDt);
     sceneMgr.updateAtmospherePostFx(sky.currentTheme, weather.state.overcast, weather.state.lightningFlash);
     sceneMgr.render();
   };

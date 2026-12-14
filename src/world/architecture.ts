@@ -1033,13 +1033,13 @@ export function buildIndustrialCity(
   const whiteMat = createToyMaterial({ color: 0xf4f2ec, roughness: 0.45 });
   const redMat = createToyMaterial({ color: 0xd93829, roughness: 0.48 });
 
-  // Paved Main Factory Boulevards
+  // Paved Main Factory Boulevards (widened 32m combined-arms tank corridors!)
   for (const [rx, rz, rw, rd] of [
-    [0, 0, 560, 26],
-    [0, -140, 520, 20],
-    [0, 140, 520, 20],
-    [-120, 0, 24, 520],
-    [140, 0, 24, 520],
+    [0, 0, 580, 32],
+    [0, -145, 540, 24],
+    [0, 145, 540, 24],
+    [-125, 0, 28, 540],
+    [145, 0, 28, 540],
   ] as const) {
     const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.25, rd), asphaltMat);
     road.position.set(rx, 0.14, rz);
@@ -1047,12 +1047,12 @@ export function buildIndustrialCity(
     ig.add(road);
   }
 
-  // 4 Sawtooth-Roof Brick Factory Halls
+  // 4 Sawtooth-Roof Brick Factory Halls positioned neatly outside Central Factory Square Plaza
   const halls: Array<[number, number, number, number, number]> = [
-    [-60, -70, 86, 16, 52],
-    [-60, 75, 86, 16, 52],
-    [60, -70, 76, 18, 48],
-    [220, 65, 92, 19, 58],
+    [-105, -82, 82, 16, 48],
+    [-105, 86, 82, 16, 48],
+    [95, -82, 74, 18, 46],
+    [225, 76, 88, 19, 54],
   ];
   halls.forEach(([hx, hz, hw, hh, hd], idx) => {
     const body = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hd), idx % 2 === 0 ? brickMat : darkBrickMat);

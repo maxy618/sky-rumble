@@ -11,6 +11,8 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
+export const APP_VERSION = 'v0.4.5';
+
 function formatHourLabel(hour: number): string {
   const hNorm = ((hour % 24) + 24) % 24;
   const hh = Math.floor(hNorm);
@@ -18,27 +20,53 @@ function formatHourLabel(hour: number): string {
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
+export interface MatchSummaryData {
+  winner: 'blue' | 'red';
+  blueScore: number;
+  redScore: number;
+  playerKills: number;
+  playerDeaths: number;
+  playerBalloons: number;
+}
+
 export interface MenuCallbacks {
   onStartFlight: () => void;
   onResumeFlight: () => void;
   onRespawn: () => void;
+  onPlayAgain: () => void;
   onSettingsChanged: (settings: GameSettings) => void;
   onHourScrub: (hour: number) => void;
-  onInstallPwa: () => void;
+  onInstallPwa: () => Promise<'prompted' | 'unavailable'>;
   onApplyPwaUpdate: () => void;
+  onCheckForUpdate: () => Promise<'updated' | 'up-to-date'>;
+}
+
+function isRunningStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const mql = window.matchMedia?.('(display-mode: standalone)').matches;
+  const iosStandalone = (navigator as unknown as { standalone?: boolean }).standalone === true;
+  return Boolean(mql || iosStandalone);
 }
 
 export class MenusView {
   private readonly root: HTMLElement;
   private readonly titleOverlay: HTMLElement;
   private readonly settingsModal: HTMLElement;
+  private readonly matchModal: HTMLElement;
   private readonly updateBanner: HTMLElement;
+  private readonly installCard: HTMLElement;
+  private readonly installHint: HTMLElement;
   private readonly installTitleBtn: HTMLButtonElement;
+  private readonly checkUpdateBtn: HTMLButtonElement;
+  private readonly updateStatusText: HTMLElement;
 
   private settings: GameSettings;
   private callbacks: MenuCallbacks;
   private isPausedMode = false;
   private listeningKey: keyof Keybinds | null = null;
+  private installDismissed = false;
+  private hasNativeInstallPrompt = false;
+  private hasPendingUpdate = false;
 
   constructor(container: HTMLElement, initialSettings: GameSettings, callbacks: MenuCallbacks) {
     this.settings = initialSettings;
@@ -50,26 +78,42 @@ export class MenusView {
       <!-- Live 3D Airfield Title Overlay -->
       <div class="title-overlay" id="title-overlay">
         <div class="title-header">
-          <div class="title-badge">USSR · RANK I · BR 1.7</div>
+          <div class="title-badge">USSR · RANK I · BR 1.7 · ${APP_VERSION}</div>
           <h1 class="game-logo">SKY RUMBLE</h1>
           <div class="plane-subtitle">I-16 type 10 · 4 × 7.62 mm ShKAS</div>
         </div>
 
-        <div class="title-actions">
-          <button class="fly-btn" id="btn-fly">FLY</button>
-          <div class="title-sub-icons">
-            <button class="icon-pill icon-pill-lg" id="btn-title-tod" title="Time of Day">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            </button>
-            <button class="icon-pill icon-pill-lg" id="btn-title-weather" title="Weather">
-              <svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>
-            </button>
-            <button class="icon-pill icon-pill-lg" id="btn-title-settings" title="Settings &amp; Controls">
-              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
-            </button>
-            <button class="icon-pill icon-pill-lg hidden" id="btn-title-install" title="Install App">
-              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
-            </button>
+        <div class="title-bottom-stack">
+          <!-- Proactive Install App Prompt Card (auto-hidden when already installed) -->
+          <div class="pwa-install-card hidden" id="pwa-install-card">
+            <img class="pwa-install-icon" src="./icons/icon-192.png" alt="Sky Rumble" />
+            <div class="pwa-install-copy">
+              <div class="pwa-install-title">Install Sky Rumble</div>
+              <div class="pwa-install-sub" id="pwa-install-hint">Play offline in full-screen landscape without browser bars</div>
+            </div>
+            <button class="fly-btn fly-btn-sm" id="btn-install-card">Install</button>
+            <button class="close-x pwa-install-dismiss" id="btn-install-dismiss" aria-label="Dismiss">✕</button>
+          </div>
+
+          <div class="title-actions">
+            <button class="fly-btn" id="btn-fly">FLY</button>
+            <div class="title-sub-icons">
+              <button class="icon-pill icon-pill-lg" id="btn-title-tod" title="Time of Day">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              </button>
+              <button class="icon-pill icon-pill-lg" id="btn-title-weather" title="Weather">
+                <svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>
+              </button>
+              <button class="icon-pill icon-pill-lg" id="btn-title-update" title="Check for Updates (${APP_VERSION})">
+                <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.4-6.4L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.4 6.4L21 16"/><path d="M21 21v-5h-5"/></svg>
+              </button>
+              <button class="icon-pill icon-pill-lg" id="btn-title-settings" title="Settings &amp; Controls">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
+              </button>
+              <button class="icon-pill icon-pill-lg hidden" id="btn-title-install" title="Install App">
+                <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -167,13 +211,21 @@ export class MenusView {
               </label>
             </div>
 
+            <div class="set-row set-row-update">
+              <div>
+                <span>App Version (${APP_VERSION})</span>
+                <div class="update-sub" id="update-status-text">Ready</div>
+              </div>
+              <button class="sec-btn" id="btn-check-update">Update</button>
+            </div>
+
             <div class="keybinds-section">
               <div class="keybinds-head">
                 <span>PC Controls (click to rebind)</span>
                 <button class="text-link" id="btn-reset-keys">Reset</button>
               </div>
               <div class="keybinds-grid" id="keybinds-grid"></div>
-              <div class="keybinds-hint">Throttle: Mouse Wheel (~10% to WEP) · Fire: LMB · Zoom: RMB · Cursor: Hold Alt</div>
+              <div class="keybinds-hint">Throttle: Mouse Wheel (~10% to WEP) · Fire: LMB · Zoom: RMB · Free-Look: C · Cursor: Hold Alt</div>
             </div>
           </div>
 
@@ -184,21 +236,74 @@ export class MenusView {
         </div>
       </div>
 
-      <!-- PWA Update Toast -->
+      <!-- End-of-Match Victory / Defeat Summary Modal (First to 20 Points) -->
+      <div class="settings-modal hidden" id="match-modal">
+        <div class="settings-card match-card">
+          <div class="match-banner" id="match-banner">VICTORY</div>
+          <div class="match-score-line" id="match-score-line">BLUE 20 — 14 RED</div>
+          <div class="match-stats-grid">
+            <div class="match-stat"><span class="ms-k">AIR KILLS</span><span class="ms-v" id="ms-kills">0</span></div>
+            <div class="match-stat"><span class="ms-k">LOSSES</span><span class="ms-v" id="ms-deaths">0</span></div>
+            <div class="match-stat"><span class="ms-k">BALLOONS</span><span class="ms-v" id="ms-balloons">0</span></div>
+          </div>
+          <div class="match-foot">
+            <button class="fly-btn" id="btn-play-again">PLAY AGAIN</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom PWA Update Toast (never overlaps top score bar!) -->
       <div class="pwa-update hidden" id="pwa-update">
-        <span>New version of Sky Rumble available</span>
-        <button id="btn-pwa-reload">Update</button>
+        <span>Update ready (${APP_VERSION})</span>
+        <button id="btn-pwa-reload">Reload</button>
       </div>
     `;
     container.appendChild(this.root);
 
     this.titleOverlay = this.root.querySelector('#title-overlay')!;
     this.settingsModal = this.root.querySelector('#settings-modal')!;
+    this.matchModal = this.root.querySelector('#match-modal')!;
     this.updateBanner = this.root.querySelector('#pwa-update')!;
+    this.installCard = this.root.querySelector('#pwa-install-card')!;
+    this.installHint = this.root.querySelector('#pwa-install-hint')!;
     this.installTitleBtn = this.root.querySelector('#btn-title-install')!;
+    this.checkUpdateBtn = this.root.querySelector('#btn-check-update')!;
+    this.updateStatusText = this.root.querySelector('#update-status-text')!;
 
     this.bindEvents();
     this.syncInputs();
+    this.refreshInstallCardVisibility();
+  }
+
+  private refreshInstallCardVisibility(): void {
+    const showCard = !isRunningStandalone() && !this.installDismissed;
+    this.installCard.classList.toggle('hidden', !showCard);
+  }
+
+  private async handleInstallClick(): Promise<void> {
+    const res = await this.callbacks.onInstallPwa();
+    if (res === 'unavailable' && !this.hasNativeInstallPrompt) {
+      const ua = navigator.userAgent || '';
+      const isIos = /iPad|iPhone|iPod/i.test(ua);
+      this.installHint.textContent = isIos
+        ? 'Tap Share (↑) → "Add to Home Screen"'
+        : 'Open browser menu (⋮) → "Install Sky Rumble"';
+    }
+  }
+
+  private async handleUpdateCheckClick(): Promise<void> {
+    this.checkUpdateBtn.disabled = true;
+    this.updateStatusText.textContent = 'Checking…';
+    const res = await this.callbacks.onCheckForUpdate();
+    this.checkUpdateBtn.disabled = false;
+    if (res === 'updated') {
+      this.hasPendingUpdate = true;
+      this.updateStatusText.textContent = 'Update ready · Reloading…';
+      this.callbacks.onApplyPwaUpdate();
+    } else {
+      this.updateStatusText.textContent = `Up to date (${APP_VERSION}) · Tap again to force reload`;
+      this.checkUpdateBtn.textContent = 'Reload App';
+    }
   }
 
   private bindEvents(): void {
@@ -226,7 +331,30 @@ export class MenusView {
       this.callbacks.onSettingsChanged(this.settings);
     });
 
-    this.installTitleBtn.addEventListener('click', () => this.callbacks.onInstallPwa());
+    this.root.querySelector('#btn-title-update')!.addEventListener('click', () => {
+      this.openSettings(false);
+      void this.handleUpdateCheckClick();
+    });
+
+    this.installTitleBtn.addEventListener('click', () => {
+      void this.handleInstallClick();
+    });
+    this.root.querySelector('#btn-install-card')!.addEventListener('click', () => {
+      void this.handleInstallClick();
+    });
+    this.root.querySelector('#btn-install-dismiss')!.addEventListener('click', () => {
+      this.installDismissed = true;
+      this.refreshInstallCardVisibility();
+    });
+
+    this.checkUpdateBtn.addEventListener('click', () => {
+      if (this.checkUpdateBtn.textContent === 'Reload App' || this.hasPendingUpdate) {
+        this.callbacks.onApplyPwaUpdate();
+      } else {
+        void this.handleUpdateCheckClick();
+      }
+    });
+
     this.root.querySelector('#btn-pwa-reload')!.addEventListener('click', () => this.callbacks.onApplyPwaUpdate());
 
     this.root.querySelector('#btn-close-settings')!.addEventListener('click', () => this.closeSettings());
@@ -234,6 +362,10 @@ export class MenusView {
     this.root.querySelector('#btn-modal-respawn')!.addEventListener('click', () => {
       this.closeSettings();
       this.callbacks.onRespawn();
+    });
+    this.root.querySelector('#btn-play-again')!.addEventListener('click', () => {
+      this.hideMatchResult();
+      this.callbacks.onPlayAgain();
     });
 
     const bindSeg = <T extends string>(selector: string, apply: (val: T) => void) => {
@@ -291,21 +423,26 @@ export class MenusView {
       this.callbacks.onSettingsChanged(this.settings);
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (!this.listeningKey) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.code !== 'Escape') {
-        this.settings.keybinds[this.listeningKey] = e.code;
-        this.callbacks.onSettingsChanged(this.settings);
-      }
-      this.listeningKey = null;
-      this.renderKeybinds();
-    }, true);
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (!this.listeningKey) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.code !== 'Escape') {
+          this.settings.keybinds[this.listeningKey] = e.code;
+          this.callbacks.onSettingsChanged(this.settings);
+        }
+        this.listeningKey = null;
+        this.renderKeybinds();
+      },
+      true,
+    );
   }
 
   public setTitleVisible(visible: boolean): void {
     this.titleOverlay.classList.toggle('hidden', !visible);
+    if (visible) this.refreshInstallCardVisibility();
   }
 
   public openSettings(inFlightPause: boolean): void {
@@ -329,11 +466,40 @@ export class MenusView {
     return !this.settingsModal.classList.contains('hidden');
   }
 
+  public showMatchResult(data: MatchSummaryData): void {
+    const isWin = data.winner === 'blue';
+    const banner = this.root.querySelector('#match-banner')!;
+    banner.textContent = isWin ? 'VICTORY' : 'DEFEAT';
+    banner.classList.toggle('is-win', isWin);
+    banner.classList.toggle('is-loss', !isWin);
+    this.root.querySelector('#match-score-line')!.textContent = `BLUE ${data.blueScore} — ${data.redScore} RED`;
+    this.root.querySelector('#ms-kills')!.textContent = String(data.playerKills);
+    this.root.querySelector('#ms-deaths')!.textContent = String(data.playerDeaths);
+    this.root.querySelector('#ms-balloons')!.textContent = String(data.playerBalloons);
+    this.matchModal.classList.remove('hidden');
+  }
+
+  public hideMatchResult(): void {
+    this.matchModal.classList.add('hidden');
+  }
+
   public setInstallAvailable(avail: boolean): void {
+    this.hasNativeInstallPrompt = avail;
     this.installTitleBtn.classList.toggle('hidden', !avail);
+    this.refreshInstallCardVisibility();
+  }
+
+  public markInstalled(): void {
+    this.installDismissed = true;
+    this.hasNativeInstallPrompt = false;
+    this.installTitleBtn.classList.add('hidden');
+    this.installCard.classList.add('hidden');
   }
 
   public showUpdateBanner(): void {
+    this.hasPendingUpdate = true;
+    this.updateStatusText.textContent = 'New version ready to load';
+    this.checkUpdateBtn.textContent = 'Reload App';
     this.updateBanner.classList.remove('hidden');
   }
 

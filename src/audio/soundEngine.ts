@@ -36,9 +36,12 @@ export class SoundEngine {
 
   private engineSource: AudioBufferSourceNode | null = null;
   private engineGain: GainNode | null = null;
+  private engineLowShelf: BiquadFilterNode | null = null;
+  private engineNotch: BiquadFilterNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
 
   private windSource: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
 
   private bgmSource: AudioBufferSourceNode | null = null;
@@ -130,19 +133,35 @@ export class SoundEngine {
       src.buffer = engBuf;
       src.loop = true;
 
+      // 3-stage warm radial piston filter chain (strips whistling overtone while boosting deep prop body)
+      const lowShelf = this.ctx.createBiquadFilter();
+      lowShelf.type = 'lowshelf';
+      lowShelf.frequency.value = 180;
+      lowShelf.gain.value = 6.5;
+
+      const notch = this.ctx.createBiquadFilter();
+      notch.type = 'peaking';
+      notch.frequency.value = 1480;
+      notch.Q.value = 1.1;
+      notch.gain.value = -10.5;
+
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.value = 0.65;
-      filter.frequency.value = 2200;
+      filter.Q.value = 0.5;
+      filter.frequency.value = 620;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
 
-      src.connect(filter);
+      src.connect(lowShelf);
+      lowShelf.connect(notch);
+      notch.connect(filter);
       filter.connect(gain);
       gain.connect(this.sfxGain);
       src.start();
       this.engineSource = src;
+      this.engineLowShelf = lowShelf;
+      this.engineNotch = notch;
       this.engineFilter = filter;
       this.engineGain = gain;
     }
@@ -152,12 +171,20 @@ export class SoundEngine {
       const src = this.ctx.createBufferSource();
       src.buffer = windBuf;
       src.loop = true;
+
+      const wFilter = this.ctx.createBiquadFilter();
+      wFilter.type = 'lowpass';
+      wFilter.Q.value = 0.5;
+      wFilter.frequency.value = 1100;
+
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
-      src.connect(gain);
+      src.connect(wFilter);
+      wFilter.connect(gain);
       gain.connect(this.sfxGain);
       src.start();
       this.windSource = src;
+      this.windFilter = wFilter;
       this.windGain = gain;
     }
 
@@ -195,17 +222,23 @@ export class SoundEngine {
       if (!engineAlive) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
-        const rate = clamp(0.72 + rpm * 0.68, 0.68, 1.44);
+        const rate = clamp(0.62 + rpm * 0.46, 0.60, 1.14);
         this.engineSource.playbackRate.setTargetAtTime(rate, now, 0.08);
-        this.engineFilter.frequency.setTargetAtTime(1500 + rpm * 4200, now, 0.08);
-        const targetGain = inFlight ? 0.14 + rpm * 0.26 : 0.10;
+        this.engineFilter.frequency.setTargetAtTime(320 + rpm * 680, now, 0.08);
+        if (this.engineNotch && this.engineLowShelf) {
+          this.engineNotch.frequency.setTargetAtTime(1480 * clamp(rate, 0.75, 1.1), now, 0.1);
+        }
+        const targetGain = inFlight ? 0.16 + rpm * 0.28 : 0.11;
         this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
       }
     }
 
     if (this.windGain) {
-      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.85) * 0.55, 0.02, 0.65) : 0.02;
+      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.85) * 0.46, 0.02, 0.52) : 0.02;
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
+      if (this.windFilter) {
+        this.windFilter.frequency.setTargetAtTime(900 + clamp(iasKmh / 450, 0, 1) * 900, now, 0.1);
+      }
     }
   }
 

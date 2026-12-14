@@ -11,10 +11,10 @@ export const CAMERA_LABELS_RU: Record<CameraMode, string> = {
 };
 
 /**
- * War Thunder 360° Chase Camera:
- * - Follows smoothly behind the white aim circle (`camDir` lags behind `aimDir`)
- * - Parallel-transports `camUp` cleanly through full vertical loops without zenith gimbal flips
- * - Supports RMB Zoom (26° crisp narrow FOV) & 144+ Hz interpolated aircraft state
+ * War Thunder 360° Chase + Virtual-Cockpit Hood + World-Space Free-Look Camera:
+ * - Level-horizon recovery ensures camera NEVER stays locked sideways or upside-down after dives/stalls.
+ * - Free-look (`C`) initializes seamlessly from current camera position (0 snap) & orbits in world space (mouse-right pans RIGHT).
+ * - First-person (`hood`) tracks `aimDir` smoothly inside a wide pilot head-swivel cone (`±62°` yaw, `±38°` pitch).
  */
 export class CameraRig {
   public mode: CameraMode = 'chase';
@@ -24,16 +24,26 @@ export class CameraRig {
   private camUp = new THREE.Vector3(0, 1, 0);
   private zoomBlend = 0;
   private titleOrbitAngle = 0.65;
-  private freeYaw = 0;
-  private freePitch = 0.15;
+
+  // World-space free-look spherical orbit state
+  private wasFreeLookActive = false;
+  private freeWorldYaw = 0;
+  private freeWorldPitch = 0.16;
+
+  // Virtual-cockpit head swivel angles for `hood` first-person view
+  private hoodHeadYaw = 0;
+  private hoodHeadPitch = 0;
+
   private shakeIntensity = 0;
   private initialized = false;
   private readonly tmpQ = new THREE.Quaternion();
+  private readonly tmpQInv = new THREE.Quaternion();
   private readonly tmpV1 = new THREE.Vector3();
   private readonly tmpV2 = new THREE.Vector3();
   private readonly tmpV3 = new THREE.Vector3();
   private readonly tmpV4 = new THREE.Vector3();
-  private readonly tmpWorldUp = new THREE.Vector3(0, 1, 0);
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpTargetUp = new THREE.Vector3();
   private readonly tmpDesiredPos = new THREE.Vector3();
   private readonly tmpDesiredLook = new THREE.Vector3();
 
@@ -42,6 +52,24 @@ export class CameraRig {
     const idx = order.indexOf(this.mode);
     this.mode = order[(idx + 1) % order.length];
     return this.mode;
+  }
+
+  public getDebugState(): {
+    mode: CameraMode;
+    camDir: Vec3;
+    camUp: Vec3;
+    camPos: Vec3;
+    freeLookActive: boolean;
+    freeWorldYaw: number;
+  } {
+    return {
+      mode: this.mode,
+      camDir: { x: this.camDir.x, y: this.camDir.y, z: this.camDir.z },
+      camUp: { x: this.camUp.x, y: this.camUp.y, z: this.camUp.z },
+      camPos: { x: this.smoothPos.x, y: this.smoothPos.y, z: this.smoothPos.z },
+      freeLookActive: this.wasFreeLookActive,
+      freeWorldYaw: this.freeWorldYaw,
+    };
   }
 
   public addShake(amount: number): void {
@@ -56,6 +84,9 @@ export class CameraRig {
     this.camDir.copy(fwd);
     this.camUp.set(0, 1, 0);
     this.zoomBlend = 0;
+    this.wasFreeLookActive = false;
+    this.hoodHeadYaw = 0;
+    this.hoodHeadPitch = 0;
 
     const back = this.camDir.clone().multiplyScalar(-11.2);
     this.smoothPos.set(flight.pos.x + back.x, flight.pos.y + 2.8 + back.y, flight.pos.z + back.z);
@@ -66,19 +97,19 @@ export class CameraRig {
   public updateTitleOrbit(camera: THREE.PerspectiveCamera, flight: FlightState, dt: number): void {
     this.titleOrbitAngle += dt * 0.22;
     const r = 11.5;
-    const camPos = new THREE.Vector3(
+    this.tmpDesiredPos.set(
       flight.pos.x + Math.cos(this.titleOrbitAngle) * r,
       flight.pos.y + 2.4 + Math.sin(this.titleOrbitAngle * 0.6) * 0.5,
       flight.pos.z + Math.sin(this.titleOrbitAngle) * r,
     );
-    const target = new THREE.Vector3(flight.pos.x, flight.pos.y + 0.5, flight.pos.z - 0.5);
+    this.tmpDesiredLook.set(flight.pos.x, flight.pos.y + 0.5, flight.pos.z - 0.5);
     camera.up.set(0, 1, 0);
-    camera.position.lerp(camPos, this.initialized ? 1 - Math.exp(-4 * dt) : 1);
-    camera.lookAt(target);
+    camera.position.lerp(this.tmpDesiredPos, this.initialized ? 1 - Math.exp(-4 * dt) : 1);
+    camera.lookAt(this.tmpDesiredLook);
     camera.fov = lerp(camera.fov, 48, 1 - Math.exp(-4 * dt));
     camera.updateProjectionMatrix();
     this.smoothPos.copy(camera.position);
-    this.smoothLook.copy(target);
+    this.smoothLook.copy(this.tmpDesiredLook);
     this.initialized = true;
   }
 
@@ -105,30 +136,55 @@ export class CameraRig {
 
     this.zoomBlend = lerp(this.zoomBlend, zooming && !freeLookActive ? 1 : 0, 1 - Math.exp(-11 * dt));
 
-    if (freeLookActive) {
-      this.freeYaw += freeYawDelta;
-      this.freePitch = clamp(this.freePitch + freePitchDelta, -0.9, 1.15);
-    } else {
-      this.freeYaw = lerp(this.freeYaw, 0, 1 - Math.exp(-8 * dt));
-      this.freePitch = lerp(this.freePitch, 0.14, 1 - Math.exp(-8 * dt));
-    }
-
     let targetFov = 58;
-
     const aimVec = this.tmpV2.set(aimDir.x, aimDir.y, aimDir.z).normalize();
     const aimUpVec = this.tmpV3.set(aimUp.x, aimUp.y, aimUp.z).normalize();
     const planeFwd = this.tmpV4.set(0, 0, -1).applyQuaternion(q).normalize();
 
-    if (this.mode === 'hood' && !freeLookActive) {
-      this.tmpDesiredPos.set(0, 1.05, -0.35).applyQuaternion(q).add(planePos);
-      this.tmpDesiredLook
-        .set(0, 0.25, 0)
+    if (this.mode === 'hood') {
+      // Virtual-cockpit head tracking so left/right turning & mobile drag-aim work effortlessly!
+      this.tmpQInv.copy(q).invert();
+      if (freeLookActive) {
+        if (!this.wasFreeLookActive) {
+          // Preserve current head angle without snapping
+          this.hoodHeadYaw = clamp(this.hoodHeadYaw, -2.35, 2.35);
+          this.hoodHeadPitch = clamp(this.hoodHeadPitch, -0.75, 1.15);
+        }
+        this.hoodHeadYaw = clamp(this.hoodHeadYaw + freeYawDelta, -2.35, 2.35);
+        this.hoodHeadPitch = clamp(this.hoodHeadPitch - freePitchDelta, -0.75, 1.25);
+      } else {
+        this.tmpDesiredLook.copy(aimVec).applyQuaternion(this.tmpQInv);
+        const targetYaw = clamp(Math.atan2(this.tmpDesiredLook.x, Math.max(0.18, -this.tmpDesiredLook.z)), -1.08, 1.08);
+        const targetPitch = clamp(Math.asin(clamp(this.tmpDesiredLook.y, -0.94, 0.94)), -0.58, 0.68);
+        const headAlpha = 1 - Math.exp(-12 * dt);
+        this.hoodHeadYaw = lerp(this.hoodHeadYaw, targetYaw, headAlpha);
+        this.hoodHeadPitch = lerp(this.hoodHeadPitch, targetPitch, headAlpha);
+      }
+
+      const cosP = Math.cos(this.hoodHeadPitch);
+      this.tmpDesiredPos.set(0, 1.14, -0.25).applyQuaternion(q).add(planePos);
+      // Forward view in aircraft local frame (-Z forward, +X right)
+      this.tmpRight
+        .set(
+          Math.sin(this.hoodHeadYaw) * cosP,
+          Math.sin(this.hoodHeadPitch),
+          -Math.cos(this.hoodHeadYaw) * cosP,
+        )
         .applyQuaternion(q)
-        .add(planePos)
-        .addScaledVector(planeFwd, 45);
-      this.camUp.set(0, 1, 0).applyQuaternion(q).normalize();
-      const baseFov = 64 + clamp(flight.iasKmh / 500, 0, 1) * 8;
+        .normalize();
+
+      this.tmpDesiredLook.copy(this.tmpDesiredPos).addScaledVector(this.tmpRight, 50);
+
+      // Keep comfortable world-horizon bias in hood view while still feeling bank angles
+      this.camUp.set(0, 1, 0).applyQuaternion(q);
+      if (Math.abs(this.tmpRight.y) < 0.85) {
+        this.camUp.y += 0.35;
+      }
+      this.camUp.addScaledVector(this.tmpRight, -this.camUp.dot(this.tmpRight)).normalize();
+
+      const baseFov = 66 + clamp(flight.iasKmh / 500, 0, 1) * 8;
       targetFov = lerp(baseFov, 28, this.zoomBlend);
+      this.camDir.copy(this.tmpRight);
     } else {
       const baseDist = this.mode === 'tight' ? 8.4 : 11.2;
       const baseHeight = this.mode === 'tight' ? 2.15 : 2.7;
@@ -137,48 +193,79 @@ export class CameraRig {
       const lookHeight = lerp(0.65, 1.35, this.zoomBlend);
 
       if (freeLookActive) {
-        this.tmpDesiredPos
-          .set(
-            Math.sin(this.freeYaw) * Math.cos(this.freePitch) * baseDist,
-            Math.sin(this.freePitch) * baseDist + 1.2,
-            Math.cos(this.freeYaw) * Math.cos(this.freePitch) * baseDist,
-          )
-          .applyQuaternion(q)
-          .add(planePos);
+        // Initialize free-look spherical angles from current camera vector (ZERO snap!)
+        if (!this.wasFreeLookActive) {
+          this.tmpRight.copy(this.smoothPos).sub(planePos);
+          const offLen = this.tmpRight.length();
+          if (offLen > 1.2) {
+            this.freeWorldYaw = Math.atan2(this.tmpRight.x, this.tmpRight.z);
+            this.freeWorldPitch = clamp(
+              Math.asin(clamp((this.tmpRight.y - 0.65) / offLen, -0.92, 0.92)),
+              -0.78,
+              1.15,
+            );
+          } else {
+            this.freeWorldYaw = Math.atan2(-this.camDir.x, -this.camDir.z);
+            this.freeWorldPitch = 0.16;
+          }
+        }
+
+        // Mouse right (+freeYawDelta) orbits counter-clockwise around aircraft -> camera pans RIGHT!
+        this.freeWorldYaw -= freeYawDelta;
+        this.freeWorldPitch = clamp(this.freeWorldPitch + freePitchDelta, -0.78, 1.15);
+
+        const horiz = Math.cos(this.freeWorldPitch) * baseDist;
+        this.tmpDesiredPos.set(
+          planePos.x + Math.sin(this.freeWorldYaw) * horiz,
+          planePos.y + Math.sin(this.freeWorldPitch) * baseDist + 0.85,
+          planePos.z + Math.cos(this.freeWorldYaw) * horiz,
+        );
         this.camUp.set(0, 1, 0);
-        this.tmpDesiredLook.copy(planePos).add(new THREE.Vector3(0, 0.6, 0));
+        this.tmpDesiredLook.set(planePos.x, planePos.y + 0.65, planePos.z);
       } else {
-        // Camera tracks slightly behind aimDir while smoothly parallel-transporting camUp across 360° loops
         const followBias = this.zoomBlend > 0.3 ? 0.32 : 0.20;
         const targetFollowX = aimVec.x * (1 - followBias) + planeFwd.x * followBias;
         const targetFollowY = aimVec.y * (1 - followBias) + planeFwd.y * followBias;
         const targetFollowZ = aimVec.z * (1 - followBias) + planeFwd.z * followBias;
         const tfLen = Math.hypot(targetFollowX, targetFollowY, targetFollowZ) || 1;
         const alphaDir = 1 - Math.exp(-6.2 * dt);
-        this.camDir.set(
-          lerp(this.camDir.x, targetFollowX / tfLen, alphaDir),
-          lerp(this.camDir.y, targetFollowY / tfLen, alphaDir),
-          lerp(this.camDir.z, targetFollowZ / tfLen, alphaDir),
-        ).normalize();
+        this.camDir
+          .set(
+            lerp(this.camDir.x, targetFollowX / tfLen, alphaDir),
+            lerp(this.camDir.y, targetFollowY / tfLen, alphaDir),
+            lerp(this.camDir.z, targetFollowZ / tfLen, alphaDir),
+          )
+          .normalize();
 
-        const blendWorld = Math.abs(this.camDir.y) < 0.72 && aimUpVec.y > 0.30;
-        const ux = blendWorld ? aimUpVec.x * 0.45 + this.tmpWorldUp.x * 0.55 : aimUpVec.x;
-        const uy = blendWorld ? aimUpVec.y * 0.45 + this.tmpWorldUp.y * 0.55 : aimUpVec.y;
-        const uz = blendWorld ? aimUpVec.z * 0.45 + this.tmpWorldUp.z * 0.55 : aimUpVec.z;
-        const uLen = Math.hypot(ux, uy, uz) || 1;
-        const alphaUp = 1 - Math.exp(-5.0 * dt);
-        this.camUp.set(
-          lerp(this.camUp.x, ux / uLen, alphaUp),
-          lerp(this.camUp.y, uy / uLen, alphaUp),
-          lerp(this.camUp.z, uz / uLen, alphaUp),
-        );
-
-        // Gram-Schmidt keep camUp strictly orthogonal to camDir (zero gimbal flip at +90° / -90°!)
+        // Gram-Schmidt orthogonalize existing camUp cleanly during vertical loops
         this.camUp.addScaledVector(this.camDir, -this.camUp.dot(this.camDir));
         if (this.camUp.lengthSq() < 1e-5) {
           this.camUp.copy(aimUpVec);
-        } else {
-          this.camUp.normalize();
+          this.camUp.addScaledVector(this.camDir, -this.camUp.dot(this.camDir));
+        }
+        this.camUp.normalize();
+
+        // UNCONDITIONAL horizon normalization: whenever not pointing straight zenith/nadir, smoothly
+        // roll camUp back to world upright (+Y) so engine-dead dives/stalls NEVER leave camera tilted!
+        if (Math.abs(this.camDir.y) < 0.88) {
+          this.tmpTargetUp
+            .set(-this.camDir.x * this.camDir.y, 1 - this.camDir.y * this.camDir.y, -this.camDir.z * this.camDir.y)
+            .normalize();
+          this.tmpRight.crossVectors(this.camDir, this.camUp).normalize();
+          let rollErr = Math.atan2(this.tmpRight.dot(this.tmpTargetUp), this.camUp.dot(this.tmpTargetUp));
+          if (Math.abs(rollErr) > 3.05) {
+            rollErr = Math.PI;
+          }
+          const maxStep = 7.0 * dt;
+          const step = clamp(rollErr, -maxStep, maxStep);
+          const c = Math.cos(step);
+          const s = Math.sin(step);
+          this.camUp.set(
+            this.camUp.x * c + this.tmpRight.x * s,
+            this.camUp.y * c + this.tmpRight.y * s,
+            this.camUp.z * c + this.tmpRight.z * s,
+          );
+          this.camUp.addScaledVector(this.camDir, -this.camUp.dot(this.camDir)).normalize();
         }
 
         this.tmpDesiredPos.copy(planePos).addScaledVector(this.camDir, -dist).addScaledVector(this.camUp, height);
@@ -188,6 +275,8 @@ export class CameraRig {
       const baseFov = (this.mode === 'tight' ? 54 : 58) + clamp((flight.iasKmh - 120) / 480, 0, 1) * 10;
       targetFov = lerp(baseFov, 26, this.zoomBlend);
     }
+
+    this.wasFreeLookActive = freeLookActive;
 
     const desiredGroundY = Math.max(0, getGroundHeight ? getGroundHeight(this.tmpDesiredPos.x, this.tmpDesiredPos.z) : 0);
     if (this.tmpDesiredPos.y < desiredGroundY + 1.65) {

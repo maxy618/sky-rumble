@@ -1,13 +1,38 @@
 import { InputManager } from '../input/inputManager';
 import { clamp } from '../physics/math';
 
+export const THROTTLE_STOP_LOW = 0.76;
+export const THROTTLE_STOP_HIGH = 0.88;
+
 /**
- * Ultra-minimalist, icon-only mobile touch controls in Sky Rumble's toy style.
- * - Right side: drag anywhere to steer the War Thunder aim circle.
- * - Fire button (pure icon, zero "Fire" text): positioned for the right thumb and
- *   supports simultaneous drag-to-aim while firing!
- * - Left edge: slim vertical throttle bar (0% -> 100% -> WEP).
- * - Compact icon-only toy pills for Roll L/R, Gear, Flaps, Camera.
+ * Maps vertical slider ratio [0..1] into [0..1.10] throttle with a clean mechanical
+ * 100% detent stop band `[0.76..0.88]` right before entering WEP, so mobile pilots
+ * can stop effortlessly on 100% without accidentally overshooting into 109% WEP.
+ */
+export function mapTouchRatioToThrottle(ratio: number): number {
+  const r = clamp(ratio, 0, 1);
+  if (r <= THROTTLE_STOP_LOW) {
+    return (r / THROTTLE_STOP_LOW) * 1.0;
+  }
+  if (r < THROTTLE_STOP_HIGH) {
+    return 1.0;
+  }
+  return 1.04 + ((r - THROTTLE_STOP_HIGH) / (1 - THROTTLE_STOP_HIGH)) * 0.06;
+}
+
+export function mapThrottleToTouchRatio(throttle: number): number {
+  const thr = clamp(throttle, 0, 1.1);
+  if (thr <= 1.0) {
+    return thr * THROTTLE_STOP_LOW;
+  }
+  return THROTTLE_STOP_HIGH + clamp((thr - 1.0) / 0.1, 0, 1) * (1 - THROTTLE_STOP_HIGH);
+}
+
+/**
+ * Native-feeling touch controls designed for 20:9 landscape mobile screens:
+ * - Zero browser vibration / context-menu / selection on hold (`touchstart` preventDefault + div role="button")
+ * - Visible 100% Throttle Detent Notch before WEP
+ * - Unmistakable Airfoil + Hinged Trailing Flap icon with stage pill (`—` / `C` / `L`)
  */
 export class MobileControls {
   private readonly root: HTMLElement;
@@ -18,6 +43,10 @@ export class MobileControls {
   private readonly throttleKnob: HTMLElement;
   private readonly rollLBtn: HTMLElement;
   private readonly rollRBtn: HTMLElement;
+  private readonly gearBtn: HTMLElement;
+  private readonly flapsBtn: HTMLElement;
+  private readonly flapsBadge: HTMLElement;
+  private readonly camBtn: HTMLElement;
 
   private aimPointerId: number | null = null;
   private aimLastX = 0;
@@ -41,44 +70,50 @@ export class MobileControls {
       <!-- Right aim touch pad -->
       <div class="touch-aim-pad" id="touch-aim-pad"></div>
 
-      <!-- Left vertical throttle slider -->
+      <!-- Left vertical throttle slider with crisp 100% Stop Gate before WEP -->
       <div class="touch-throttle" id="touch-throttle" aria-label="Throttle">
-        <div class="touch-throttle-wep"></div>
+        <div class="touch-throttle-wep"><span>WEP</span></div>
+        <div class="touch-throttle-stop" title="100% Max Military Power Stop"><span>100</span></div>
         <div class="touch-throttle-fill" id="touch-thr-fill"></div>
         <div class="touch-throttle-knob" id="touch-thr-knob"></div>
       </div>
 
       <!-- Compact left-bottom roll icons -->
       <div class="touch-roll-cluster">
-        <button class="toy-icon-btn" id="m-roll-l" aria-label="Roll Left">
+        <div class="toy-icon-btn" id="m-roll-l" role="button" aria-label="Roll Left">
           <svg viewBox="0 0 24 24"><path d="M9 14l-4-4 4-4"/><path d="M5 10h9a5 5 0 0 1 0 10h-2"/></svg>
-        </button>
-        <button class="toy-icon-btn" id="m-roll-r" aria-label="Roll Right">
+        </div>
+        <div class="toy-icon-btn" id="m-roll-r" role="button" aria-label="Roll Right">
           <svg viewBox="0 0 24 24"><path d="M15 14l4-4-4-4"/><path d="M19 10h-9a5 5 0 0 0 0 10h2"/></svg>
-        </button>
+        </div>
       </div>
 
-      <!-- Compact bottom-center utility icons -->
+      <!-- Compact bottom-center utility icons (use div role="button" so Chrome never long-press vibrates!) -->
       <div class="touch-util-cluster">
-        <button class="toy-icon-btn toy-icon-sm" id="m-gear" aria-label="Landing Gear">
+        <div class="toy-icon-btn toy-icon-sm" id="m-gear" role="button" aria-label="Landing Gear">
           <svg viewBox="0 0 24 24"><path d="M12 4v8"/><circle cx="12" cy="17" r="3.5"/><path d="M7 10l5 3 5-3"/></svg>
-        </button>
-        <button class="toy-icon-btn toy-icon-sm" id="m-flaps" aria-label="Flaps">
-          <svg viewBox="0 0 24 24"><path d="M4 11h11l5 6H9z"/><path d="M4 11l3-4h8"/></svg>
-        </button>
-        <button class="toy-icon-btn toy-icon-sm" id="m-cam" aria-label="Camera">
+        </div>
+        <div class="toy-icon-btn toy-icon-sm" id="m-flaps" role="button" aria-label="Flaps">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 10c3.5-3 8.5-3 12-1.2l-1.2 2.4H3.4z"/>
+            <path d="M14.5 10.6l5.8 4.4-1.4 2.1-5.6-4.2z"/>
+            <path d="M18.2 7.2c1.2 1.1 1.8 2.4 1.9 3.8" stroke-dasharray="1.8 1.8"/>
+          </svg>
+          <span class="toy-badge" id="m-flaps-badge">—</span>
+        </div>
+        <div class="toy-icon-btn toy-icon-sm" id="m-cam" role="button" aria-label="Camera">
           <svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
-        </button>
+        </div>
       </div>
 
       <!-- Right-thumb Fire icon button (drag-to-aim + fire!) -->
-      <button class="toy-fire-btn" id="m-fire" aria-label="Fire">
+      <div class="toy-fire-btn" id="m-fire" role="button" aria-label="Fire">
         <svg viewBox="0 0 32 32">
           <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/>
           <path d="M16 3v6M16 23v6M3 16h6M23 16h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
           <circle cx="16" cy="16" r="2.8" fill="currentColor"/>
         </svg>
-      </button>
+      </div>
     `;
     container.appendChild(this.root);
 
@@ -89,11 +124,47 @@ export class MobileControls {
     this.throttleKnob = this.root.querySelector('#touch-thr-knob')!;
     this.rollLBtn = this.root.querySelector('#m-roll-l')!;
     this.rollRBtn = this.root.querySelector('#m-roll-r')!;
+    this.gearBtn = this.root.querySelector('#m-gear')!;
+    this.flapsBtn = this.root.querySelector('#m-flaps')!;
+    this.flapsBadge = this.root.querySelector('#m-flaps-badge')!;
+    this.camBtn = this.root.querySelector('#m-cam')!;
 
     this.bindTouchEvents(onFirstGesture);
   }
 
+  private suppressBrowserLongPress(el: HTMLElement): void {
+    el.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+      },
+      { passive: false },
+    );
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private safeCapture(el: HTMLElement, pointerId: number): void {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic or already-released pointer IDs
+    }
+  }
+
   private bindTouchEvents(onFirstGesture: () => void): void {
+    for (const el of [
+      this.aimPad,
+      this.fireBtn,
+      this.throttleTrack,
+      this.rollLBtn,
+      this.rollRBtn,
+      this.gearBtn,
+      this.flapsBtn,
+      this.camBtn,
+    ]) {
+      this.suppressBrowserLongPress(el);
+    }
+
     // 1. Right-side drag aim pad
     this.aimPad.addEventListener('pointerdown', (e) => {
       onFirstGesture();
@@ -101,7 +172,7 @@ export class MobileControls {
       this.aimPointerId = e.pointerId;
       this.aimLastX = e.clientX;
       this.aimLastY = e.clientY;
-      this.aimPad.setPointerCapture(e.pointerId);
+      this.safeCapture(this.aimPad, e.pointerId);
     });
     this.aimPad.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.aimPointerId) return;
@@ -126,7 +197,7 @@ export class MobileControls {
       this.fireLastY = e.clientY;
       this.input.touchFiring = true;
       this.fireBtn.classList.add('active');
-      this.fireBtn.setPointerCapture(e.pointerId);
+      this.safeCapture(this.fireBtn, e.pointerId);
     });
     this.fireBtn.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.firePointerId) return;
@@ -145,17 +216,17 @@ export class MobileControls {
     this.fireBtn.addEventListener('pointerup', endFire);
     this.fireBtn.addEventListener('pointercancel', endFire);
 
-    // 3. Left vertical throttle bar (0% -> 100% -> WEP)
+    // 3. Left vertical throttle bar with 100% Stop Gate before WEP
     const updateThrottleFromY = (clientY: number) => {
       const rect = this.throttleTrack.getBoundingClientRect();
       const ratio = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
-      this.input.throttle = ratio * 1.1;
+      this.input.throttle = mapTouchRatioToThrottle(ratio);
     };
     this.throttleTrack.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       onFirstGesture();
       this.thrPointerId = e.pointerId;
-      this.throttleTrack.setPointerCapture(e.pointerId);
+      this.safeCapture(this.throttleTrack, e.pointerId);
       updateThrottleFromY(e.clientY);
     });
     this.throttleTrack.addEventListener('pointermove', (e) => {
@@ -168,7 +239,7 @@ export class MobileControls {
     this.throttleTrack.addEventListener('pointerup', endThr);
     this.throttleTrack.addEventListener('pointercancel', endThr);
 
-    // 4. Roll Left & Roll Right hold buttons
+    // 4. Roll Left & Roll Right hold controls
     const updateRoll = () => {
       this.input.touchRoll = (this.rollRActive ? 1 : 0) - (this.rollLActive ? 1 : 0);
     };
@@ -202,27 +273,35 @@ export class MobileControls {
     this.rollRBtn.addEventListener('pointerup', endRollR);
     this.rollRBtn.addEventListener('pointercancel', endRollR);
 
-    // 5. Utility icon buttons
-    this.root.querySelector('#m-gear')!.addEventListener('click', () => {
+    // 5. Instant-response Utility Icon Controls (triggered cleanly on pointerdown)
+    this.gearBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       onFirstGesture();
       this.input.queueGearToggle();
     });
-    this.root.querySelector('#m-flaps')!.addEventListener('click', () => {
+    this.flapsBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       onFirstGesture();
       this.input.queueFlapsCycle();
     });
-    this.root.querySelector('#m-cam')!.addEventListener('click', () => {
+    this.camBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
       onFirstGesture();
       this.input.queueCameraCycle();
     });
   }
 
-  public sync(visible: boolean, throttle: number): void {
+  public sync(visible: boolean, throttle: number, gearDown = true, flapsStage = 0): void {
     this.root.classList.toggle('hidden', !visible);
     if (!visible) return;
-    const pct = clamp(throttle / 1.1, 0, 1) * 100;
+    const pct = mapThrottleToTouchRatio(throttle) * 100;
     this.throttleFill.style.height = `${pct}%`;
-    this.throttleKnob.style.bottom = `calc(${pct}% - 9px)`;
+    this.throttleKnob.style.bottom = `calc(${pct}% - 8px)`;
     this.throttleFill.classList.toggle('is-wep', throttle > 1.01);
+
+    this.gearBtn.classList.toggle('active', gearDown);
+    this.flapsBtn.classList.toggle('active', flapsStage > 0);
+    this.flapsBtn.classList.toggle('is-landing', flapsStage === 2);
+    this.flapsBadge.textContent = flapsStage === 2 ? 'L' : flapsStage === 1 ? 'C' : '—';
   }
 }

@@ -384,13 +384,16 @@ export function stepFlightPhysics(
   const targetRpm =
     damage.engineDead || state.fuelSec <= 0 ? 0.04 : Math.max(0.20, effectiveThrottle);
   state.rpm = lerp(state.rpm, targetRpm, 1 - Math.exp(-4.5 * dt));
-  state.propAngle = (state.propAngle + (state.fuelSec <= 0 ? state.rpm * 25 : 8 + state.rpm * 62) * dt) % (Math.PI * 2);
 
   const alt = Math.max(0, state.pos.y);
   const rho = airDensityAtAlt(alt);
   const vBody = qInvRotateVec(state.quat, state.vel);
   const airspeed = v3Len(vBody);
   const forwardSpeed = Math.max(0, -vBody.z);
+
+  // Windmill dead-engine prop gently with airflow when airborne instead of freezing stiff
+  const windmillSpin = damage.parts.propeller.detached ? 0 : damage.engineDead || state.fuelSec <= 0 ? clamp(forwardSpeed * 0.42, 0, 26) : 8 + state.rpm * 62;
+  state.propAngle = (state.propAngle + windmillSpin * dt) % (Math.PI * 2);
 
   state.tasKmh = airspeed * 3.6;
   state.iasKmh = airspeed * Math.sqrt(rho / 1.225) * 3.6;
@@ -407,7 +410,14 @@ export function stepFlightPhysics(
   let forceBody = v3(0, 0, 0);
   let torqueBody = v3(0, 0, 0);
 
-  // 1. Engine Thrust (M-25V supercharged up to optimalAltM)
+  // Ground-effect cushion when flying close over runway/ground/ocean (agl < wingSpanM)
+  const centerSampleGround = terrainQuery(state.pos.x, state.pos.z);
+  const agl = Math.max(0, state.pos.y - centerSampleGround.height - 1.1);
+  const geRaw = !state.isOnGround && agl < spec.wingSpanM ? clamp(1 - agl / spec.wingSpanM, 0, 1) : 0;
+  const geLiftMul = 1 + geRaw * 0.10;
+  const geInducedMul = 1 - geRaw * 0.28;
+
+  // 1. Engine Thrust (M-25V supercharged up to optimalAltM) + subtle prop torque reaction
   if (!damage.engineDead && !damage.parts.propeller.detached && state.fuelSec > 0) {
     const hpBase =
       (effectiveThrottle > 1.01 ? spec.wepPowerHp : spec.enginePowerHp * Math.pow(effectiveThrottle, 1.15)) *
@@ -420,6 +430,8 @@ export function stepFlightPhysics(
     const thrustRaw = (propEff * powerWatts) / Math.max(forwardSpeed, 22);
     const thrustN = Math.min(thrustRaw, spec.maxStaticThrustN * Math.max(0.05, effectiveThrottle));
     forceBody.z -= thrustN; // -Z is forward
+    // Mild authentic M-25V radial engine reaction roll torque (easily trimmed by instructor)
+    torqueBody.z += effectiveThrottle * 95;
   }
 
   // 2. Per-surface aerodynamic panels (wings, horizontal stabilizers, vertical fin)
@@ -476,10 +488,17 @@ export function stepFlightPhysics(
       panel.flapWeight > 0
         ? lerp(panel.clMax, spec.clMaxFlapsLanding, state.flapsPos)
         : panel.clMax;
-    const cl = computeCl(alpha, panel.clZero, panel.clSlope, clMaxPanel, panel.stallDeg);
-    const cdInduced = (cl * cl) / (Math.PI * panel.aspectRatio * spec.oswaldEfficiency);
+    const cl =
+      computeCl(alpha, panel.clZero, panel.clSlope, clMaxPanel, panel.stallDeg) *
+      (panel.partId === 'wing_l' || panel.partId === 'wing_r' ? geLiftMul : 1);
+    const cdInduced =
+      ((cl * cl) / (Math.PI * panel.aspectRatio * spec.oswaldEfficiency)) *
+      (panel.partId === 'wing_l' || panel.partId === 'wing_r' ? geInducedMul : 1);
+    const stallRadPanel = (panel.stallDeg * Math.PI) / 180;
+    const postStallExcess = Math.max(0, Math.abs(alpha) - stallRadPanel);
+    const cdSep = postStallExcess * postStallExcess * 1.15;
     const flapDrag = panel.flapWeight > 0 ? state.flapsPos * spec.cdFlapsMax * 0.5 : 0;
-    const cd = panel.cd0 + cdInduced + flapDrag;
+    const cd = panel.cd0 + cdInduced + cdSep + flapDrag;
 
     // Lift is along panel.normal projected perpendicular to flowDir; Drag is along flowDir
     const liftMag = dynPressure * panel.area * cl;
@@ -517,7 +536,13 @@ export function stepFlightPhysics(
     const gearDragArea =
       (damage.parts.gear_l.detached ? 0.04 : state.gearPos * 0.16) +
       (damage.parts.gear_r.detached ? 0.04 : state.gearPos * 0.16);
-    const fuseDragCdA = 0.13 + gearDragArea + (damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.5 ? 0.08 : 0);
+    const windmillDragArea =
+      !damage.parts.propeller.detached && (damage.engineDead || state.fuelSec <= 0) ? 0.08 : 0;
+    const fuseDragCdA =
+      0.13 +
+      gearDragArea +
+      windmillDragArea +
+      (damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.5 ? 0.08 : 0);
     const flowDir = v3Scale(vBody, -1 / airspeed);
     forceBody = v3Add(forceBody, v3Scale(flowDir, dynP * fuseDragCdA));
     // Strong fuselage aerodynamic keel side-force eliminates lateral car-like drift in turns

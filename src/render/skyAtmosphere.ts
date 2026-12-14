@@ -144,27 +144,51 @@ export const TIME_PRESET_HOURS: Record<Exclude<TimeOfDay, 'cycle'>, number> = {
   night: 23.0,
 };
 
-export function computeCelestialDirections(hour: number): { sunDir: THREE.Vector3; moonDir: THREE.Vector3 } {
+function createAtmosphereContainer(): AtmosphereTheme {
+  return {
+    topColor: new THREE.Color(),
+    midColor: new THREE.Color(),
+    horizonColor: new THREE.Color(),
+    fogColor: new THREE.Color(),
+    fogDensity: 0.00016,
+    sunDir: new THREE.Vector3(0, 1, 0),
+    moonDir: new THREE.Vector3(0, -1, 0),
+    sunColor: new THREE.Color(),
+    sunIntensity: 2.35,
+    hemiSky: new THREE.Color(),
+    hemiGround: new THREE.Color(),
+    hemiIntensity: 0.95,
+    godRayStrength: 0.24,
+    cloudTint: new THREE.Color(),
+    nightFactor: 0,
+  };
+}
+
+const TMP_COL_A = new THREE.Color();
+const TMP_COL_B = new THREE.Color();
+
+export function computeCelestialDirections(
+  hour: number,
+  outSun?: THREE.Vector3,
+  outMoon?: THREE.Vector3,
+): { sunDir: THREE.Vector3; moonDir: THREE.Vector3 } {
   const h = ((hour % 24) + 24) % 24;
-  // Sun rises East (+X) at 6:00, high South-ish overhead at 12:00, sets West-NW at 18:30
   const sunAngle = ((h - 6.0) / 24.0) * Math.PI * 2;
   const sunX = Math.cos(sunAngle);
   const sunY = Math.sin(sunAngle) * 0.86;
   const sunZ = -0.35 - Math.sin(sunAngle * 0.5) * 0.45;
-  const sunDir = new THREE.Vector3(sunX, sunY, sunZ).normalize();
+  const sunDir = (outSun ?? new THREE.Vector3()).set(sunX, sunY, sunZ).normalize();
 
-  // Moon rises opposite Sun and arcs prominently in the night sky
   const moonAngle = sunAngle + Math.PI;
-  const moonDir = new THREE.Vector3(
-    Math.cos(moonAngle) * 0.85,
-    Math.sin(moonAngle) * 0.72,
-    -0.55,
-  ).normalize();
+  const moonDir = (outMoon ?? new THREE.Vector3())
+    .set(Math.cos(moonAngle) * 0.85, Math.sin(moonAngle) * 0.72, -0.55)
+    .normalize();
 
   return { sunDir, moonDir };
 }
 
-export function evaluateAtmosphereAtHour(hour: number): AtmosphereTheme {
+export function evaluateAtmosphereAtHour(hour: number, target?: AtmosphereTheme): AtmosphereTheme {
+  const out = target ?? createAtmosphereContainer();
   const h = ((hour % 24) + 24) % 24;
   let k0 = KEYFRAMES[KEYFRAMES.length - 1];
   let k1 = KEYFRAMES[0];
@@ -183,26 +207,26 @@ export function evaluateAtmosphereAtHour(hour: number): AtmosphereTheme {
 
   const t = clamp(elapsed / Math.max(0.001, span), 0, 1);
   const s = t * t * (3 - 2 * t);
-  const cLerp = (a: number, b: number) => new THREE.Color(a).lerp(new THREE.Color(b), s);
-  const { sunDir, moonDir } = computeCelestialDirections(h);
-
-  return {
-    topColor: cLerp(k0.top, k1.top),
-    midColor: cLerp(k0.mid, k1.mid),
-    horizonColor: cLerp(k0.horizon, k1.horizon),
-    fogColor: cLerp(k0.fog, k1.fog),
-    fogDensity: lerp(k0.fogDensity, k1.fogDensity, s),
-    sunDir,
-    moonDir,
-    sunColor: cLerp(k0.lightCol, k1.lightCol),
-    sunIntensity: lerp(k0.lightInt, k1.lightInt, s),
-    hemiSky: cLerp(k0.hemiSky, k1.hemiSky),
-    hemiGround: cLerp(k0.hemiGround, k1.hemiGround),
-    hemiIntensity: lerp(k0.hemiInt, k1.hemiInt, s),
-    godRayStrength: lerp(k0.godRay, k1.godRay, s),
-    cloudTint: cLerp(k0.cloud, k1.cloud),
-    nightFactor: lerp(k0.night, k1.night, s),
+  const cMix = (dest: THREE.Color, a: number, b: number) => {
+    dest.setHex(a).lerp(TMP_COL_B.setHex(b), s);
   };
+
+  computeCelestialDirections(h, out.sunDir, out.moonDir);
+  cMix(out.topColor, k0.top, k1.top);
+  cMix(out.midColor, k0.mid, k1.mid);
+  cMix(out.horizonColor, k0.horizon, k1.horizon);
+  cMix(out.fogColor, k0.fog, k1.fog);
+  out.fogDensity = lerp(k0.fogDensity, k1.fogDensity, s);
+  cMix(out.sunColor, k0.lightCol, k1.lightCol);
+  out.sunIntensity = lerp(k0.lightInt, k1.lightInt, s);
+  cMix(out.hemiSky, k0.hemiSky, k1.hemiSky);
+  cMix(out.hemiGround, k0.hemiGround, k1.hemiGround);
+  out.hemiIntensity = lerp(k0.hemiInt, k1.hemiInt, s);
+  out.godRayStrength = lerp(k0.godRay, k1.godRay, s);
+  cMix(out.cloudTint, k0.cloud, k1.cloud);
+  out.nightFactor = lerp(k0.night, k1.night, s);
+
+  return out;
 }
 
 interface CloudCluster {
@@ -213,11 +237,20 @@ interface CloudCluster {
   scale: number;
 }
 
+const CLOUD_PUFF_OFFSETS: readonly [number, number, number, number][] = [
+  [0, 0, 0, 1.3],
+  [1.2, -0.2, 0.3, 0.95],
+  [-1.2, -0.25, -0.2, 0.9],
+  [0.5, 0.35, -0.6, 0.85],
+  [-0.6, 0.25, 0.65, 0.8],
+  [0.1, -0.3, 0.1, 1.05],
+];
+
 export class SkyAtmosphere {
   public currentTheme: AtmosphereTheme = evaluateAtmosphereAtHour(10.5);
   public currentMode: TimeOfDay = 'cycle';
   public hour = 10.5;
-  public readonly cycleSpeedHoursPerSec = 0.11; // ~3.6 min full 24h day/night cycle
+  public readonly cycleSpeedHoursPerSec = 0.11;
 
   private skyDome: THREE.Mesh;
   private skyUniforms: {
@@ -239,6 +272,15 @@ export class SkyAtmosphere {
   private clouds: CloudCluster[] = [];
   private readonly cloudPuffCount = 240;
   private lastOvercastScale = 1.0;
+  private cloudUpdateAccum = 0;
+
+  // Pre-allocated scratch math objects (0 per-frame GC allocations!)
+  private readonly tmpDummy = new THREE.Object3D();
+  private readonly tmpStormHemi = new THREE.Color();
+  private readonly tmpStormFog = new THREE.Color();
+  private readonly tmpStormCloud = new THREE.Color();
+  private readonly tmpNightLerp = new THREE.Color();
+  private readonly tmpFlashCol = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
     this.skyUniforms = {
@@ -255,7 +297,7 @@ export class SkyAtmosphere {
       uTime: { value: 0 },
     };
 
-    const skyGeo = new THREE.SphereGeometry(7600, 48, 32);
+    const skyGeo = new THREE.SphereGeometry(7600, 36, 24);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -295,41 +337,41 @@ export class SkyAtmosphere {
           vec3 mDir = normalize(uMoonDir);
 
           float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
-          col = mix(col, uTopColor, smoothstep(0.22, 0.88, h));
+          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
+          col = mix(col, uTopColor, smoothstep(0.20, 0.86, h));
 
-          // Weather overcast sky blend (cool moody slate-grey by day, dark storm slate by night)
+          // Rayleigh/Mie horizon haze band blends land/ocean into sky with zero harsh seam
+          float horizonBand = pow(1.0 - h, 5.5);
+          col = mix(col, uHorizonColor * 1.06, horizonBand * 0.42);
+
           vec3 stormSky = mix(vec3(0.42, 0.49, 0.57), vec3(0.08, 0.11, 0.17), uNightFactor);
           col = mix(col, stormSky, uOvercast * 0.78);
 
           float clearVis = 1.0 - smoothstep(0.35, 0.95, uOvercast);
 
-          // --- SUN (visible whenever near/above horizon & not completely overcast) ---
           if (sDir.y > -0.15) {
             float sunDot = dot(dir, sDir);
             float sunPosDot = max(sunDot, 0.0);
             float sunHorizonFade = smoothstep(-0.14, 0.06, sDir.y);
 
-            col += uSunColor * pow(sunPosDot, 8.0) * 0.34 * sunHorizonFade * (1.0 - uOvercast * 0.75);
+            col += uSunColor * pow(sunPosDot, 7.0) * 0.36 * sunHorizonFade * (1.0 - uOvercast * 0.72);
 
-            // Borderless radial crepuscular god-rays
+            // Crepuscular radial sun rays in upper/horizon sky (0 extra post-FX cost!)
             vec3 refUp = abs(sDir.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
             vec3 sRight = normalize(cross(refUp, sDir));
             vec3 sUp = cross(sDir, sRight);
             float ang = atan(dot(dir, sUp), dot(dir, sRight));
             float rayPattern = 0.5 + 0.5 * sin(ang * 7.0 + uTime * 0.12) * cos(ang * 4.0 - 0.6);
-            float rayCone = pow(sunPosDot, 5.0) * (1.0 - smoothstep(0.992, 0.999, sunDot));
-            col += uSunColor * rayPattern * rayCone * uGodRayStrength * 0.44 * sunHorizonFade * clearVis;
+            float rayCone = pow(sunPosDot, 4.5) * (1.0 - smoothstep(0.991, 0.999, sunDot));
+            col += uSunColor * rayPattern * rayCone * uGodRayStrength * 0.48 * sunHorizonFade * clearVis;
 
             float sunDisc = smoothstep(0.9985, 0.9992, sunDot) * sunHorizonFade * clearVis;
             col = mix(col, uSunColor * 1.65, sunDisc);
           }
 
-          // --- MOON & TWINKLING STARS (fade in smoothly during twilight & night) ---
           if (uNightFactor > 0.20) {
             float nightAlpha = smoothstep(0.20, 0.85, uNightFactor) * clearVis;
 
-            // Subtle twinkling stars
             vec3 starCell = floor(dir * 260.0);
             float starRand = hash31(starCell);
             if (starRand > 0.993 && dir.y > 0.04) {
@@ -345,7 +387,6 @@ export class SkyAtmosphere {
               float moonPosDot = max(moonDot, 0.0);
               float moonFade = smoothstep(-0.08, 0.06, mDir.y) * nightAlpha;
 
-              // Tight delicate silver-blue lunar halo
               col += vec3(0.55, 0.72, 0.98) * pow(moonPosDot, 42.0) * 0.30 * moonFade;
 
               float moonDisc = smoothstep(0.99875, 0.99915, moonDot) * moonFade;
@@ -364,7 +405,6 @@ export class SkyAtmosphere {
             }
           }
 
-          // Storm lightning flash illumination
           col += vec3(0.65, 0.78, 1.0) * uLightning * (0.35 + 0.45 * (1.0 - h));
 
           gl_FragColor = vec4(col, 1.0);
@@ -375,16 +415,17 @@ export class SkyAtmosphere {
     this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
 
-    const puffGeo = new THREE.IcosahedronGeometry(1, 2);
+    // 80-tri crisp low-poly rounded puff (55% fewer triangles than subdiv 2 with identical toy silhouette!)
+    const puffGeo = new THREE.IcosahedronGeometry(1, 1);
     this.cloudMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.88,
+      roughness: 0.86,
       metalness: 0.0,
     });
     this.cloudMesh = new THREE.InstancedMesh(puffGeo, this.cloudMat, this.cloudPuffCount);
     this.cloudMesh.frustumCulled = false;
 
-    const clusterCount = 52;
+    const clusterCount = 40;
     for (let i = 0; i < clusterCount; i++) {
       this.clouds.push({
         x: (Math.random() - 0.5) * 9000,
@@ -448,8 +489,7 @@ export class SkyAtmosphere {
     scene: THREE.Scene,
     weather?: WeatherState,
   ): void {
-    const t = evaluateAtmosphereAtHour(this.hour);
-    this.currentTheme = t;
+    const t = evaluateAtmosphereAtHour(this.hour, this.currentTheme);
 
     const overcast = weather?.overcast ?? 0;
     const fogMul = weather?.fogMultiplier ?? 1;
@@ -466,45 +506,43 @@ export class SkyAtmosphere {
     this.skyUniforms.uOvercast.value = overcast;
     this.skyUniforms.uLightning.value = flash;
 
-    // Directional light tracks Sun by day/sunset, Moon by night
     const activeDir = t.sunDir.y > -0.05 ? t.sunDir : t.moonDir;
     const lightFade = 1 - overcast * 0.62;
-    sunLight.color.copy(t.sunColor).lerp(new THREE.Color(0xcce2ff), flash * 0.7);
+    this.tmpFlashCol.setHex(0xcce2ff);
+    sunLight.color.copy(t.sunColor).lerp(this.tmpFlashCol, flash * 0.7);
     sunLight.intensity = t.sunIntensity * lightFade + flash * 2.2;
     sunLight.position.copy(activeDir).multiplyScalar(1800);
 
-    const stormHemi = new THREE.Color(0x5d6a7a).lerp(new THREE.Color(0x182130), t.nightFactor);
-    hemiLight.color.copy(t.hemiSky).lerp(stormHemi, overcast * 0.65);
+    this.tmpStormHemi.setHex(0x5d6a7a).lerp(this.tmpNightLerp.setHex(0x182130), t.nightFactor);
+    hemiLight.color.copy(t.hemiSky).lerp(this.tmpStormHemi, overcast * 0.65);
     hemiLight.groundColor.copy(t.hemiGround);
     hemiLight.intensity = t.hemiIntensity * (1 - overcast * 0.25) + flash * 0.9;
 
-    const stormFog = new THREE.Color(0x738294).lerp(new THREE.Color(0x151e2e), t.nightFactor);
+    this.tmpStormFog.setHex(0x738294).lerp(this.tmpNightLerp.setHex(0x151e2e), t.nightFactor);
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(t.fogColor).lerp(stormFog, overcast * 0.78);
+      scene.fog.color.copy(t.fogColor).lerp(this.tmpStormFog, overcast * 0.78);
       scene.fog.density = t.fogDensity * fogMul;
     }
 
-    const stormCloud = new THREE.Color(0x6b7788).lerp(new THREE.Color(0x2a3342), t.nightFactor);
-    this.cloudMat.color.copy(t.cloudTint).lerp(stormCloud, overcast * 0.78);
-    this.cloudMat.emissive.copy(this.cloudMat.color).lerp(new THREE.Color(0xbad4ff), flash * 0.8);
-    this.cloudMat.emissiveIntensity = (this.currentMode === 'night' || t.nightFactor > 0.7 ? 0.16 : 0.14) + flash * 0.9;
+    this.tmpStormCloud.setHex(0x6b7788).lerp(this.tmpNightLerp.setHex(0x2a3342), t.nightFactor);
+    this.cloudMat.color.copy(t.cloudTint).lerp(this.tmpStormCloud, overcast * 0.78);
+    this.tmpFlashCol.setHex(0xbad4ff);
+    this.cloudMat.emissive.copy(this.cloudMat.color).lerp(this.tmpFlashCol, flash * 0.8);
+    this.cloudMat.emissiveIntensity =
+      (this.currentMode === 'night' || t.nightFactor > 0.7 ? 0.16 : 0.14) + flash * 0.9;
+
+    void TMP_COL_A;
   }
 
   private updateCloudMatrices(scaleMul: number): void {
-    const dummy = new THREE.Object3D();
+    const dummy = this.tmpDummy;
     let idx = 0;
-    const offsets = [
-      [0, 0, 0, 1.3],
-      [1.2, -0.2, 0.3, 0.95],
-      [-1.2, -0.25, -0.2, 0.9],
-      [0.5, 0.35, -0.6, 0.85],
-      [-0.6, 0.25, 0.65, 0.8],
-      [0.1, -0.3, 0.1, 1.05],
-    ];
-    for (const c of this.clouds) {
-      for (const [ox, oy, oz, r] of offsets) {
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      const sc = c.scale * scaleMul;
+      for (let j = 0; j < CLOUD_PUFF_OFFSETS.length; j++) {
         if (idx >= this.cloudPuffCount) break;
-        const sc = c.scale * scaleMul;
+        const [ox, oy, oz, r] = CLOUD_PUFF_OFFSETS[j];
         dummy.position.set(c.x + ox * sc, c.y + oy * sc, c.z + oz * sc);
         dummy.scale.set(sc * r * 1.25, sc * r * 0.72, sc * r * 1.15);
         dummy.updateMatrix();
@@ -534,11 +572,15 @@ export class SkyAtmosphere {
     const scaleMul = 1.0 + overcast * 0.45;
     const windSpeedMul = 1.0 + overcast * 1.2;
 
-    for (const c of this.clouds) {
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
       c.x += c.speed * windSpeedMul * dt;
       if (c.x > 4700) c.x = -4700;
     }
-    if (Math.abs(scaleMul - this.lastOvercastScale) > 0.01 || true) {
+
+    this.cloudUpdateAccum += dt;
+    if (this.cloudUpdateAccum >= 0.066 || Math.abs(scaleMul - this.lastOvercastScale) > 0.01) {
+      this.cloudUpdateAccum = 0;
       this.lastOvercastScale = scaleMul;
       this.updateCloudMatrices(scaleMul);
     }

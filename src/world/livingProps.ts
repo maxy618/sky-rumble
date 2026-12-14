@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createToyMaterial } from '../render/toonPbrMaterial';
 import {
   buildToyBarn,
@@ -8,7 +9,12 @@ import {
 } from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
-import { getForestDensity, getVisualTerrainHeight } from './islandTerrain';
+import {
+  computeTankRoadMask,
+  getForestDensity,
+  getVisualTerrainHeight,
+  queryDrivableSurfaceHeight,
+} from './islandTerrain';
 
 export interface LivingPropsRuntime {
   update: (dt: number, nightFactor?: number) => void;
@@ -76,6 +82,9 @@ export function buildLivingProps(
     if (Math.hypot(x - 1320, z + 180) < 210) return false;
     if (Math.abs(x - 1320) < 195 && z > 210 && z < 760) return false;
     if (Math.hypot(x + 240, z + 1080) < 210 || Math.hypot(x - 460, z + 1080) < 210) return false;
+    if (Math.hypot(x - 780, z - 180) < 155) return false;
+    if (Math.hypot(x + 380, z - 1240) < 140 || Math.hypot(x - 360, z + 1520) < 140) return false;
+    if (computeTankRoadMask(x, z) > 0.18) return false;
     return true;
   };
 
@@ -97,7 +106,7 @@ export function buildLivingProps(
   const blTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, maxBroadleaf);
   const blCrowns = new THREE.InstancedMesh(crownGeo, crownMat, maxBroadleaf);
   blTrunks.castShadow = false;
-  blCrowns.castShadow = true;
+  blCrowns.castShadow = false;
   blCrowns.receiveShadow = true;
 
   const leafPalette = [0x389e47, 0x4db848, 0x2f8543, 0x67bf45, 0x8cc63f];
@@ -141,15 +150,19 @@ export function buildLivingProps(
   if (blCrowns.instanceColor) blCrowns.instanceColor.needsUpdate = true;
   rawGroup.add(blTrunks, blCrowns);
 
-  // 1b. 1,000 Cohesive Alpine Conifers in Highland Taiga & Forest Belts
+  // 1b. Merged 2-tier Alpine Conifers in Highland Taiga & Forest Belts (-1 draw call & 0 shadow-pass tree tris!)
   const maxPines = 1000;
-  const pineLowGeo = new THREE.ConeGeometry(3.5, 6.8, 6);
-  const pineTopGeo = new THREE.ConeGeometry(2.5, 5.4, 6);
+  const pLowG = new THREE.ConeGeometry(3.5, 6.8, 5).toNonIndexed();
+  const pTopG = new THREE.ConeGeometry(2.5, 5.4, 5).toNonIndexed();
+  pTopG.translate(0, 3.4, 0);
+  const pineMergedGeo = mergeGeometries([pLowG, pTopG], false) ?? pLowG;
+  pLowG.dispose();
+  pTopG.dispose();
   const pineMat = createToyMaterial({ color: 0xffffff, roughness: 0.72 });
   const pineTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, maxPines);
-  const pineLow = new THREE.InstancedMesh(pineLowGeo, pineMat, maxPines);
-  const pineTop = new THREE.InstancedMesh(pineTopGeo, pineMat, maxPines);
-  pineLow.castShadow = true;
+  const pineFoliage = new THREE.InstancedMesh(pineMergedGeo, pineMat, maxPines);
+  pineFoliage.castShadow = false;
+  pineFoliage.receiveShadow = true;
   const pinePalette = [0x246b3b, 0x2d7c46, 0x1e5c34, 0x35874c];
 
   let pineIdx = 0;
@@ -172,27 +185,18 @@ export function buildLivingProps(
     dummy.position.set(rx, ty + 6.0 * sc, rz);
     dummy.scale.set(sc, sc, sc);
     dummy.updateMatrix();
-    pineLow.setMatrixAt(pineIdx, dummy.matrix);
-
-    dummy.position.set(rx, ty + 9.4 * sc, rz);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    pineTop.setMatrixAt(pineIdx, dummy.matrix);
+    pineFoliage.setMatrixAt(pineIdx, dummy.matrix);
 
     const pCol = c.setHex(pinePalette[pineIdx % pinePalette.length]);
-    pineLow.setColorAt(pineIdx, pCol);
-    pineTop.setColorAt(pineIdx, pCol);
+    pineFoliage.setColorAt(pineIdx, pCol);
     pineIdx++;
   }
   pineTrunks.count = pineIdx;
-  pineLow.count = pineIdx;
-  pineTop.count = pineIdx;
+  pineFoliage.count = pineIdx;
   pineTrunks.instanceMatrix.needsUpdate = true;
-  pineLow.instanceMatrix.needsUpdate = true;
-  pineTop.instanceMatrix.needsUpdate = true;
-  if (pineLow.instanceColor) pineLow.instanceColor.needsUpdate = true;
-  if (pineTop.instanceColor) pineTop.instanceColor.needsUpdate = true;
-  rawGroup.add(pineTrunks, pineLow, pineTop);
+  pineFoliage.instanceMatrix.needsUpdate = true;
+  if (pineFoliage.instanceColor) pineFoliage.instanceColor.needsUpdate = true;
+  rawGroup.add(pineTrunks, pineFoliage);
 
   // 1c. Coastal Palms (220 cohesive shore clusters)
   const maxPalms = 220;
@@ -461,14 +465,14 @@ export function buildLivingProps(
     ships.push({ group: sg, centerX: rt.cx, centerZ: rt.cz, rx: rt.rx, rz: rt.rz, angle: rt.ang, speed: rt.spd });
   });
 
-  // 3. 5 Road Cargo Trucks
+  // 3. 5 Road Cargo Trucks patrolling the connected combined-arms highways & Strait bridges
   const roadVehicles: RoadVehicleState[] = [];
   const roadLoops: Array<Array<[number, number]>> = [
-    [[0, 1020], [40, 340], [-260, -100], [40, 340]],
-    [[-260, -100], [-700, -160], [-1050, -220], [-700, -160]],
-    [[-260, 200], [-820, 880], [-1180, 1280], [-820, 880]],
-    [[520, -100], [1135, -180], [1505, -180], [1135, -180]],
-    [[-240, -520], [-240, -1600], [-710, -1850], [-240, -1600]],
+    [[-380, 1240], [-180, 520], [140, -110], [-180, 520]],
+    [[140, -110], [-520, -165], [-1050, -220], [-520, -165]],
+    [[140, -110], [780, 180], [140, -110], [-380, 1240]],
+    [[-240, -820], [-240, -1340], [-710, -1850], [360, -1520], [-710, -1850], [-240, -1340]],
+    [[-380, 1240], [-820, 880], [-1180, 1280], [-820, 880]],
   ];
   const carColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22];
   roadLoops.forEach((wps, idx) => {
@@ -507,13 +511,13 @@ export function buildLivingProps(
 
   const bCount = balloonPositions.length;
   const balloonEnvelopes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(12.0, 12, 9),
-    createToyMaterial({ color: 0xffffff, roughness: 0.42 }),
+    new THREE.SphereGeometry(12.0, 18, 12),
+    createToyMaterial({ color: 0xffffff, roughness: 0.48, rimStrength: 0.35 }),
     bCount,
   );
   const balloonStripes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(12.2, 12, 6, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
-    createToyMaterial({ color: 0xfaf6ec }),
+    new THREE.SphereGeometry(12.2, 18, 6, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
+    createToyMaterial({ color: 0xfaf6ec, roughness: 0.48, rimStrength: 0.3 }),
     bCount,
   );
   const balloonBaskets = new THREE.InstancedMesh(
@@ -629,7 +633,7 @@ export function buildLivingProps(
           v.posZ += (dz / dist) * step;
           v.group.rotation.y = Math.atan2(dx, dz);
         }
-        const gy = Math.max(0, getVisualTerrainHeight(v.posX, v.posZ));
+        const gy = Math.max(0, queryDrivableSurfaceHeight(v.posX, v.posZ).height);
         v.group.position.set(v.posX, gy, v.posZ);
       }
 

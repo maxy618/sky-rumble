@@ -45,6 +45,12 @@ export interface Projectile {
   ownerTeam: 'blue' | 'red';
 }
 
+export interface TargetableVehicle {
+  id: string;
+  team: 'blue' | 'red';
+  isDestroyed: () => boolean;
+}
+
 export interface TargetableAircraft {
   id: string;
   team: 'blue' | 'red';
@@ -163,6 +169,7 @@ export function computeBallisticLeadPoint(
 
 export class BallisticsSystem {
   public readonly projectiles: Projectile[] = [];
+  private readonly activeIndices: number[] = [];
   private readonly maxProjectiles = 560;
 
   constructor() {
@@ -288,11 +295,13 @@ export class BallisticsSystem {
     weapon: WeaponSpec,
     isTracer: boolean,
   ): void {
-    let slot = this.projectiles.find((p) => !p.active);
-    if (!slot) {
-      // Recycle oldest
-      slot = this.projectiles[0];
+    let slotIdx = this.projectiles.findIndex((p) => !p.active);
+    if (slotIdx === -1) {
+      slotIdx = 0;
+    } else {
+      this.activeIndices.push(slotIdx);
     }
+    const slot = this.projectiles[slotIdx];
     slot.active = true;
     slot.ownerId = ownerId;
     slot.ownerTeam = ownerTeam;
@@ -322,11 +331,19 @@ export class BallisticsSystem {
     const damageEvents: DamageEvent[] = [];
     const worldHits: Array<{ pos: Vec3; isWater: boolean; targetBalloonId?: string; ownerId: string }> = [];
 
-    for (const p of this.projectiles) {
-      if (!p.active) continue;
+    for (let k = this.activeIndices.length - 1; k >= 0; k--) {
+      const idx = this.activeIndices[k];
+      const p = this.projectiles[idx];
+      if (!p.active) {
+        this.activeIndices[k] = this.activeIndices[this.activeIndices.length - 1];
+        this.activeIndices.pop();
+        continue;
+      }
       p.ageSec += dt;
       if (p.ageSec >= p.maxAgeSec || p.distanceTraveledM > p.maxRangeM + 80) {
         p.active = false;
+        this.activeIndices[k] = this.activeIndices[this.activeIndices.length - 1];
+        this.activeIndices.pop();
         continue;
       }
 
@@ -431,6 +448,10 @@ export class BallisticsSystem {
           worldHits.push({ pos: wh.pos, isWater: wh.isWater, targetBalloonId: wh.targetBalloonId, ownerId: p.ownerId });
           p.active = false;
         }
+      }
+      if (!p.active) {
+        this.activeIndices[k] = this.activeIndices[this.activeIndices.length - 1];
+        this.activeIndices.pop();
       }
     }
 

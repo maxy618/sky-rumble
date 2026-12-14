@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AircraftSpec, PartId } from '../data/aircraft';
+import { BaseVehicleEntity } from './baseVehicleEntity';
 import { LiverySpec } from '../data/liveries';
 import { FlightState, createFlightState } from '../physics/aerodynamics';
-import { GunRuntime, createGunRuntimes } from '../physics/ballistics';
+import { createGunRuntimes } from '../physics/ballistics';
 import { DamageEvent, DamageModelState, createDamageState } from '../physics/damage';
 import { DebrisSystem } from '../physics/debris';
-import { Vec3, clamp, lerp, qRotateVec, qSlerp } from '../physics/math';
+import { Quat, Vec3, clamp, lerp, qRotateVec, qSlerp } from '../physics/math';
 import {
   addSelectiveAircraftOutline,
   getCachedOutlineMaterial,
@@ -110,6 +111,52 @@ function toVertexColoredGeometry(
     }
   }
   return g;
+}
+
+function buildLowPolyI16LodGeo(livery: LiverySpec, includeGear: boolean): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const cTop = new THREE.Color(livery.bodyTopHex);
+  const cAcc = new THREE.Color(livery.accentHex);
+  const cStar = new THREE.Color(livery.starRedHex);
+  const cDark = new THREE.Color(0x28303b);
+
+  const pushBox = (w: number, h: number, d: number, x: number, y: number, z: number, col: THREE.Color) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    g.translate(x, y, z);
+    const count = g.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = col.r;
+      cols[i * 3 + 1] = col.g;
+      cols[i * 3 + 2] = col.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'color') g.deleteAttribute(k);
+    }
+    parts.push(g);
+  };
+
+  // Stubby Polikarpov fuselage + cowling nose + cockpit fairing (~108 tris total vs 9,116!)
+  pushBox(1.18, 1.15, 4.7, 0, 0.02, -0.05, cTop);
+  pushBox(1.26, 1.22, 0.85, 0, 0.02, -2.05, cAcc);
+  // Main mid-mounted wings + red wingtip star markings
+  pushBox(8.8, 0.22, 1.85, 0, -0.08, -0.45, cTop);
+  pushBox(0.95, 0.25, 0.95, -3.45, -0.06, -0.45, cStar);
+  pushBox(0.95, 0.25, 0.95, 3.45, -0.06, -0.45, cStar);
+  // Horizontal stabilizer & vertical fin
+  pushBox(2.95, 0.14, 0.88, 0, 0.10, 2.35, cTop);
+  pushBox(0.16, 1.25, 1.0, 0, 0.65, 2.42, cTop);
+  // Prop spinner
+  pushBox(0.45, 0.45, 0.55, 0, 0.02, -2.62, cDark);
+  if (includeGear) {
+    pushBox(0.28, 1.15, 0.35, -1.45, -0.78, -0.82, cDark);
+    pushBox(0.28, 1.15, 0.35, 1.45, -0.78, -0.82, cDark);
+  }
+
+  const merged = mergeGeometries(parts, false) ?? new THREE.BoxGeometry(2, 1, 4);
+  for (const p of parts) p.dispose();
+  return merged;
 }
 
 function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: LiverySpec): AircraftBlueprint {
@@ -232,8 +279,8 @@ function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: Liver
     }
   }
 
-  const lodFlyingGeo = mergeGeometries(flyingGeos, false) ?? new THREE.BoxGeometry(1, 1, 1);
-  const lodParkedGeo = mergeGeometries(parkedGeos, false) ?? lodFlyingGeo;
+  const lodFlyingGeo = buildLowPolyI16LodGeo(livery, false);
+  const lodParkedGeo = buildLowPolyI16LodGeo(livery, true);
   for (const g of parkedGeos) g.dispose();
 
   const bp: AircraftBlueprint = {
@@ -265,16 +312,11 @@ export async function preloadI16Model(modelPath: string): Promise<THREE.Group> {
   return loadingPromise;
 }
 
-export class AircraftEntity {
-  public readonly id: string;
-  public readonly team: 'blue' | 'red';
-  public readonly spec: AircraftSpec;
+export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
   public readonly livery: LiverySpec;
-  public readonly root: THREE.Group;
 
   public flight: FlightState;
   public damage: DamageModelState;
-  public guns: GunRuntime[];
   public isPlayer: boolean;
   public isParked: boolean;
 
@@ -309,9 +351,7 @@ export class AircraftEntity {
     isParked = false,
     team: 'blue' | 'red' = 'red',
   ) {
-    this.id = id;
-    this.team = team;
-    this.spec = spec;
+    super(id, spec, team);
     this.livery = livery;
     this.isPlayer = isPlayer;
     this.isParked = isParked;
@@ -321,7 +361,6 @@ export class AircraftEntity {
     this.guns = createGunRuntimes(spec);
 
     const bp = getOptimizedAircraftBlueprint(templateScene, livery);
-    this.root = new THREE.Group();
     this.articulatedRoot = bp.articulatedTemplate.clone(true);
     this.root.add(this.articulatedRoot);
 
@@ -329,6 +368,22 @@ export class AircraftEntity {
     this.bindNodes();
     this.createMuzzleFlashes();
     this.syncVisuals();
+  }
+
+  public getWorldPosition(): Vec3 {
+    return this.flight.pos;
+  }
+
+  public getWorldVelocity(): Vec3 {
+    return this.flight.vel;
+  }
+
+  public getWorldQuaternion(): Quat {
+    return this.flight.quat;
+  }
+
+  public isDestroyed(): boolean {
+    return this.damage.destroyed;
   }
 
   private createMuzzleFlashes(): void {
@@ -437,8 +492,8 @@ export class AircraftEntity {
     }
 
     const showHighlight = !this.damage.destroyed && highlighted;
-    const useLod = !anyDetached && camDist > 180;
-    const castShadows = camDist < 340 && !this.damage.destroyed;
+    const useLod = !anyDetached && camDist > 140;
+    const castShadows = camDist < 145 && !this.damage.destroyed;
 
     if (useLod && this.lodMesh) {
       this.articulatedRoot.visible = false;

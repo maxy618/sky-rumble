@@ -65,7 +65,16 @@ export class WarThunderInstructor {
 
   public syncToNose(state: FlightState): void {
     this.aimDir = v3Norm(qRotateVec(state.quat, { x: 0, y: 0, z: -1 }));
-    this.aimUp = v3Norm(qRotateVec(state.quat, { x: 0, y: 1, z: 0 }));
+    if (Math.abs(this.aimDir.y) < 0.85) {
+      const targetUp = v3Norm({
+        x: -this.aimDir.x * this.aimDir.y,
+        y: 1 - this.aimDir.y * this.aimDir.y,
+        z: -this.aimDir.z * this.aimDir.y,
+      });
+      this.aimUp = targetUp;
+    } else {
+      this.aimUp = v3Norm(qRotateVec(state.quat, { x: 0, y: 1, z: 0 }));
+    }
     this.pitchTrimI = 0.02;
     this.yawTrimI = 0;
     this.reorthogonalizeUp();
@@ -106,10 +115,23 @@ export class WarThunderInstructor {
     const manualRollActive = Math.abs(manual.roll) > 0.05;
     const manualYawActive = Math.abs(manual.yaw) > 0.05;
 
-    // Gentle upright horizon bias ONLY when near level upright flight (never fights loops/inverted dives)
-    if (!manualPitchActive && !manualRollActive && Math.abs(this.aimDir.y) < 0.72 && this.aimUp.y > 0.30) {
-      const blend = clamp(dt * 1.35, 0, 0.25);
-      this.aimUp = v3Add(v3Scale(this.aimUp, 1 - blend), { x: 0, y: blend, z: 0 });
+    // Unconditional smooth horizon-uprighting roll relaxation whenever not manually rolling/looping
+    if (!manualPitchActive && !manualRollActive && Math.abs(this.aimDir.y) < 0.86) {
+      const horizLen = Math.hypot(-this.aimDir.x * this.aimDir.y, 1 - this.aimDir.y * this.aimDir.y, -this.aimDir.z * this.aimDir.y) || 1;
+      const targetUp: Vec3 = {
+        x: (-this.aimDir.x * this.aimDir.y) / horizLen,
+        y: (1 - this.aimDir.y * this.aimDir.y) / horizLen,
+        z: (-this.aimDir.z * this.aimDir.y) / horizLen,
+      };
+      const aimRight = v3Norm(v3Cross(this.aimDir, this.aimUp));
+      let rollErr = Math.atan2(v3Dot(aimRight, targetUp), v3Dot(this.aimUp, targetUp));
+      if (Math.abs(rollErr) > 3.05) {
+        rollErr = Math.PI;
+      }
+      const step = clamp(rollErr, -3.4 * dt, 3.4 * dt);
+      const cosS = Math.cos(step);
+      const sinS = Math.sin(step);
+      this.aimUp = v3Norm(v3Add(v3Scale(this.aimUp, cosS), v3Scale(aimRight, sinS)));
       this.reorthogonalizeUp();
     }
 

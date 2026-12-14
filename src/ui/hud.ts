@@ -12,6 +12,10 @@ export interface HudTeamStats {
   redAlive: number;
   blueKills: number;
   redKills: number;
+  blueScore: number;
+  redScore: number;
+  scoreLimit: number;
+  matchWinner: 'blue' | 'red' | null;
 }
 
 export interface HudCallbacks {
@@ -69,6 +73,7 @@ export class HudView {
   private prevCenterHtml = '';
   private prevTeamHtml = '';
   private prevFpsText = '';
+  private radarAccum = 1;
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.root = document.createElement('div');
@@ -84,9 +89,11 @@ export class HudView {
       </div>
 
       <div class="team-score-bar" id="team-score-bar">
-        <span class="team-side team-blue">BLUE 10</span>
-        <span class="team-sep">·</span>
-        <span class="team-side team-red">10 RED</span>
+        <span class="team-side team-blue">BLUE 0/20</span>
+        <div class="ticket-track ticket-track-blue"><div class="ticket-fill ticket-fill-blue" style="width:0%"></div></div>
+        <span class="team-sep">20</span>
+        <div class="ticket-track ticket-track-red"><div class="ticket-fill ticket-fill-red" style="width:0%"></div></div>
+        <span class="team-side team-red">0/20 RED</span>
       </div>
       <div class="wt-center-warnings" id="wt-center-warnings"></div>
 
@@ -340,10 +347,14 @@ export class HudView {
     }
 
     if (teamStats) {
+      const bPct = Math.round((teamStats.blueScore / Math.max(1, teamStats.scoreLimit)) * 100);
+      const rPct = Math.round((teamStats.redScore / Math.max(1, teamStats.scoreLimit)) * 100);
       const teamHtml = `
-        <span class="team-side team-blue">BLUE ${teamStats.blueAlive}<span class="team-kills">${teamStats.blueKills > 0 ? ` (${teamStats.blueKills}K)` : ''}</span></span>
+        <span class="team-side team-blue">BLUE ${teamStats.blueScore}/${teamStats.scoreLimit}</span>
+        <div class="ticket-track ticket-track-blue"><div class="ticket-fill ticket-fill-blue" style="width:${bPct}%"></div></div>
         <span class="team-sep">VS</span>
-        <span class="team-side team-red"><span class="team-kills">${teamStats.redKills > 0 ? `(${teamStats.redKills}K) ` : ''}</span>${teamStats.redAlive} RED</span>
+        <div class="ticket-track ticket-track-red"><div class="ticket-fill ticket-fill-red" style="width:${rPct}%"></div></div>
+        <span class="team-side team-red">${teamStats.redScore}/${teamStats.scoreLimit} RED</span>
       `;
       if (teamHtml !== this.prevTeamHtml) {
         this.prevTeamHtml = teamHtml;
@@ -484,9 +495,13 @@ export class HudView {
       this.leadPip.classList.add('hidden');
     }
 
-    // 7. Damage Paper-Doll & Radar
+    // 7. Damage Paper-Doll & Throttled ~24 Hz Radar
     this.damageDoll.update(player.damage);
-    this.drawRadar(f, player.team, targets);
+    this.radarAccum += dt;
+    if (this.radarAccum >= 0.042) {
+      this.radarAccum = 0;
+      this.drawRadar(f, player.team, targets);
+    }
   }
 
   private projectToScreen(

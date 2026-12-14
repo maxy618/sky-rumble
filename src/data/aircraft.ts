@@ -1,3 +1,5 @@
+import { VehicleSpec } from './vehicleTypes';
+
 export type PartId =
   | 'fuselage'
   | 'wing_l'
@@ -32,17 +34,9 @@ export interface PartSpec {
   readonly internal?: boolean;
 }
 
-export interface AircraftSpec {
-  readonly id: string;
-  readonly nameRu: string;
-  readonly nationRu: string;
-  readonly rank: number;
-  readonly battleRating: string;
-  readonly modelPath: string;
-  readonly massKg: number;
+export interface AircraftSpec extends VehicleSpec {
+  readonly vehicleClass: 'aircraft';
   readonly inertiaDiag: readonly [number, number, number];
-  readonly engineName: string;
-  readonly enginePowerHp: number;
   readonly wepPowerHp: number;
   readonly maxStaticThrustN: number;
   readonly propEfficiency: number;
@@ -77,6 +71,7 @@ export interface AircraftSpec {
 export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
   i16_type10: {
     id: 'i16_type10',
+    vehicleClass: 'aircraft',
     nameRu: 'I-16 type 10',
     nationRu: 'USSR',
     rank: 1,

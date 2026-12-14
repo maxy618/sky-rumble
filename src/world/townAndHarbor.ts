@@ -16,7 +16,12 @@ import {
 } from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
-import { getVisualTerrainHeight } from './islandTerrain';
+import {
+  BRIDGE_DECKS,
+  GROUND_CAPTURE_ZONES,
+  GROUND_SPAWN_BASES,
+  getVisualTerrainHeight,
+} from './islandTerrain';
 
 export interface TownAndHarborRuntime {
   update: (dt: number, nightFactor: number) => void;
@@ -114,10 +119,10 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   const c = new THREE.Color();
   let idx = 0;
 
-  // Western Coastal Town grid (centered at -1050, -220)
+  // Western Coastal Town grid (centered at -1050, -220 — wide central Capture Zone A plaza!)
   for (let gx = 0; gx < 13 && idx < houseCount; gx++) {
     for (let gz = 0; gz < 9 && idx < houseCount; gz++) {
-      if (gx >= 5 && gx <= 7 && gz >= 3 && gz <= 5) continue;
+      if (gx >= 4 && gx <= 8 && gz >= 2 && gz <= 6) continue;
       const hx = -1320 + gx * 45 + Math.sin(gx * 3.1 + gz) * 4;
       const hz = -435 + gz * 52 + Math.cos(gz * 2.7 + gx) * 4;
       const hy = getVisualTerrainHeight(hx, hz);
@@ -229,10 +234,10 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
   rawGroup.add(plinths, walls, roofs, windows);
 
-  // Market shops & Clock Tower in Western Harbor Town
+  // Market shops framing north edge of Harbor Capture Plaza
   for (let m = 0; m < 4; m++) {
-    const mx = townCx - 32 + m * 22;
-    const mz = townCz - 44;
+    const mx = townCx - 38 + m * 25;
+    const mz = townCz - 64;
     const my = getVisualTerrainHeight(mx, mz);
     const shop = buildToyHouse(14, 11, 14, wallPalette[m % wallPalette.length], roofPalette[m % roofPalette.length], winMat, true, true);
     shop.position.set(mx, my, mz);
@@ -494,6 +499,124 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   );
   // (c) Eastern Canyon Multi-Arch Stone Viaduct (1320, -180)
   rawGroup.add(buildCanyonViaduct('canyon_viaduct', 1320, -180, 380, 66, colliders));
+
+  // 5b. Smooth Sloped Stone Approach Ramps for Tank Bridges across Northern Strait
+  const bridgeRampMat = createToyMaterial({ color: 0x6f7680, roughness: 0.86 });
+  for (const br of BRIDGE_DECKS) {
+    const rise = br.deckY - br.approachElevY;
+    const hyp = Math.hypot(br.rampLen, rise);
+    const tilt = Math.atan2(rise, br.rampLen);
+    for (const side of [-1, 1] as const) {
+      const rz = br.cz + side * (br.halfLen + br.rampLen * 0.5 - 2);
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(br.halfW * 1.9, 1.4, hyp + 4), bridgeRampMat);
+      ramp.position.set(br.cx, (br.deckY + br.approachElevY) * 0.5 - 0.55, rz);
+      ramp.rotation.x = side * tilt;
+      ramp.receiveShadow = true;
+      rawGroup.add(ramp);
+    }
+  }
+
+  // 5c. 3 Contested Combined-Arms Capture Zones (A Harbor Port, B Factory Square, C Eastern Crossroads)
+  const sandbagMat = createToyMaterial({ color: 0xb59c72, roughness: 0.9 });
+  const crateMat = createToyMaterial({ color: 0x8f6239, roughness: 0.78 });
+  const poleMat = createToyMaterial({ color: 0xdfe6ee, roughness: 0.45 });
+  const ringGeo = new THREE.RingGeometry(52, 57, 36);
+  ringGeo.rotateX(-Math.PI / 2);
+
+  for (const cz of GROUND_CAPTURE_ZONES) {
+    const zy = getVisualTerrainHeight(cz.x, cz.z);
+    const ringMat = createToyMaterial({ color: cz.accentHex, roughness: 0.45 });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(cz.x, zy + 0.22, cz.z);
+    rawGroup.add(ring);
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 22, 6), poleMat);
+    pole.position.set(cz.x + 28, zy + 11, cz.z - 28);
+    pole.castShadow = true;
+    rawGroup.add(pole);
+
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(7.5, 4.2, 0.3), ringMat);
+    banner.position.set(cz.x + 31.8, zy + 19.5, cz.z - 28);
+    rawGroup.add(banner);
+
+    // Low hull-down sandbag walls & crates framing each zone perimeter (leaves center clear for maneuvering!)
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + 0.45;
+      const sx = cz.x + Math.cos(ang) * 44;
+      const sz = cz.z + Math.sin(ang) * 44;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(10, 1.8, 2.2), sandbagMat);
+      wall.position.set(sx, zy + 0.9, sz);
+      wall.rotation.y = -ang + Math.PI / 2;
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      rawGroup.add(wall);
+
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.8, 2.4), crateMat);
+      crate.position.set(sx + Math.cos(ang) * 2.5, zy + 0.9, sz + Math.sin(ang) * 2.5);
+      rawGroup.add(crate);
+    }
+  }
+
+  // Crossroads toy village framing Zone C (780, 180)
+  for (let vh = 0; vh < 5; vh++) {
+    const ang = (vh / 5) * Math.PI * 2 + 0.2;
+    const vx = 780 + Math.cos(ang) * 112;
+    const vz = 180 + Math.sin(ang) * 112;
+    const vy = getVisualTerrainHeight(vx, vz);
+    const ch = buildToyHouse(14, 10, 15, wallPalette[vh % wallPalette.length], roofPalette[vh % roofPalette.length], winMat, false, true);
+    ch.position.set(vx, vy, vz);
+    ch.rotation.y = -ang;
+    rawGroup.add(ch);
+    colliders.addBox({
+      id: `crossroads_house_${vh}`,
+      minX: vx - 7.5,
+      maxX: vx + 7.5,
+      minY: vy - 2,
+      maxY: vy + 16,
+      minZ: vz - 8,
+      maxZ: vz + 8,
+      kind: 'building',
+    });
+  }
+
+  // 5d. Allied South Motor Pool & Enemy North Armored Depot Staging Pads
+  const spawnBases = [GROUND_SPAWN_BASES.blue, GROUND_SPAWN_BASES.red];
+  for (const sb of spawnBases) {
+    const sy = getVisualTerrainHeight(sb.x, sb.z);
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(118, 0.35, 96),
+      createToyMaterial({ color: 0x6c737c, roughness: 0.88 }),
+    );
+    pad.position.set(sb.x, sy + 0.18, sb.z);
+    pad.receiveShadow = true;
+    rawGroup.add(pad);
+
+    const accent = createToyMaterial({ color: sb.team === 'blue' ? 0x3b9eff : 0xe8483c });
+    for (let b = -1; b <= 1; b += 2) {
+      const shed = new THREE.Mesh(
+        new THREE.BoxGeometry(26, 9, 18),
+        createToyMaterial({ color: 0x5c6d63, roughness: 0.72 }),
+      );
+      shed.position.set(sb.x + b * 44, sy + 4.5, sb.z - 28);
+      shed.castShadow = true;
+      rawGroup.add(shed);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(26.4, 1.4, 18.4), accent);
+      stripe.position.set(sb.x + b * 44, sy + 9.2, sb.z - 28);
+      rawGroup.add(stripe);
+
+      colliders.addBox({
+        id: `${sb.id}_shed_${b}`,
+        minX: sb.x + b * 44 - 13.5,
+        maxX: sb.x + b * 44 + 13.5,
+        minY: sy - 2,
+        maxY: sy + 11,
+        minZ: sb.z - 38,
+        maxZ: sb.z - 18,
+        kind: 'building',
+      });
+    }
+  }
 
   // 6. Hydroelectric Dam & Mountain Reservoir (1320, 260)
   rawGroup.add(buildHydroDam(1320, 260, colliders));

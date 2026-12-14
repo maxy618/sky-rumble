@@ -14,6 +14,7 @@ import { ENEMY_RUNWAY_BOUNDS, RUNWAY_BOUNDS, APRON_SURFACE_Y, getVisualTerrainHe
 import { AircraftEntity } from './aircraftEntity';
 
 export const AI_VISION_RANGE_M = 1000;
+export const MATCH_SCORE_LIMIT = 20;
 
 export interface AiSlot {
   entity: AircraftEntity;
@@ -50,6 +51,9 @@ export class AiFleetManager {
   public readonly parked: AircraftEntity[] = [];
   public blueKills = 0;
   public redKills = 0;
+  public blueScore = 0;
+  public redScore = 0;
+  public matchWinner: 'blue' | 'red' | null = null;
 
   private readonly templateScene: THREE.Group;
   private readonly scene: THREE.Scene;
@@ -93,8 +97,8 @@ export class AiFleetManager {
 
   private spawnTeamSquadrons(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
-    const alliedStartCenterZ = RUNWAY_BOUNDS.minZ + 180; // ~1240 (launched over north end of Allied base heading North)
-    const enemyStartCenterZ = ENEMY_RUNWAY_BOUNDS.maxZ - 180; // ~-1580 (launched over south end of Enemy base heading South)
+    const alliedStartCenterZ = RUNWAY_BOUNDS.minZ + 180;
+    const enemyStartCenterZ = ENEMY_RUNWAY_BOUNDS.maxZ - 180;
 
     // 9 Allied AI fighters (Player + 9 AI = 10 BLUE)
     const bluePatrolZones: Vec3[][] = [
@@ -245,6 +249,10 @@ export class AiFleetManager {
     redAlive: number;
     blueKills: number;
     redKills: number;
+    blueScore: number;
+    redScore: number;
+    scoreLimit: number;
+    matchWinner: 'blue' | 'red' | null;
   } {
     let blueAlive = player.damage.destroyed ? 0 : 1;
     let redAlive = 0;
@@ -259,6 +267,10 @@ export class AiFleetManager {
       redAlive,
       blueKills: this.blueKills,
       redKills: this.redKills,
+      blueScore: this.blueScore,
+      redScore: this.redScore,
+      scoreLimit: MATCH_SCORE_LIMIT,
+      matchWinner: this.matchWinner,
     };
   }
 
@@ -270,8 +282,89 @@ export class AiFleetManager {
   }
 
   public notifyKill(victimTeam: 'blue' | 'red'): void {
-    if (victimTeam === 'red') this.blueKills++;
-    else this.redKills++;
+    if (this.matchWinner !== null) return;
+    if (victimTeam === 'red') {
+      this.blueKills++;
+      this.blueScore = Math.min(MATCH_SCORE_LIMIT, this.blueScore + 1);
+      if (this.blueScore >= MATCH_SCORE_LIMIT) this.matchWinner = 'blue';
+    } else {
+      this.redKills++;
+      this.redScore = Math.min(MATCH_SCORE_LIMIT, this.redScore + 1);
+      if (this.redScore >= MATCH_SCORE_LIMIT) this.matchWinner = 'red';
+    }
+  }
+
+  public setScoresForTest(blueScore: number, redScore: number): void {
+    this.blueScore = clamp(Math.round(blueScore), 0, MATCH_SCORE_LIMIT);
+    this.redScore = clamp(Math.round(redScore), 0, MATCH_SCORE_LIMIT);
+    this.blueKills = this.blueScore;
+    this.redKills = this.redScore;
+    if (this.blueScore >= MATCH_SCORE_LIMIT) this.matchWinner = 'blue';
+    else if (this.redScore >= MATCH_SCORE_LIMIT) this.matchWinner = 'red';
+    else this.matchWinner = null;
+  }
+
+  public resetMatch(): void {
+    this.blueKills = 0;
+    this.redKills = 0;
+    this.blueScore = 0;
+    this.redScore = 0;
+    this.matchWinner = null;
+
+    const alliedStartCenterZ = RUNWAY_BOUNDS.minZ + 180;
+    const enemyStartCenterZ = ENEMY_RUNWAY_BOUNDS.maxZ - 180;
+    let blueIdx = 0;
+    let redIdx = 0;
+
+    for (const slot of this.flying) {
+      if (slot.team === 'blue') {
+        const wing = blueIdx % 3;
+        const flight = Math.floor(blueIdx / 3);
+        const laneX = (flight - 1) * 440 + (wing - 1) * 68;
+        const pos: Vec3 = {
+          x: laneX,
+          y: 215 + flight * 35 + wing * 14,
+          z: alliedStartCenterZ - flight * 90 + Math.abs(wing - 1) * 45,
+        };
+        slot.entity.reset(pos, 0, 88, false);
+        slot.entity.flight.throttle = 0.88;
+        slot.instructor.syncToNose(slot.entity.flight);
+        blueIdx++;
+      } else {
+        const flight = redIdx % 3;
+        const wing = Math.floor(redIdx / 3);
+        const laneX = (flight - 1) * 460 + (wing - 1.5) * 65;
+        const pos: Vec3 = {
+          x: laneX,
+          y: 225 + flight * 35 + wing * 14,
+          z: enemyStartCenterZ + flight * 85 - wing * 40,
+        };
+        slot.entity.reset(pos, Math.PI, 88, false);
+        slot.entity.flight.throttle = 0.88;
+        slot.instructor.syncToNose(slot.entity.flight);
+        redIdx++;
+      }
+      slot.wpIndex = 0;
+      slot.targetId = null;
+      slot.evadeTimer = 0;
+      slot.respawnTimer = 0;
+      slot.smokeTimer = 0;
+      slot.fuelLeakTimer = 0;
+      slot.killReported = false;
+      slot.triggerHeld = false;
+    }
+
+    const baseZ = (ENEMY_RUNWAY_BOUNDS.minZ + ENEMY_RUNWAY_BOUNDS.maxZ) * 0.5;
+    const spots: Array<{ x: number; z: number; yaw: number }> = [
+      { x: 96, z: baseZ - 140, yaw: Math.PI * 0.48 },
+      { x: 102, z: baseZ - 45, yaw: Math.PI * 0.52 },
+      { x: 108, z: baseZ + 55, yaw: Math.PI * 0.45 },
+      { x: 120, z: baseZ + 150, yaw: Math.PI * 0.85 },
+    ];
+    this.parked.forEach((p, idx) => {
+      const s = spots[idx % spots.length];
+      p.reset({ x: s.x, y: APRON_SURFACE_Y + 1.15, z: s.z }, s.yaw, 0, true);
+    });
   }
 
   public step(ctx: AiStepContext): void {
@@ -320,8 +413,7 @@ export class AiFleetManager {
       if (deadOrCrippled && !slot.killReported) {
         slot.killReported = true;
         slot.triggerHeld = false;
-        if (slot.team === 'red') this.blueKills++;
-        else this.redKills++;
+        this.notifyKill(slot.team);
         ctx.onAircraftDown(slot.team, undefined, spec.nameRu);
       }
 
@@ -528,9 +620,9 @@ export class AiFleetManager {
         }
       }
 
-      // Ground crash cleanup & respawn near team home base
+      // Ground crash cleanup & fast respawn near team home base while match is active
       if (deadOrCrippled && (ent.flight.isOnGround || ent.flight.pos.y <= 1.2)) {
-        slot.respawnTimer = 16.0;
+        slot.respawnTimer = this.matchWinner === null ? 12.0 : 9999;
         ent.root.visible = false;
       }
 

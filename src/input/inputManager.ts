@@ -310,6 +310,7 @@ export class InputManager {
 
     const zoomMul = this.zooming ? 0.55 : 1.0;
     const sens = 0.0024 * this.settings.mouseSensitivity * zoomMul;
+    const freeSens = 0.0036 * this.settings.mouseSensitivity;
     const ySign = this.settings.invertMouseY ? 1 : -1;
 
     const actions: InputActions = {
@@ -320,8 +321,8 @@ export class InputManager {
       firing: (this.mouseFiring || this.touchFiring) && !this.altCursorMode,
       zooming: this.zooming && !this.altCursorMode,
       freeLook: this.keys.has(kb.freeLook),
-      freeLookYawDelta: this.freeLookDeltaX * 0.004,
-      freeLookPitchDelta: this.freeLookDeltaY * 0.004,
+      freeLookYawDelta: this.freeLookDeltaX * freeSens,
+      freeLookPitchDelta: this.freeLookDeltaY * freeSens * (this.settings.invertMouseY ? -1 : 1),
       aimYawDelta: this.aimDeltaX * sens,
       aimPitchDelta: this.aimDeltaY * sens * ySign,
       usingCursorScreenAim: false,
