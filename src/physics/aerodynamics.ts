@@ -346,9 +346,13 @@ export function stepFlightPhysics(
         ? Math.min(state.throttle, 1.0)
         : state.throttle;
 
-  if (!damage.engineDead && !damage.parts.propeller.detached && state.fuelSec > 0) {
-    const burnRate = 0.18 + effectiveThrottle * 0.88 + (effectiveThrottle > 1.01 ? 0.48 : 0);
-    state.fuelSec = Math.max(0, state.fuelSec - burnRate * dt);
+  if (state.fuelSec > 0) {
+    const engineBurn =
+      !damage.engineDead && !damage.parts.propeller.detached
+        ? 0.18 + effectiveThrottle * 0.88 + (effectiveThrottle > 1.01 ? 0.48 : 0)
+        : 0;
+    const totalBurn = engineBurn + damage.fuelLeakRate;
+    state.fuelSec = Math.max(0, state.fuelSec - totalBurn * dt);
   }
 
   const targetTemp =
@@ -362,17 +366,18 @@ export function stepFlightPhysics(
   const heatRate = targetTemp > state.engineTempC ? 0.045 : 0.065;
   state.engineTempC = lerp(state.engineTempC, targetTemp, 1 - Math.exp(-heatRate * dt * 2.2));
 
-  const damagedEngineHeat = damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.6 ? 18 : 0;
+  const damagedEngineHeat =
+    (damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.6 ? 14 : 0) + damage.oilLeakRate * 28;
   const targetOil =
     damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
       ? 26
       : 58 + (state.engineTempC - 68) * 0.82 + damagedEngineHeat;
-  const oilRate = targetOil > state.oilTempC ? 0.025 : 0.035;
+  const oilRate = (targetOil > state.oilTempC ? 0.025 : 0.035) * (damage.oilLeakRate > 0 ? 2.2 : 1.0);
   state.oilTempC = lerp(state.oilTempC, targetOil, 1 - Math.exp(-oilRate * dt * 2.0));
 
   if ((state.engineTempC > 127 || state.oilTempC > 112) && !damage.engineDead && !damage.destroyed) {
     events.push(
-      ...applyPartDamage(state.id, spec, damage, 'fuselage', 3.5 * dt, state.pos, state.quat, state.vel, 'collision'),
+      ...applyPartDamage(state.id, spec, damage, 'engine', 4.5 * dt, state.pos, state.quat, state.vel, 'overheat'),
     );
   }
 
@@ -535,16 +540,13 @@ export function stepFlightPhysics(
   // Stall detection (only airborne with meaningful forward flow)
   const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
   state.isStalling = !state.isOnGround && airspeed > 12 && Math.abs(state.aoaDeg) > effectiveStallDeg;
-  if (state.isStalling && Math.abs(state.aoaDeg) > effectiveStallDeg + 3.5) {
-    // Smooth deterministic wing-drop in deep stall (no 30 Hz high-frequency jitter!)
-    const dropDir = damage.parts.wing_l.detached
-      ? -1
-      : damage.parts.wing_r.detached
-        ? 1
-        : state.aileronDeflect >= 0
-          ? 1
-          : -1;
-    torqueBody.z += dropDir * 240;
+  if (state.isStalling && !damage.destroyed) {
+    if (damage.parts.wing_l.detached !== damage.parts.wing_r.detached) {
+      const dropDir = damage.parts.wing_l.detached ? -1 : 1;
+      torqueBody.z += dropDir * 190;
+    } else if (state.iasKmh < 145 && Math.abs(vBody.x) > 3.5 && Math.abs(state.aoaDeg) > effectiveStallDeg + 3.0) {
+      torqueBody.z += Math.sign(vBody.x) * clamp((Math.abs(vBody.x) - 3.5) * 18, 0, 140);
+    }
   }
 
   // Convert body aero force to world space & compute G-load + G-LOC tunnel vision

@@ -34,19 +34,19 @@ const VolumetricSunShaftsShader = {
     void main() {
       vec4 base = texture2D(tDiffuse, vUv);
       if (uShaftIntensity > 0.005) {
-        vec2 deltaUv = (vUv - uSunScreenPos) * (0.46 / 12.0);
-        // Interleaved gradient noise dither removes banding while cutting tap count by 25%
+        vec2 deltaUv = (vUv - uSunScreenPos) * (0.46 / 8.0);
+        // Interleaved gradient noise dither removes banding while cutting tap count by 33%
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         vec2 tc = vUv - deltaUv * dither;
         float decay = 1.0;
         float accum = 0.0;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 8; i++) {
           tc -= deltaUv;
           vec3 s = texture2D(tDiffuse, clamp(tc, 0.002, 0.998)).rgb;
           float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
           float skySample = smoothstep(0.58, 0.96, lum);
-          accum += skySample * decay * 0.092;
-          decay *= 0.905;
+          accum += skySample * decay * 0.138;
+          decay *= 0.875;
         }
         vec2 diff = (vUv - uSunScreenPos) * vec2(uAspect, 1.0);
         float radialMask = 1.0 - smoothstep(0.08, 1.25, length(diff));
@@ -130,11 +130,12 @@ export class SceneManager {
 
   public setQuality(quality: QualityPreset): void {
     this.quality = quality;
-    const maxDpr = quality === 'high' ? 1.75 : quality === 'medium' ? 1.35 : 1.0;
+    const isCoarsePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+    const maxDpr = quality === 'high' ? (isCoarsePointer ? 1.25 : 1.5) : quality === 'medium' ? 1.2 : 1.0;
     const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     this.renderer.setPixelRatio(dpr);
 
-    const shadowMapSize = quality === 'high' ? 2048 : quality === 'medium' ? 1024 : 512;
+    const shadowMapSize = quality === 'high' ? (isCoarsePointer ? 1024 : 2048) : quality === 'medium' ? 1024 : 512;
     this.sunLight.castShadow = quality !== 'low';
     if (this.sunLight.shadow.mapSize.width !== shadowMapSize) {
       this.sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);

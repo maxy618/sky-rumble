@@ -93,6 +93,7 @@ export class CameraRig {
     zooming: boolean,
     interpAlpha: number,
     dt: number,
+    getGroundHeight?: (x: number, z: number) => number,
   ): void {
     const qInterp = qSlerp(flight.prevQuat, flight.quat, clamp(interpAlpha, 0, 1));
     const q = this.tmpQ.set(qInterp.x, qInterp.y, qInterp.z, qInterp.w);
@@ -188,13 +189,21 @@ export class CameraRig {
       targetFov = lerp(baseFov, 26, this.zoomBlend);
     }
 
-    if (this.tmpDesiredPos.y < 2.2) this.tmpDesiredPos.y = 2.2;
+    const desiredGroundY = Math.max(0, getGroundHeight ? getGroundHeight(this.tmpDesiredPos.x, this.tmpDesiredPos.z) : 0);
+    if (this.tmpDesiredPos.y < desiredGroundY + 1.65) {
+      this.tmpDesiredPos.y = desiredGroundY + 1.65;
+    }
 
     const posAlpha = this.mode === 'hood' ? 1 : 1 - Math.exp(-18 * dt);
     const lookAlpha = this.mode === 'hood' ? 1 : 1 - Math.exp(-20 * dt);
 
     this.smoothPos.lerp(this.tmpDesiredPos, posAlpha);
     this.smoothLook.lerp(this.tmpDesiredLook, lookAlpha);
+
+    const smoothGroundY = Math.max(0, getGroundHeight ? getGroundHeight(this.smoothPos.x, this.smoothPos.z) : 0);
+    if (this.smoothPos.y < smoothGroundY + 1.45) {
+      this.smoothPos.y = smoothGroundY + 1.45;
+    }
 
     this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.8);
     if (flight.isStalling) {

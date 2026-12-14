@@ -17,8 +17,8 @@ export class VfxSystem {
   private tracerMesh: THREE.InstancedMesh;
   private puffMesh: THREE.InstancedMesh;
   private puffs: PuffParticle[] = [];
-  private readonly maxTracers = 160;
-  private readonly maxPuffs = 260;
+  private readonly maxTracers = 360;
+  private readonly maxPuffs = 420;
 
   private dummy = new THREE.Object3D();
   private upVec = new THREE.Vector3(0, 1, 0);
@@ -127,6 +127,57 @@ export class VfxSystem {
       2.6,
       1.3,
     );
+  }
+
+  public spawnOverheatVapor(pos: Vec3): void {
+    this.spawnPuff(
+      pos,
+      { x: (Math.random() - 0.5) * 1.4, y: 1.1, z: (Math.random() - 0.5) * 1.4 },
+      0xd8dee6,
+      0.24,
+      0.85,
+      0.55,
+    );
+  }
+
+  public spawnFuelLeakTrail(pos: Vec3, vel: Vec3): void {
+    this.spawnPuff(
+      pos,
+      {
+        x: vel.x * 0.12 + (Math.random() - 0.5) * 1.6,
+        y: vel.y * 0.12 + (Math.random() - 0.5) * 1.2,
+        z: vel.z * 0.12 + (Math.random() - 0.5) * 1.6,
+      },
+      0xf2f7ff,
+      0.22,
+      1.15,
+      0.65,
+    );
+  }
+
+  public spawnBalloonBurst(pos: Vec3, colorHex: number): void {
+    for (let i = 0; i < 16; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 6 + Math.random() * 14;
+      this.spawnPuff(
+        { x: pos.x + (Math.random() - 0.5) * 8, y: pos.y + (Math.random() - 0.5) * 8, z: pos.z + (Math.random() - 0.5) * 8 },
+        { x: Math.cos(a) * spd, y: 2 + Math.random() * 10, z: Math.sin(a) * spd },
+        colorHex,
+        1.4,
+        0.35,
+        0.85,
+      );
+    }
+    for (let i = 0; i < 6; i++) {
+      this.spawnPuff(
+        pos,
+        { x: (Math.random() - 0.5) * 9, y: 3 + Math.random() * 6, z: (Math.random() - 0.5) * 9 },
+        0xfaf8f2,
+        2.6,
+        6.8,
+        0.7,
+      );
+    }
   }
 
   public spawnRunwayDust(pos: Vec3): void {

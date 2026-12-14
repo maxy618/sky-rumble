@@ -6,6 +6,7 @@ import {
   buildCastleLandmark,
   buildGroundedArchBridge,
   buildHydroDam,
+  buildIndustrialCity,
   buildObservatory,
   buildRefinery,
   buildToyHouse,
@@ -14,6 +15,7 @@ import {
   getStoneWallTex,
 } from './architecture';
 import { ColliderWorld } from './colliderWorld';
+import { mergeStaticGroup } from './geometryBatcher';
 import { getVisualTerrainHeight } from './islandTerrain';
 
 export interface TownAndHarborRuntime {
@@ -21,60 +23,88 @@ export interface TownAndHarborRuntime {
 }
 
 export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld): TownAndHarborRuntime {
-  const group = new THREE.Group();
+  const rawGroup = new THREE.Group();
 
   const winMat = createToyMaterial({
     color: 0xffe49e,
     emissive: 0xffb347,
     emissiveIntensity: 0.04,
     roughness: 0.25,
+    unique: true,
   });
-
-  // 1. Coastal Toy Town (~120 zero-skew gable townhouses, cobblestone plaza, cathedral & clock tower)
-  const townCx = -800;
-  const townCz = -720;
-  const townGroundY = getVisualTerrainHeight(townCx, townCz);
-
-  const plazaMat = createToyMaterial({ color: 0xc2b9a7, roughness: 0.88 });
-  plazaMat.map = getStoneWallTex();
-  const plaza = new THREE.Mesh(new THREE.BoxGeometry(116, 0.4, 136), plazaMat);
-  plaza.position.set(townCx, townGroundY + 0.15, townCz);
-  plaza.receiveShadow = true;
-  group.add(plaza);
-
-  const fountainPool = new THREE.Mesh(
-    new THREE.CylinderGeometry(11, 12, 2.2, 16),
-    createToyMaterial({ color: 0xd6cfc4, roughness: 0.78 }),
-  );
-  fountainPool.position.set(townCx, townGroundY + 1.1, townCz);
-  fountainPool.receiveShadow = true;
-  group.add(fountainPool);
-  const fountainWater = new THREE.Mesh(
-    new THREE.CylinderGeometry(9.6, 9.6, 1.8, 16),
-    createToyMaterial({ color: 0x3ec8e8, roughness: 0.18 }),
-  );
-  fountainWater.position.set(townCx, townGroundY + 1.35, townCz);
-  group.add(fountainWater);
 
   const wallPalette = [0xf7ede0, 0xf6c9b8, 0xc9e4f2, 0xd8f0c8, 0xf7df9c, 0xe8d5f2];
   const roofPalette = [0xd9483b, 0x2b7de9, 0xe08d28, 0x35966a, 0x455a6e];
 
-  // Instanced zero-skew neighborhood houses (castShadow on main bodies only for fast 144+ Hz shadows)
-  const houseCount = 120;
+  // 1. Central Industrial Factory City (140, -110) + Refinery Depot (440, 120)
+  const indY = getVisualTerrainHeight(140, -110);
+  rawGroup.add(buildIndustrialCity(140, indY, -110, winMat, colliders));
+  const refY = getVisualTerrainHeight(440, 140);
+  rawGroup.add(buildRefinery(440, refY, 140, winMat, colliders));
+
+  // Animated Smoke Plumes drifting cleanly above the 3 Industrial Smokestacks (1 InstancedMesh = 1 draw call!)
+  const plumeMat = createToyMaterial({
+    color: 0xdce2ea,
+    transparent: true,
+    opacity: 0.45,
+    roughness: 0.95,
+    unique: true,
+  });
+  const plumeEntries: Array<{ baseX: number; baseY: number; baseZ: number; phase: number }> = [];
+  const stackWorldOffsets: Array<[number, number]> = [
+    [130, -320],
+    [235, -320],
+    [380, -295],
+  ];
+  stackWorldOffsets.forEach(([sx, sz], idx) => {
+    for (let p = 0; p < 3; p++) {
+      plumeEntries.push({ baseX: sx, baseY: indY + 67, baseZ: sz, phase: idx * 2.1 + p * 2.2 });
+    }
+  });
+  const plumeInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.8, 0), plumeMat, plumeEntries.length);
+  plumeInst.userData.dynamic = true;
+  const plumeDummy = new THREE.Object3D();
+  rawGroup.add(plumeInst);
+
+  // 2. Western Coastal Harbor Town (-1050, -220) + Plaza + Clock Tower
+  const townCx = -1050;
+  const townCz = -220;
+  const townGroundY = getVisualTerrainHeight(townCx, townCz);
+
+  const plazaMat = createToyMaterial({ color: 0xc2b9a7, roughness: 0.88, map: getStoneWallTex() });
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(116, 0.4, 136), plazaMat);
+  plaza.position.set(townCx, townGroundY + 0.15, townCz);
+  plaza.receiveShadow = true;
+  rawGroup.add(plaza);
+
+  const fountainPool = new THREE.Mesh(
+    new THREE.CylinderGeometry(11, 12, 2.2, 14),
+    createToyMaterial({ color: 0xd6cfc4, roughness: 0.78 }),
+  );
+  fountainPool.position.set(townCx, townGroundY + 1.1, townCz);
+  fountainPool.receiveShadow = true;
+  rawGroup.add(fountainPool);
+  const fountainWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(9.6, 9.6, 1.8, 14),
+    createToyMaterial({ color: 0x3ec8e8, roughness: 0.18 }),
+  );
+  fountainWater.position.set(townCx, townGroundY + 1.35, townCz);
+  rawGroup.add(fountainWater);
+
+  // Instanced neighborhoods across both Western Harbor Town & Northern Fortified Town
+  const houseCount = 156;
   const wallGeo = new THREE.BoxGeometry(1, 1, 1);
   const roofGeo = createGableRoofGeometry(1, 1, 0.44, 0.08);
   const plinthGeo = new THREE.BoxGeometry(1.04, 1, 1.04);
 
   const wallMat = createToyMaterial({ color: 0xffffff, roughness: 0.65 });
-  const roofMat = createToyMaterial({ color: 0xffffff, roughness: 0.52 });
-  roofMat.map = getRoofShingleTex();
+  const roofMat = createToyMaterial({ color: 0xffffff, roughness: 0.52, map: getRoofShingleTex() });
   const plinthMat = createToyMaterial({ color: 0x878079, roughness: 0.85 });
 
   const walls = new THREE.InstancedMesh(wallGeo, wallMat, houseCount);
   const roofs = new THREE.InstancedMesh(roofGeo, roofMat, houseCount);
   const windows = new THREE.InstancedMesh(new THREE.BoxGeometry(1.02, 1, 0.68), winMat, houseCount);
   const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, houseCount);
-
   walls.castShadow = true;
   walls.receiveShadow = true;
   roofs.castShadow = true;
@@ -84,11 +114,12 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   const c = new THREE.Color();
   let idx = 0;
 
-  for (let gx = 0; gx < 14 && idx < houseCount; gx++) {
+  // Western Coastal Town grid (centered at -1050, -220)
+  for (let gx = 0; gx < 13 && idx < houseCount; gx++) {
     for (let gz = 0; gz < 9 && idx < houseCount; gz++) {
       if (gx >= 5 && gx <= 7 && gz >= 3 && gz <= 5) continue;
-      const hx = -1080 + gx * 43 + Math.sin(gx * 3.1 + gz) * 4;
-      const hz = -950 + gz * 50 + Math.cos(gz * 2.7 + gx) * 4;
+      const hx = -1320 + gx * 45 + Math.sin(gx * 3.1 + gz) * 4;
+      const hz = -435 + gz * 52 + Math.cos(gz * 2.7 + gx) * 4;
       const hy = getVisualTerrainHeight(hx, hz);
       if (hy < 6.5) continue;
 
@@ -122,7 +153,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
 
       const halfSpan = Math.max(w, d) * 0.52;
       colliders.addBox({
-        id: `house_${idx}`,
+        id: `whouse_${idx}`,
         minX: hx - halfSpan,
         maxX: hx + halfSpan,
         minY: hy - 2,
@@ -134,6 +165,58 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       idx++;
     }
   }
+
+  // Northern Fortified Coastal Town grid (centered at -710, -1850)
+  for (let gx = 0; gx < 7 && idx < houseCount; gx++) {
+    for (let gz = 0; gz < 7 && idx < houseCount; gz++) {
+      const hx = -860 + gx * 48;
+      const hz = -2020 + gz * 54;
+      const hy = getVisualTerrainHeight(hx, hz);
+      if (hy < 6.5) continue;
+
+      const w = 16 + ((gx * 5 + gz * 7) % 6);
+      const d = 15 + ((gx * 9 + gz * 3) % 6);
+      const h = 12 + ((gx * 7 + gz * 11) % 12);
+      const rotY = ((gx + gz) % 4) * (Math.PI / 2);
+
+      dummy.position.set(hx, hy - 1.5, hz);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(w, 4.0, d);
+      dummy.updateMatrix();
+      plinths.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(hx, hy + h * 0.5, hz);
+      dummy.scale.set(w, h, d);
+      dummy.updateMatrix();
+      walls.setMatrixAt(idx, dummy.matrix);
+      walls.setColorAt(idx, c.setHex(wallPalette[(gx + gz + 2) % wallPalette.length]));
+
+      dummy.position.set(hx, hy + h - 0.08, hz);
+      dummy.scale.set(w, w, d);
+      dummy.updateMatrix();
+      roofs.setMatrixAt(idx, dummy.matrix);
+      roofs.setColorAt(idx, c.setHex(roofPalette[(gx + gz * 2) % roofPalette.length]));
+
+      dummy.position.set(hx, hy + h * 0.58, hz);
+      dummy.scale.set(w, h * 0.55, d);
+      dummy.updateMatrix();
+      windows.setMatrixAt(idx, dummy.matrix);
+
+      const halfSpan = Math.max(w, d) * 0.52;
+      colliders.addBox({
+        id: `nhouse_${idx}`,
+        minX: hx - halfSpan,
+        maxX: hx + halfSpan,
+        minY: hy - 2,
+        maxY: hy + h + w * 0.45,
+        minZ: hz - halfSpan,
+        maxZ: hz + halfSpan,
+        kind: 'building',
+      });
+      idx++;
+    }
+  }
+
   walls.count = idx;
   roofs.count = idx;
   windows.count = idx;
@@ -144,41 +227,30 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   plinths.instanceMatrix.needsUpdate = true;
   if (walls.instanceColor) walls.instanceColor.needsUpdate = true;
   if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
-  group.add(plinths, walls, roofs, windows);
+  rawGroup.add(plinths, walls, roofs, windows);
 
-  // Market shops with awnings framing plaza north/south
+  // Market shops & Clock Tower in Western Harbor Town
   for (let m = 0; m < 4; m++) {
     const mx = townCx - 32 + m * 22;
     const mz = townCz - 44;
     const my = getVisualTerrainHeight(mx, mz);
     const shop = buildToyHouse(14, 11, 14, wallPalette[m % wallPalette.length], roofPalette[m % roofPalette.length], winMat, true, true);
     shop.position.set(mx, my, mz);
-    group.add(shop);
-    colliders.addBox({
-      id: `town_shop_${m}`,
-      minX: mx - 7.5,
-      maxX: mx + 7.5,
-      minY: my - 2,
-      maxY: my + 17,
-      minZ: mz - 7.5,
-      maxZ: mz + 7.5,
-      kind: 'building',
-    });
+    rawGroup.add(shop);
   }
 
-  // Town Clock Tower Landmark
-  const ctX = -800;
-  const ctZ = -655;
+  const ctX = townCx;
+  const ctZ = townCz + 65;
   const ctY = getVisualTerrainHeight(ctX, ctZ);
   const ctBody = new THREE.Mesh(new THREE.BoxGeometry(15, 46, 15), createToyMaterial({ color: 0xf7e7ce }));
   ctBody.position.set(ctX, ctY + 21, ctZ);
   ctBody.castShadow = true;
-  group.add(ctBody);
+  rawGroup.add(ctBody);
   const ctSpire = new THREE.Mesh(new THREE.ConeGeometry(11.5, 19, 4), createToyMaterial({ color: 0x2d7bd6 }));
   ctSpire.rotation.y = Math.PI / 4;
   ctSpire.position.set(ctX, ctY + 53, ctZ);
   ctSpire.castShadow = true;
-  group.add(ctSpire);
+  rawGroup.add(ctSpire);
   colliders.addBox({
     id: 'clock_tower',
     minX: ctX - 8,
@@ -190,46 +262,49 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     kind: 'building',
   });
 
-  // 2. Grounded Concrete Harbor Quay (-620, -1055) + 3 Piers + Quay Cranes + Containers + Sailboats
+  // 3. Western Harbor Quay (-1020, -710) + Northern Quay (-710, -1370) + Cranes + Containers
   const quayDeckY = 6.2;
   const quayWallMat = createToyMaterial({ color: 0xb2aba0, roughness: 0.86 });
-  const quay = new THREE.Mesh(new THREE.BoxGeometry(310, 12, 68), quayWallMat);
-  quay.position.set(-620, 0.2, -1060);
-  quay.castShadow = true;
-  quay.receiveShadow = true;
-  group.add(quay);
+  const quayW = new THREE.Mesh(new THREE.BoxGeometry(310, 12, 68), quayWallMat);
+  quayW.position.set(-1020, 0.2, -715);
+  quayW.castShadow = true;
+  quayW.receiveShadow = true;
+  rawGroup.add(quayW);
+
+  const quayN = new THREE.Mesh(new THREE.BoxGeometry(250, 12, 62), quayWallMat);
+  quayN.position.set(-710, 0.2, -1370);
+  quayN.castShadow = true;
+  quayN.receiveShadow = true;
+  rawGroup.add(quayN);
 
   const pierMat = createToyMaterial({ color: 0x8f6b4a, roughness: 0.78 });
   const pilingMat = createToyMaterial({ color: 0x59422e, roughness: 0.85 });
-  const pierXs = [-715, -620, -525];
-  for (const px of pierXs) {
+  for (const px of [-1115, -1020, -925]) {
     const pier = new THREE.Mesh(new THREE.BoxGeometry(24, 2.2, 130), pierMat);
-    pier.position.set(px, quayDeckY - 1.1, -1150);
+    pier.position.set(px, quayDeckY - 1.1, -805);
     pier.castShadow = true;
     pier.receiveShadow = true;
-    group.add(pier);
-
-    for (const pz of [-1110, -1160, -1205]) {
+    rawGroup.add(pier);
+    for (const pz of [-765, -815, -860]) {
       for (const sx of [-9, 9]) {
-        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 13, 7), pilingMat);
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 13, 6), pilingMat);
         piling.position.set(px + sx, quayDeckY - 7.5, pz);
-        group.add(piling);
+        rawGroup.add(piling);
       }
     }
   }
 
-  // Shipping containers seated strictly ON TOP of solid quay deck (y = 6.2 -> center = 9.7)
   const contColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x1ca898];
   for (let k = 0; k < 10; k++) {
-    const cx = -720 + (k % 5) * 48;
-    const cz = -1046 - Math.floor(k / 5) * 28;
+    const cx = -1120 + (k % 5) * 48;
+    const cz = -700 - Math.floor(k / 5) * 28;
     const cont = new THREE.Mesh(
       new THREE.BoxGeometry(15, 7.0, 7.2),
       createToyMaterial({ color: contColors[k % contColors.length] }),
     );
     cont.position.set(cx, quayDeckY + 3.5, cz);
     cont.castShadow = true;
-    group.add(cont);
+    rawGroup.add(cont);
     colliders.addBox({
       id: `harbor_container_${k}`,
       minX: cx - 7.5,
@@ -242,38 +317,17 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     });
   }
 
-  // Harbor Warehouses grounded cleanly behind quay on town edge
-  for (let wIdx = 0; wIdx < 2; wIdx++) {
-    const wx = -710 + wIdx * 120;
-    const wz = -990;
-    const wy = getVisualTerrainHeight(wx, wz);
-    const wh = buildToyHouse(24, 12, 32, 0xd8dce2, 0x3b5875, winMat, false, false);
-    wh.position.set(wx, wy, wz);
-    group.add(wh);
-    colliders.addBox({
-      id: `harbor_warehouse_${wIdx}`,
-      minX: wx - 12.5,
-      maxX: wx + 12.5,
-      minY: wy - 2,
-      maxY: wy + 22,
-      minZ: wz - 16.5,
-      maxZ: wz + 16.5,
-      kind: 'building',
-    });
-  }
-
-  // Twin Harbor Cranes anchored solidly ON the Concrete Quay (not floating in open sea!)
   const craneMat = createToyMaterial({ color: 0xf4b41a });
-  for (const crX of [-670, -565]) {
-    const crZ = -1080;
+  for (const crX of [-1070, -965]) {
+    const crZ = -730;
     const craneTower = new THREE.Mesh(new THREE.BoxGeometry(5.5, 38, 5.5), craneMat);
     craneTower.position.set(crX, quayDeckY + 19, crZ);
     craneTower.castShadow = true;
-    group.add(craneTower);
+    rawGroup.add(craneTower);
     const craneArm = new THREE.Mesh(new THREE.BoxGeometry(36, 3.6, 4.2), craneMat);
     craneArm.position.set(crX + 12, quayDeckY + 37, crZ);
     craneArm.castShadow = true;
-    group.add(craneArm);
+    rawGroup.add(craneArm);
     colliders.addBox({
       id: `harbor_crane_${crX}`,
       minX: crX - 4,
@@ -286,11 +340,13 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     });
   }
 
-  // Moored Sailboats in Harbor Bay water (y = 0)
+  // Moored Sailboats in Harbor Cove (animated bobbing)
   const sailboats: THREE.Group[] = [];
   for (let sb = 0; sb < 6; sb++) {
     const sg = new THREE.Group();
-    sg.position.set(-720 + sb * 76, 0.25, -1245 - (sb % 2) * 32);
+    sg.name = `sailboat_${sb}`;
+    sg.userData.dynamic = true;
+    sg.position.set(-1120 + sb * 76, 0.25, -900 - (sb % 2) * 32);
     const sbHull = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.5, 14), createToyMaterial({ color: 0xf8f6f0 }));
     sbHull.position.y = 0.8;
     sg.add(sbHull);
@@ -303,34 +359,49 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     );
     sail.position.set(0, 8.2, 2.2);
     sg.add(sail);
-    group.add(sg);
+    rawGroup.add(sg);
     sailboats.push(sg);
   }
 
-  // 3. Striped Lighthouse + Keeper's Cottage on Northern Promontory (840, -1840) + Coastal Sea-Stack Arch
-  const lhX = 840;
-  const lhZ = -1840;
+  // 4. Cliffside Striped Lighthouse + Coastal Sea-Stack Boulders at (1720, -1480, summit y = 28m!)
+  const lhX = 1720;
+  const lhZ = -1480;
   const lhY = getVisualTerrainHeight(lhX, lhZ);
   for (let s = 0; s < 5; s++) {
     const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(7.2 - s * 0.65, 7.85 - s * 0.65, 11, 14),
+      new THREE.CylinderGeometry(7.2 - s * 0.65, 7.85 - s * 0.65, 11, 12),
       createToyMaterial({ color: s % 2 === 0 ? 0xe6392e : 0xfbf8f1 }),
     );
     stripe.position.set(lhX, lhY + 5.5 + s * 11, lhZ);
     stripe.castShadow = true;
-    group.add(stripe);
+    rawGroup.add(stripe);
   }
   const lampBulb = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.2, 4.2, 6.5, 12),
+    new THREE.CylinderGeometry(4.2, 4.2, 6.5, 10),
     new THREE.MeshBasicMaterial({ color: 0xffe89e, toneMapped: false }),
   );
   lampBulb.position.set(lhX, lhY + 58, lhZ);
-  group.add(lampBulb);
-  const lhRoof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 7.5, 12), createToyMaterial({ color: 0xd93829 }));
+  rawGroup.add(lampBulb);
+  const lhRoof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 7.5, 10), createToyMaterial({ color: 0xd93829 }));
   lhRoof.position.set(lhX, lhY + 65, lhZ);
-  group.add(lhRoof);
+  rawGroup.add(lhRoof);
+
+  // Granite sea-cliff boulders around lighthouse surf perimeter
+  const cliffMat = createToyMaterial({ color: 0x736960, roughness: 0.9 });
+  const rockGeo = new THREE.DodecahedronGeometry(8.5, 0);
+  for (let b = 0; b < 10; b++) {
+    const a = (b / 10) * Math.PI * 2;
+    const rx = lhX + Math.cos(a) * (125 + (b % 3) * 28);
+    const rz = lhZ + Math.sin(a) * (125 + ((b + 1) % 3) * 24);
+    const rMesh = new THREE.Mesh(rockGeo, cliffMat);
+    rMesh.position.set(rx, Math.max(-1, getVisualTerrainHeight(rx, rz)) + 2.5, rz);
+    rMesh.rotation.set(b * 0.7, b * 1.1, 0);
+    rMesh.scale.set(1.2 + (b % 3) * 0.4, 0.9 + (b % 2) * 0.6, 1.3);
+    rawGroup.add(rMesh);
+  }
 
   const beamPivot = new THREE.Group();
+  beamPivot.userData.dynamic = true;
   beamPivot.position.set(lhX, lhY + 58, lhZ);
   const beamMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -358,11 +429,11 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       }
     `,
   });
-  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(46, 360, 18, 1, true), beamMat);
+  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(46, 360, 14, 1, true), beamMat);
   beamCone.rotation.z = Math.PI / 2 + 0.06;
   beamCone.position.set(180, -10, 0);
   beamPivot.add(beamCone);
-  group.add(beamPivot);
+  rawGroup.add(beamPivot);
 
   colliders.addBox({
     id: 'lighthouse',
@@ -380,7 +451,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   const keeperY = getVisualTerrainHeight(keeperX, keeperZ);
   const keeperHouse = buildToyHouse(12, 8.5, 15, 0xfaf4e8, 0xd9483b, winMat, false, true);
   keeperHouse.position.set(keeperX, keeperY, keeperZ);
-  group.add(keeperHouse);
+  rawGroup.add(keeperHouse);
   colliders.addBox({
     id: 'lighthouse_cottage',
     minX: keeperX - 6.5,
@@ -392,13 +463,13 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     kind: 'building',
   });
 
-  // 4. Two Properly Grounded Bridges:
-  // (a) Harbor Arch Bridge (-240, -1240) anchored directly into North & South shores with sloped ramps!
-  group.add(
+  // 5. Three Properly Grounded Bridges:
+  // (a) Western Harbor Arch Bridge (-240, -1080) linking South & North Islands across Strait
+  rawGroup.add(
     buildGroundedArchBridge(
       'harbor_bridge',
       -240,
-      -1240,
+      -1080,
       360,
       24,
       Math.PI / 2,
@@ -407,28 +478,43 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       winMat,
     ),
   );
-  // (b) Eastern Canyon Multi-Arch Stone Viaduct (1320, -180) spanning cliff-to-cliff at exact rim y = 66m!
-  group.add(buildCanyonViaduct('canyon_viaduct', 1320, -180, 380, 66, colliders));
+  // (b) Eastern Industrial Rail Arch Bridge (460, -1080) linking Industrial City to Enemy Northern Shore
+  rawGroup.add(
+    buildGroundedArchBridge(
+      'rail_bridge',
+      460,
+      -1080,
+      360,
+      20,
+      Math.PI / 2,
+      getVisualTerrainHeight,
+      colliders,
+      winMat,
+    ),
+  );
+  // (c) Eastern Canyon Multi-Arch Stone Viaduct (1320, -180)
+  rawGroup.add(buildCanyonViaduct('canyon_viaduct', 1320, -180, 380, 66, colliders));
 
-  // 5. Hydroelectric Dam & Mountain Reservoir Lake (1320, 260)
-  group.add(buildHydroDam(1320, 260, colliders));
+  // 6. Hydroelectric Dam & Mountain Reservoir (1320, 260)
+  rawGroup.add(buildHydroDam(1320, 260, colliders));
 
-  // 6. Southern Alpine Peak Stone Castle (380, 1480) + Snowy Peak Observatory (-360, 1620) + 6 Alpine Chalets (20, 1480)
-  const castleY = getVisualTerrainHeight(380, 1480);
-  group.add(buildCastleLandmark(380, castleY, 1480, colliders));
+  // 7. Southern Alpine Landmarks: Castle (960, 1780), Snowy Observatory (440, 2120), 6 Chalets (720, 1520)
+  const castleY = getVisualTerrainHeight(960, 1780);
+  rawGroup.add(buildCastleLandmark(960, castleY, 1780, colliders));
 
-  const obsY = getVisualTerrainHeight(-360, 1620);
-  const observatory = buildObservatory(-360, obsY, 1620, colliders);
-  group.add(observatory.group);
+  const obsY = getVisualTerrainHeight(440, 2120);
+  const observatory = buildObservatory(440, obsY, 2120, colliders);
+  observatory.dome.userData.dynamic = true;
+  rawGroup.add(observatory.group);
 
   for (let ch = 0; ch < 6; ch++) {
-    const chX = -35 + (ch % 3) * 35;
-    const chZ = 1455 + Math.floor(ch / 3) * 42;
+    const chX = 685 + (ch % 3) * 35;
+    const chZ = 1495 + Math.floor(ch / 3) * 42;
     const chY = getVisualTerrainHeight(chX, chZ);
     const chalet = buildToyHouse(13, 9, 14, 0xf2dec0, 0x2f6b4b, winMat, false, true);
     chalet.position.set(chX, chY, chZ);
-    chalet.rotation.y = (ch % 2 === 0 ? 0.15 : -0.2);
-    group.add(chalet);
+    chalet.rotation.y = ch % 2 === 0 ? 0.15 : -0.2;
+    rawGroup.add(chalet);
     colliders.addBox({
       id: `alpine_chalet_${ch}`,
       minX: chX - 7,
@@ -441,77 +527,57 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     });
   }
 
-  // 7. Southeastern Oil Refinery (960, 860)
-  const refY = getVisualTerrainHeight(960, 860);
-  group.add(buildRefinery(960, refY, 860, winMat, colliders));
+  // 8. Offshore Toy Aircraft Carrier & Escorts (-1820, -1120)
+  const carrier = buildAircraftCarrier(-1820, -1120, colliders);
+  carrier.radar.userData.dynamic = true;
+  rawGroup.add(carrier.group);
 
-  // 8. Offshore Toy Aircraft Carrier & 2 Escort Destroyers (-1480, -1820)
-  const carrier = buildAircraftCarrier(-1480, -1820, colliders);
-  group.add(carrier.group);
-
-  // 9. Northern Headland Seaside Village (280, -1620) — gives life across the Harbor Bridge!
-  for (let nv = 0; nv < 10; nv++) {
-    const nx = 160 + (nv % 5) * 46;
-    const nz = -1620 + Math.floor(nv / 5) * 42;
-    const ny = getVisualTerrainHeight(nx, nz);
-    if (ny < 5) continue;
-    const h = buildToyHouse(14, 10, 14, wallPalette[nv % wallPalette.length], roofPalette[nv % roofPalette.length], winMat, nv % 3 === 0, true);
-    h.position.set(nx, ny, nz);
-    group.add(h);
-    colliders.addBox({
-      id: `north_village_${nv}`,
-      minX: nx - 7.5,
-      maxX: nx + 7.5,
-      minY: ny - 2,
-      maxY: ny + 16,
-      minZ: nz - 7.5,
-      maxZ: nz + 7.5,
-      kind: 'building',
-    });
-  }
-
-  // 10. 7 Spinning Hilltop Windmills on Western Highlands
+  // 9. 7 Spinning Hilltop Windmills on Southwest Ridge (-1180, 1280)
   const windmillBlades: THREE.Group[] = [];
   const wmCoords: Array<[number, number]> = [
-    [-1150, 820],
-    [-1020, 710],
-    [-1260, 910],
-    [-1090, 960],
-    [-950, 830],
-    [-1310, 740],
-    [-1170, 660],
+    [-1180, 1280],
+    [-1050, 1170],
+    [-1290, 1370],
+    [-1120, 1420],
+    [-980, 1290],
+    [-1340, 1200],
+    [-1200, 1120],
   ];
+  const wmTowerMat = createToyMaterial({ color: 0xf9f6ee });
+  const wmRoofMat = createToyMaterial({ color: 0xd9483b });
+  const wmDoorMat = createToyMaterial({ color: 0x6f4326 });
+  const bladeMat = createToyMaterial({ color: 0xf4e3c1 });
+
   wmCoords.forEach(([wx, wz], wmIdx) => {
     const wy = getVisualTerrainHeight(wx, wz);
-    const tower = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.4, 5.6, 30, 10),
-      createToyMaterial({ color: 0xf9f6ee }),
-    );
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 5.6, 30, 10), wmTowerMat);
     tower.position.set(wx, wy + 12, wz);
     tower.castShadow = true;
-    group.add(tower);
+    rawGroup.add(tower);
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 6.5, 10), createToyMaterial({ color: 0xd9483b }));
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 6.5, 10), wmRoofMat);
     roof.position.set(wx, wy + 29.5, wz);
-    group.add(roof);
+    rawGroup.add(roof);
 
-    const wmDoor = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.6, 1.0), createToyMaterial({ color: 0x6f4326 }));
+    const wmDoor = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.6, 1.0), wmDoorMat);
     wmDoor.position.set(wx, wy + 1.8, wz - 5.1);
-    group.add(wmDoor);
+    rawGroup.add(wmDoor);
     const wmWin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.8, 0.8), winMat);
     wmWin.position.set(wx, wy + 12, wz - 4.4);
-    group.add(wmWin);
+    rawGroup.add(wmWin);
 
     const blades = new THREE.Group();
+    blades.name = `windmill_blades_${wmIdx}`;
+    blades.userData.dynamic = true;
     blades.position.set(wx, wy + 25, wz - 4.2);
     for (let b = 0; b < 4; b++) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.3, 14, 0.45), createToyMaterial({ color: 0xf4e3c1 }));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.3, 14, 0.45), bladeMat);
       const ang = (b * Math.PI) / 2;
       arm.position.set(Math.cos(ang) * 7.0, Math.sin(ang) * 7.0, 0);
       arm.rotation.z = ang + Math.PI / 2;
       blades.add(arm);
     }
-    group.add(blades);
+    rawGroup.add(blades);
     windmillBlades.push(blades);
 
     colliders.addBox({
@@ -526,7 +592,13 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     });
   });
 
-  scene.add(group);
+  // Merge ALL static town, factory, bridge, carrier, dam, castle & windmill meshes into ~20 draw calls!
+  const batchedGroup = mergeStaticGroup(rawGroup, 'town_and_landmarks_batched');
+  scene.add(batchedGroup);
+
+  // Collect dynamic animated references AFTER mergeStaticGroup swaps compacted pivots
+  const finalSailboats = sailboats.map((orig) => batchedGroup.getObjectByName(orig.name) ?? orig);
+  const finalBlades = windmillBlades.map((orig) => batchedGroup.getObjectByName(orig.name) ?? orig);
 
   let elapsed = 0;
   return {
@@ -535,12 +607,21 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       beamPivot.rotation.y += dt * 0.85;
       observatory.dome.rotation.y += dt * 0.35;
       carrier.radar.rotation.y += dt * 1.4;
-      beamMat.uniforms.uOpacity.value = 0.10 + nightFactor * 0.36;
+      beamMat.uniforms.uOpacity.value = 0.1 + nightFactor * 0.36;
       winMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
-      for (const bl of windmillBlades) {
+      for (const bl of finalBlades) {
         bl.rotation.z += dt * 1.1;
       }
-      sailboats.forEach((sb, idx) => {
+      for (let i = 0; i < plumeEntries.length; i++) {
+        const pl = plumeEntries[i];
+        const cyc = (elapsed * 0.32 + pl.phase) % 1;
+        plumeDummy.position.set(pl.baseX + cyc * 14, pl.baseY + cyc * 34, pl.baseZ - cyc * 6);
+        plumeDummy.scale.setScalar(0.7 + cyc * 1.9);
+        plumeDummy.updateMatrix();
+        plumeInst.setMatrixAt(i, plumeDummy.matrix);
+      }
+      plumeInst.instanceMatrix.needsUpdate = true;
+      finalSailboats.forEach((sb, idx) => {
         sb.rotation.z = Math.sin(elapsed * 1.8 + idx) * 0.04;
         sb.rotation.x = Math.cos(elapsed * 1.4 + idx) * 0.03;
       });

@@ -4,6 +4,7 @@ import { DamageModelState } from './damage';
 import {
   Vec3,
   clamp,
+  lerp,
   qInvRotateVec,
   qRotateVec,
   smoothstep,
@@ -115,17 +116,18 @@ export class WarThunderInstructor {
     const targetLocal = qInvRotateVec(state.quat, this.aimDir);
     const aimUpLocal = qInvRotateVec(state.quat, this.aimUp);
     const vBody = qInvRotateVec(state.quat, state.vel);
+    const beta = Math.atan2(vBody.x, Math.max(12, -vBody.z));
 
-    const forwardDist = Math.max(0.05, -targetLocal.z);
-    // Horizontal error: positive if target is to the RIGHT (+X)
-    const yawErr = Math.atan2(targetLocal.x, forwardDist);
-    // Vertical error: positive if target is UP (+Y) in body frame
-    let pitchErr = Math.atan2(targetLocal.y, -targetLocal.z);
-    if (targetLocal.z > 0 && targetLocal.y >= -0.15) {
-      // Target is behind us: pull cleanly up into an Immelmann/turn instead of nosing down randomly
-      pitchErr = Math.abs(pitchErr);
-    }
     const angleOff = Math.acos(clamp(-targetLocal.z, -1, 1));
+    const forwardDist = Math.max(0.08, -targetLocal.z);
+    const yawErr = Math.atan2(targetLocal.x, forwardDist);
+    let pitchErr = Math.atan2(targetLocal.y, -targetLocal.z);
+    if (targetLocal.z > 0) {
+      pitchErr =
+        targetLocal.y >= -0.25
+          ? Math.max(0.65, Math.abs(pitchErr))
+          : -Math.max(0.5, Math.abs(pitchErr));
+    }
 
     // On ground: keep wings strictly level against tarmac, steer crisply toward mouse aim circle, rotate when pulled up
     if (state.isOnGround) {
@@ -149,67 +151,43 @@ export class WarThunderInstructor {
       };
     }
 
-    // 1. Pitch Control: True direct manual W/S override OR cascaded rate + anti-windup trim integrator
-    let pitchCmd: number;
-    if (manualPitchActive) {
-      pitchCmd = manual.pitch;
-      this.pitchTrimI *= Math.exp(-2.5 * dt);
-    } else {
-      const uprightForTrim = aimUpLocal.y > 0.65;
-      if (
-        uprightForTrim &&
-        Math.abs(pitchErr) < 0.22 &&
-        !state.isStalling &&
-        Math.abs(state.gLoad) < spec.maxGLimit * 0.80
-      ) {
-        this.pitchTrimI = clamp(this.pitchTrimI + clamp(pitchErr, -0.14, 0.14) * dt * 1.15, -0.35, 0.40);
-      } else {
-        this.pitchTrimI = clamp(this.pitchTrimI * Math.exp(-1.2 * dt), -0.35, 0.40);
-      }
-      const desiredPitchRate = clamp(pitchErr * 4.2, -2.35, 2.35);
-      const rawPitch = (desiredPitchRate - state.angVel.x) * 1.32 + this.pitchTrimI;
+    const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
 
-      const posAoACap = clamp((spec.stallAngleDeg - 2.0 - state.aoaDeg) / 5.0, 0, 1);
-      const posGCap = clamp((spec.maxGLimit * 0.90 - state.gLoad) / 2.6, 0, 1);
-      const posLimit = Math.min(posAoACap, posGCap);
-
-      const negAoACap = clamp((spec.stallAngleDeg - 3.2 + state.aoaDeg) / 5.0, 0, 1);
-      const negGCap = clamp((Math.abs(spec.minGLimit) * 0.88 + state.gLoad) / 2.4, 0, 1);
-      const negLimit = Math.min(negAoACap, negGCap);
-
-      pitchCmd = rawPitch >= 0 ? Math.min(rawPitch, posLimit) : Math.max(rawPitch, -negLimit);
-      pitchCmd = clamp(pitchCmd, -1, 1);
-    }
-
-    // 2. Roll Control: zero deadzone cascaded bank-to-turn (holds steady plane during manual W/S/Q/E)
+    // 1. Roll Alignment First (zero deadzone bank-to-turn, holds plane locked during manual W/S/Q/E)
+    let rollErr = 0;
     let rollCmd = 0;
     if (manualRollActive) {
       rollCmd = manual.roll;
     } else if (manualPitchActive || manualYawActive) {
-      rollCmd = clamp(state.angVel.z * 0.45, -0.35, 0.35);
+      // Lock roll wings-level in current bank plane so holding S pulls dead-straight loops!
+      rollCmd = clamp(state.angVel.z * 0.90, -0.75, 0.75);
     } else {
       const pureGentleDip =
         targetLocal.y < 0 &&
-        Math.abs(targetLocal.x) < Math.max(0.03, Math.abs(targetLocal.y) * 0.38) &&
+        Math.abs(targetLocal.x) < Math.max(0.035, Math.abs(targetLocal.y) * 0.42) &&
         angleOff < 0.30;
-      const turnWeight = pureGentleDip ? 0 : smoothstep(0.025, 0.18, angleOff);
+      const turnWeight = pureGentleDip ? 0 : smoothstep(0.04, 0.24, angleOff);
 
       const lateralLen = Math.hypot(targetLocal.x, targetLocal.y);
-      const turnUpX = lateralLen > 0.004 ? targetLocal.x / lateralLen : aimUpLocal.x;
-      const turnUpY = lateralLen > 0.004 ? targetLocal.y / lateralLen : aimUpLocal.y;
+      let turnUpX = lateralLen > 0.004 ? targetLocal.x / lateralLen : aimUpLocal.x;
+      let turnUpY = lateralLen > 0.004 ? targetLocal.y / lateralLen : aimUpLocal.y;
+      if (targetLocal.z > 0.25 && lateralLen < 0.25) {
+        turnUpY = Math.max(0.4, turnUpY);
+        const tl = Math.hypot(turnUpX, turnUpY) || 1;
+        turnUpX /= tl;
+        turnUpY /= tl;
+      }
 
       let desiredUpX = aimUpLocal.x * (1 - turnWeight) + turnUpX * turnWeight;
       const desiredUpY = aimUpLocal.y * (1 - turnWeight) + turnUpY * turnWeight;
 
-      // Subtle bank bias even for small horizontal circle offsets (1°-8°)
-      if (Math.abs(targetLocal.x) > 0.015 && aimUpLocal.y > 0.25 && angleOff < 0.22) {
-        desiredUpX += clamp(targetLocal.x * 1.6, -0.45, 0.45);
+      if (angleOff < 0.22 && aimUpLocal.y > 0.35 && Math.abs(targetLocal.x) > 0.012) {
+        desiredUpX += clamp(targetLocal.x * 1.35, -0.38, 0.38);
       }
 
-      // Full [-pi, +pi] quadrant (zero flip when inverted or pitching over zenith)
-      const rollErr = Math.atan2(desiredUpX, desiredUpY);
-      const desiredRollRate = clamp(-rollErr * 4.6, -3.5, 3.5); // angVel.z < 0 = roll right
-      rollCmd = clamp((state.angVel.z - desiredRollRate) * 0.58, -1, 1);
+      rollErr = Math.atan2(desiredUpX, desiredUpY);
+      const desiredRollRate = clamp(-rollErr * 4.2, -3.4, 3.4);
+      rollCmd = clamp((state.angVel.z - desiredRollRate) * 0.62, -1, 1);
 
       if (damage.parts.wing_l.detached && !damage.parts.wing_r.detached) {
         rollCmd = clamp(rollCmd + 0.22, -1, 1);
@@ -218,22 +196,66 @@ export class WarThunderInstructor {
       }
     }
 
-    // 3. Coordinated Turn Rudder: precision fine-aim yaw rate + integrator + gentle sideslip damping
+    // 2. AoA-Regulated Pitch-Rate Ceiling (zero porpoising + smooth steady elevator trim!)
+    let pitchCmd: number;
+    if (manualPitchActive) {
+      if (manual.pitch > 0) {
+        const maxManualPitchRate = clamp(((effectiveStallDeg - 1.2) - state.aoaDeg) * 0.20, 0.05, 1.45);
+        const gCapRate = clamp((spec.maxGLimit * 0.94 - state.gLoad) * 0.45, 0.05, 1.45);
+        const desRate = Math.min(manual.pitch * 1.45, maxManualPitchRate, gCapRate);
+        pitchCmd = clamp((desRate - state.angVel.x) * 1.55 + 0.16 * manual.pitch, -0.15, 1.0);
+      } else {
+        const minManualPitchRate = -clamp(((effectiveStallDeg - 2.0) + state.aoaDeg) * 0.20, 0.05, 1.35);
+        const gNegCapRate = -clamp((Math.abs(spec.minGLimit) * 0.90 + state.gLoad) * 0.45, 0.05, 1.35);
+        const desRate = Math.max(manual.pitch * 1.35, minManualPitchRate, gNegCapRate);
+        pitchCmd = clamp((desRate - state.angVel.x) * 1.55 + 0.16 * manual.pitch, -1.0, 0.15);
+      }
+      this.pitchTrimI *= Math.exp(-2.5 * dt);
+    } else {
+      const rollAlign = lerp(
+        1.0,
+        Math.max(0.22, Math.cos(clamp(rollErr, -1.57, 1.57))),
+        smoothstep(0.22, 0.55, angleOff),
+      );
+      if (angleOff < 0.24 && !state.isStalling && Math.abs(state.gLoad) < spec.maxGLimit * 0.80) {
+        this.pitchTrimI = clamp(this.pitchTrimI + clamp(pitchErr, -0.14, 0.14) * dt * 1.65, -0.40, 0.45);
+      } else {
+        this.pitchTrimI = clamp(this.pitchTrimI * Math.exp(-0.8 * dt), -0.40, 0.45);
+      }
+
+      const aoaMarginPos = effectiveStallDeg - 2.2 - state.aoaDeg;
+      const aoaMarginNeg = effectiveStallDeg - 3.2 + state.aoaDeg;
+      const gMarginPos = spec.maxGLimit * 0.88 - state.gLoad;
+      const gMarginNeg = Math.abs(spec.minGLimit) * 0.82 + state.gLoad;
+
+      const maxPosRate = clamp(Math.min(aoaMarginPos * 0.19, gMarginPos * 0.42), -0.15, 1.35);
+      const maxNegRate = clamp(Math.min(aoaMarginNeg * 0.19, gMarginNeg * 0.42), -0.15, 1.25);
+      const pitchGain = lerp(3.3, 5.4, smoothstep(0.20, 0.04, angleOff));
+      const unclampedRate = pitchErr * pitchGain * rollAlign;
+      const desiredPitchRate = clamp(unclampedRate, -maxNegRate, maxPosRate);
+      pitchCmd = clamp((desiredPitchRate - state.angVel.x) * 1.52 + this.pitchTrimI, -1, 1);
+    }
+
+    // 3. Fine-Aim Gated Rudder (eliminates 180° yaw thrashing + damps sideslip in clean vertical/banked turns)
     let yawCmd = 0;
     if (manualYawActive) {
       yawCmd = manual.yaw;
       this.yawTrimI *= Math.exp(-3.0 * dt);
+    } else if (manualPitchActive) {
+      yawCmd = clamp(state.angVel.y * 0.90 + beta * 1.25, -0.65, 0.65);
+      this.yawTrimI *= Math.exp(-3.0 * dt);
     } else {
-      const beta = Math.atan2(vBody.x, Math.max(12, -vBody.z));
-      if (Math.abs(yawErr) < 0.20 && !manualPitchActive && aimUpLocal.y > 0.65) {
-        this.yawTrimI = clamp(this.yawTrimI + clamp(yawErr, -0.12, 0.12) * dt * 1.8, -0.28, 0.28);
+      const fineYawGate = smoothstep(0.32, 0.08, angleOff);
+      const yawErrFine = Math.atan2(targetLocal.x, Math.max(0.30, -targetLocal.z));
+      if (angleOff < 0.24) {
+        this.yawTrimI = clamp(this.yawTrimI + clamp(yawErrFine, -0.10, 0.10) * dt * 2.2, -0.30, 0.30);
       } else {
-        this.yawTrimI *= Math.exp(-2.0 * dt);
+        this.yawTrimI *= Math.exp(-2.5 * dt);
       }
-      const desiredYawRate = !manualPitchActive ? -clamp(yawErr * 5.2, -1.25, 1.25) : 0;
-      const yawRateTerm = (state.angVel.y - desiredYawRate) * 0.95;
-      const slipCancel = beta * (angleOff > 0.16 ? 1.4 : 0.45);
-      yawCmd = clamp(yawRateTerm + slipCancel + this.yawTrimI, -0.95, 0.95);
+      const desiredYawRate = -clamp(yawErrFine * 5.6, -1.1, 1.1) * fineYawGate;
+      const yawRateTerm = (state.angVel.y - desiredYawRate) * 1.05;
+      const slipCancel = beta * lerp(1.55, 0.40, fineYawGate);
+      yawCmd = clamp(yawRateTerm + slipCancel + this.yawTrimI * fineYawGate, -0.95, 0.95);
     }
 
     return {

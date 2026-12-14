@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
+import { WEAPONS } from '../data/weapons';
 import { createFlightState } from '../physics/aerodynamics';
-import { BallisticsSystem, createGunRuntimes, getActiveMagAmmo, getReloadRemaining, getReserveAmmo, getTotalAmmo, triggerReload } from '../physics/ballistics';
+import {
+  BallisticsSystem,
+  computeBallisticLeadPoint,
+  createGunRuntimes,
+  getActiveMagAmmo,
+  getReloadRemaining,
+  getReserveAmmo,
+  getTotalAmmo,
+  triggerReload,
+} from '../physics/ballistics';
 import { applyPartDamage, createDamageState } from '../physics/damage';
 
 describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
@@ -46,8 +56,8 @@ describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
     let detachedWingR = false;
 
     for (let step = 0; step < 120; step++) {
-      ballistics.fireGuns('player', shooter, shooterDmg, guns, true, 1 / 120);
-      const res = ballistics.step(1 / 120, [{ id: 'ai_0', spec, flight: targetFlight, damage: targetDmg }]);
+      ballistics.fireGuns('player', shooter, shooterDmg, guns, true, 1 / 120, 'blue');
+      const res = ballistics.step(1 / 120, [{ id: 'ai_0', team: 'red', spec, flight: targetFlight, damage: targetDmg }]);
       if (res.damageEvents.some((e) => e.partId === 'wing_r' && e.wasDetached)) {
         detachedWingR = true;
         break;
@@ -87,5 +97,51 @@ describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
     expect(getReloadRemaining(guns)).toBe(0);
     expect(getActiveMagAmmo(guns, shooterDmg)).toBe(700);
     expect(getReserveAmmo(guns, shooterDmg)).toBeLessThan(resBefore);
+  });
+
+  it('applies range damage falloff (zero 2km snipes, weak 1500m hits) and guards friendly fire', () => {
+    const b = new BallisticsSystem();
+    const shooter = createFlightState('player', { x: 0, y: 400, z: 0 }, 0, 90, false);
+    const shooterDmg = createDamageState(spec);
+    const guns = createGunRuntimes(spec);
+
+    // Friendly plane 100m ahead -> zero friendly-fire damage
+    const allyFlight = createFlightState('ally_0', { x: 0, y: 400, z: -100 }, 0, 90, false);
+    const allyDmg = createDamageState(spec);
+    for (let i = 0; i < 60; i++) {
+      b.fireGuns('player', shooter, shooterDmg, guns, true, 1 / 120, 'blue');
+      const res = b.step(1 / 120, [{ id: 'ally_0', team: 'blue', spec, flight: allyFlight, damage: allyDmg }]);
+      expect(res.damageEvents.length).toBe(0);
+    }
+
+    // 7.62mm ShKAS projectile fired at 2000m range must despawn before traveling 2000m
+    const farTarget = createFlightState('far', { x: 0, y: 400, z: -2000 }, 0, 0, false);
+    const farDmg = createDamageState(spec);
+    const b2 = new BallisticsSystem();
+    b2.fireGuns('player', shooter, shooterDmg, guns, true, 0.05, 'blue');
+    let farHits = 0;
+    for (let i = 0; i < 360; i++) {
+      const res = b2.step(1 / 120, [{ id: 'far', team: 'red', spec, flight: farTarget, damage: farDmg }]);
+      farHits += res.damageEvents.length;
+    }
+    expect(farHits).toBe(0);
+
+    // Direct check of velocity- & weapon-aware lead solver
+    const leadFast = computeBallisticLeadPoint(
+      { x: 0, y: 300, z: 0 },
+      { x: 0, y: 0, z: -120 },
+      { x: 300, y: 300, z: -400 },
+      { x: 80, y: 0, z: 0 },
+      WEAPONS.shkas_762,
+    );
+    const leadSlow = computeBallisticLeadPoint(
+      { x: 0, y: 300, z: 0 },
+      { x: 0, y: 0, z: -40 },
+      { x: 300, y: 300, z: -400 },
+      { x: 80, y: 0, z: 0 },
+      { ...WEAPONS.shkas_762, muzzleVelocityMs: 520 },
+    );
+    expect(leadSlow.tof).toBeGreaterThan(leadFast.tof);
+    expect(leadSlow.point.x).toBeGreaterThan(leadFast.point.x);
   });
 });

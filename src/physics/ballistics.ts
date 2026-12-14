@@ -2,7 +2,7 @@ import { AircraftSpec, PartId } from '../data/aircraft';
 import { WEAPONS, WeaponSpec } from '../data/weapons';
 import { FlightState } from './aerodynamics';
 import { DamageEvent, DamageModelState, applyPartDamage } from './damage';
-import { Vec3, qRotateVec, v3Add, v3Dot, v3Len, v3Scale, v3Sub } from './math';
+import { Vec3, clamp, lerp, qRotateVec, smoothstep, v3Add, v3Dot, v3Len, v3Scale, v3Sub } from './math';
 
 function v3DistSqHelper(a: Vec3, b: Vec3): number {
   const dx = a.x - b.x;
@@ -33,15 +33,21 @@ export interface Projectile {
   vel: Vec3;
   ageSec: number;
   maxAgeSec: number;
+  distanceTraveledM: number;
+  effectiveRangeM: number;
+  maxRangeM: number;
+  minDamageRatio: number;
   damage: number;
   drag: number;
   isTracer: boolean;
   tracerColor: number;
   ownerId: string;
+  ownerTeam: 'blue' | 'red';
 }
 
 export interface TargetableAircraft {
   id: string;
+  team: 'blue' | 'red';
   spec: AircraftSpec;
   flight: FlightState;
   damage: DamageModelState;
@@ -128,9 +134,36 @@ export function triggerReload(guns: GunRuntime[], damage?: DamageModelState): bo
   return started;
 }
 
+export function computeBallisticLeadPoint(
+  shooterPos: Vec3,
+  shooterVel: Vec3,
+  targetPos: Vec3,
+  targetVel: Vec3,
+  weapon: WeaponSpec,
+): { point: Vec3; tof: number; distM: number } {
+  const relPos = v3Sub(targetPos, shooterPos);
+  const distM = v3Len(relPos);
+  const relVel = v3Sub(targetVel, shooterVel);
+  let tof = clamp(distM / Math.max(100, weapon.muzzleVelocityMs), 0.01, 2.5);
+  let aimPoint: Vec3 = { ...targetPos };
+
+  for (let i = 0; i < 4; i++) {
+    aimPoint = {
+      x: targetPos.x + relVel.x * tof,
+      y: targetPos.y + relVel.y * tof + 0.5 * 9.81 * tof * tof,
+      z: targetPos.z + relVel.z * tof,
+    };
+    const d = v3Len(v3Sub(aimPoint, shooterPos));
+    const avgBulletSpeed = weapon.muzzleVelocityMs / (1 + 0.5 * weapon.ballisticDrag * weapon.muzzleVelocityMs * tof);
+    tof = clamp(d / Math.max(180, avgBulletSpeed), 0.01, 2.5);
+  }
+
+  return { point: aimPoint, tof, distM };
+}
+
 export class BallisticsSystem {
   public readonly projectiles: Projectile[] = [];
-  private readonly maxProjectiles = 320;
+  private readonly maxProjectiles = 560;
 
   constructor() {
     for (let i = 0; i < this.maxProjectiles; i++) {
@@ -141,11 +174,16 @@ export class BallisticsSystem {
         vel: { x: 0, y: 0, z: 0 },
         ageSec: 0,
         maxAgeSec: 2.2,
+        distanceTraveledM: 0,
+        effectiveRangeM: 500,
+        maxRangeM: 1650,
+        minDamageRatio: 0.14,
         damage: 6.5,
         drag: 0.0005,
         isTracer: false,
         tracerColor: 0xffdd55,
         ownerId: '',
+        ownerTeam: 'blue',
       });
     }
   }
@@ -157,6 +195,7 @@ export class BallisticsSystem {
     guns: GunRuntime[],
     triggerHeld: boolean,
     dt: number,
+    ownerTeam: 'blue' | 'red' = 'blue',
   ): FiredShotAudioEvent[] {
     const audioEvents: FiredShotAudioEvent[] = [];
     const fwd = qRotateVec(flight.quat, { x: 0, y: 0, z: -1 });
@@ -222,12 +261,11 @@ export class BallisticsSystem {
 
         this.spawnProjectile(
           ownerId,
+          ownerTeam,
           muzzleWorld,
           bulletVel,
-          gun.weapon.damage,
-          gun.weapon.ballisticDrag,
+          gun.weapon,
           gun.shotsFired % gun.weapon.tracerEvery === 0,
-          gun.weapon.tracerColor,
         );
 
         audioEvents.push({
@@ -244,12 +282,11 @@ export class BallisticsSystem {
 
   private spawnProjectile(
     ownerId: string,
+    ownerTeam: 'blue' | 'red',
     pos: Vec3,
     vel: Vec3,
-    damage: number,
-    drag: number,
+    weapon: WeaponSpec,
     isTracer: boolean,
-    tracerColor: number,
   ): void {
     let slot = this.projectiles.find((p) => !p.active);
     if (!slot) {
@@ -258,15 +295,20 @@ export class BallisticsSystem {
     }
     slot.active = true;
     slot.ownerId = ownerId;
+    slot.ownerTeam = ownerTeam;
     slot.pos = { ...pos };
     slot.prevPos = { ...pos };
     slot.vel = { ...vel };
     slot.ageSec = 0;
-    slot.maxAgeSec = 2.0;
-    slot.damage = damage;
-    slot.drag = drag;
+    slot.maxAgeSec = 2.6;
+    slot.distanceTraveledM = 0;
+    slot.effectiveRangeM = weapon.effectiveRangeM;
+    slot.maxRangeM = weapon.maxRangeM;
+    slot.minDamageRatio = weapon.minDamageRatio;
+    slot.damage = weapon.damage;
+    slot.drag = weapon.ballisticDrag;
     slot.isTracer = isTracer;
-    slot.tracerColor = tracerColor;
+    slot.tracerColor = weapon.tracerColor;
   }
 
   public step(
@@ -283,7 +325,7 @@ export class BallisticsSystem {
     for (const p of this.projectiles) {
       if (!p.active) continue;
       p.ageSec += dt;
-      if (p.ageSec >= p.maxAgeSec) {
+      if (p.ageSec >= p.maxAgeSec || p.distanceTraveledM > p.maxRangeM + 80) {
         p.active = false;
         continue;
       }
@@ -300,21 +342,40 @@ export class BallisticsSystem {
       p.pos.y += p.vel.y * dt;
       p.pos.z += p.vel.z * dt;
 
-      // Check aircraft hits via swept segment against part bounding spheres
+      const seg = v3Sub(p.pos, p.prevPos);
+      const segLenSq = Math.max(1e-6, v3Dot(seg, seg));
+      const segLen = Math.sqrt(segLenSq);
+      p.distanceTraveledM += segLen;
+
+      // Range-based lethality falloff (e.g. 7.62 ShKAS: full <= 500m, falloff 500..1650m, zero >= 1800m)
+      if (p.distanceTraveledM > p.maxRangeM + 80) {
+        p.active = false;
+        continue;
+      }
+      const rangeFactor =
+        p.distanceTraveledM <= p.effectiveRangeM
+          ? 1.0
+          : p.distanceTraveledM <= p.maxRangeM
+            ? lerp(1.0, p.minDamageRatio, smoothstep(p.effectiveRangeM, p.maxRangeM, p.distanceTraveledM))
+            : 0;
+
+      // Check aircraft hits via swept segment against ALL part & internal module spheres
       let hitSomething = false;
       for (const t of targets) {
-        if (t.id === p.ownerId) continue;
-        // Quick broadphase sphere (~6m radius)
+        if (t.id === p.ownerId || t.team === p.ownerTeam || t.damage.destroyed) continue;
+        // Quick broadphase sphere (~8m radius)
         if (v3DistSqHelper(p.pos, t.flight.pos) > 64 && v3DistSqHelper(p.prevPos, t.flight.pos) > 64) {
           continue;
         }
 
-        const seg = v3Sub(p.pos, p.prevPos);
-        const segLenSq = Math.max(1e-6, v3Dot(seg, seg));
+        let bestPart: PartId | null = null;
+        let bestT = 2.0;
+        let bestIsInternal = false;
 
         for (const partId of Object.keys(t.spec.parts) as PartId[]) {
           if (t.damage.parts[partId].detached) continue;
           const pSpec = t.spec.parts[partId];
+          if (pSpec.internal && t.damage.parts[partId].hp <= 0) continue;
           const partWorld = v3Add(
             t.flight.pos,
             qRotateVec(t.flight.quat, { x: pSpec.localPos[0], y: pSpec.localPos[1], z: pSpec.localPos[2] }),
@@ -325,13 +386,29 @@ export class BallisticsSystem {
           const closest = v3Add(p.prevPos, v3Scale(seg, projT));
           const distSq = v3DistSqHelper(closest, partWorld);
           if (distSq <= pSpec.hitRadius * pSpec.hitRadius) {
+            const isInt = Boolean(pSpec.internal);
+            // Prefer internal critical modules (pilot, fuel_tank, engine) when passing through fuselage!
+            const beatsBest =
+              bestPart === null ||
+              (isInt && !bestIsInternal) ||
+              (isInt === bestIsInternal && projT < bestT);
+            if (beatsBest) {
+              bestPart = partId;
+              bestT = projT;
+              bestIsInternal = isInt;
+            }
+          }
+        }
+
+        if (bestPart !== null) {
+          if (rangeFactor > 0.01) {
             damageEvents.push(
               ...applyPartDamage(
                 t.id,
                 t.spec,
                 t.damage,
-                partId,
-                p.damage,
+                bestPart,
+                p.damage * rangeFactor,
                 t.flight.pos,
                 t.flight.quat,
                 t.flight.vel,
@@ -339,12 +416,11 @@ export class BallisticsSystem {
                 p.ownerId,
               ),
             );
-            p.active = false;
-            hitSomething = true;
-            break;
           }
+          p.active = false;
+          hitSomething = true;
+          break;
         }
-        if (hitSomething) break;
       }
 
       if (hitSomething) continue;

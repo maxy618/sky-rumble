@@ -298,4 +298,29 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
     expect(crashDmg.destroyed).toBe(true);
     expect(maxAngMag).toBeGreaterThan(3.0);
   });
+
+  it('gives Combat & Landing flaps measurable aerodynamic lift/drag & lowers stall speed', () => {
+    const testFlaps = (flapsStage: 0 | 1 | 2) => {
+      const f = createFlightState(`flaps_${flapsStage}`, { x: 0, y: 600, z: 0 }, 0, 48, false);
+      const dmg = createDamageState(spec);
+      for (let i = 0; i < 120; i++) {
+        stepFlightPhysics(
+          f,
+          spec,
+          dmg,
+          { roll: 0, pitch: 0.2, yaw: 0, throttle: 0.5, gearDown: false, flapsStage, brake: 0 },
+          1 / 120,
+          openSky,
+        );
+      }
+      return { gLoad: f.gLoad, iasKmh: f.iasKmh, climbMs: f.climbMs };
+    };
+    const raised = testFlaps(0);
+    const combat = testFlaps(1);
+    const landing = testFlaps(2);
+
+    expect(combat.gLoad).toBeGreaterThan(raised.gLoad);
+    expect(landing.gLoad).toBeGreaterThan(combat.gLoad);
+    expect(landing.iasKmh).toBeLessThan(raised.iasKmh); // Flaps clearly add aerodynamic drag
+  });
 });

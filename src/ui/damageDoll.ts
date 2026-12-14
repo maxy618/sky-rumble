@@ -41,6 +41,10 @@ export class DamageDoll {
           <path id="doll-fuselage" d="M60 14 Q71 16 70 40 L66 86 Q60 98 54 86 L50 40 Q49 16 60 14 Z" />
           <!-- Vertical Tail Fin -->
           <rect id="doll-tail_v" x="58" y="82" width="4" height="19" rx="2" />
+          <!-- Internal Engine, Fuel Tank & Pilot -->
+          <rect id="doll-engine" x="54" y="17" width="12" height="11" rx="3" />
+          <rect id="doll-fuel_tank" x="55" y="30" width="10" height="8" rx="2" />
+          <circle id="doll-pilot" cx="60" cy="48" r="4.5" />
         </g>
       </svg>
     `;
@@ -56,6 +60,9 @@ export class DamageDoll {
       'tail_h_r',
       'fuselage',
       'tail_v',
+      'engine',
+      'fuel_tank',
+      'pilot',
     ];
     for (const id of ids) {
       const el = this.root.querySelector(`#doll-${id}`) as SVGElement | null;

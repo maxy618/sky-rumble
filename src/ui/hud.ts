@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { AircraftEntity } from '../entities/aircraftEntity';
 import { FLAPS_LABELS_RU, FlightState } from '../physics/aerodynamics';
-import { getActiveMagAmmo, getReloadRemaining, getReserveAmmo } from '../physics/ballistics';
+import { computeBallisticLeadPoint, getActiveMagAmmo, getReloadRemaining, getReserveAmmo } from '../physics/ballistics';
 import { DamageSeverity } from '../physics/damage';
 import { Vec3, clamp, lerp, qSlerp } from '../physics/math';
+import { ENEMY_RUNWAY_BOUNDS, RUNWAY_BOUNDS } from '../world/islandTerrain';
 import { DamageDoll } from './damageDoll';
+
+export interface HudTeamStats {
+  blueAlive: number;
+  redAlive: number;
+  blueKills: number;
+  redKills: number;
+}
 
 export interface HudCallbacks {
   onOpenSettings: () => void;
@@ -31,6 +39,7 @@ export class HudView {
   private readonly tagsEl: HTMLElement;
   private readonly engineLinesEl: HTMLElement;
   private readonly centerWarnEl: HTMLElement;
+  private readonly teamScoreEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
   private readonly enemyMarkersEl: HTMLElement;
   private readonly gVignetteEl: HTMLElement;
@@ -58,6 +67,7 @@ export class HudView {
   private prevTagsHtml = '';
   private prevEngineHtml = '';
   private prevCenterHtml = '';
+  private prevTeamHtml = '';
   private prevFpsText = '';
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
@@ -73,6 +83,11 @@ export class HudView {
         <div class="wt-engine-lines" id="wt-engine-lines"></div>
       </div>
 
+      <div class="team-score-bar" id="team-score-bar">
+        <span class="team-side team-blue">BLUE 10</span>
+        <span class="team-sep">·</span>
+        <span class="team-side team-red">10 RED</span>
+      </div>
       <div class="wt-center-warnings" id="wt-center-warnings"></div>
 
       <div class="hud-top-right">
@@ -115,6 +130,7 @@ export class HudView {
     this.telemetryEl = this.root.querySelector('#wt-telem-lines')!;
     this.tagsEl = this.root.querySelector('#wt-tags')!;
     this.engineLinesEl = this.root.querySelector('#wt-engine-lines')!;
+    this.teamScoreEl = this.root.querySelector('#team-score-bar')!;
     this.centerWarnEl = this.root.querySelector('#wt-center-warnings')!;
     this.fpsEl = this.root.querySelector('#hud-fps')!;
     this.cursorCircle = this.root.querySelector('#reticle-cursor')!;
@@ -189,6 +205,7 @@ export class HudView {
     fps = 0,
     showFps = false,
     interpAlpha = 1,
+    teamStats?: HudTeamStats,
   ): void {
     const f = player.flight;
     const alpha = clamp(interpAlpha, 0, 1);
@@ -265,6 +282,12 @@ export class HudView {
     if (player.damage.engineDead) {
       tags.push(`<div class="wt-tag wt-tag-danger">ENGINE DEAD</div>`);
     }
+    if (player.damage.fuelLeakRate > 0) {
+      tags.push(`<div class="wt-tag wt-tag-warn">FUEL LEAK</div>`);
+    }
+    if (player.damage.oilLeakRate > 0) {
+      tags.push(`<div class="wt-tag wt-tag-warn">OIL LEAK</div>`);
+    }
     const tagsHtml = tags.join('');
     if (tagsHtml !== this.prevTagsHtml) {
       this.prevTagsHtml = tagsHtml;
@@ -314,6 +337,18 @@ export class HudView {
     if (centerHtml !== this.prevCenterHtml) {
       this.prevCenterHtml = centerHtml;
       this.centerWarnEl.innerHTML = centerHtml;
+    }
+
+    if (teamStats) {
+      const teamHtml = `
+        <span class="team-side team-blue">BLUE ${teamStats.blueAlive}<span class="team-kills">${teamStats.blueKills > 0 ? ` (${teamStats.blueKills}K)` : ''}</span></span>
+        <span class="team-sep">VS</span>
+        <span class="team-side team-red"><span class="team-kills">${teamStats.redKills > 0 ? `(${teamStats.redKills}K) ` : ''}</span>${teamStats.redAlive} RED</span>
+      `;
+      if (teamHtml !== this.prevTeamHtml) {
+        this.prevTeamHtml = teamHtml;
+        this.teamScoreEl.innerHTML = teamHtml;
+      }
     }
 
     // 4. Bottom-Right Live FPS Counter
@@ -366,19 +401,38 @@ export class HudView {
       this.noseCross.classList.add('hidden');
     }
 
-    // 6. Pooled Slim Enemy Aircraft Labels (NO diamond, strict <= 1000 m, tightly above silhouette)
+    // 6. Pooled Slim Team & Enemy Aircraft Labels (NO diamond, strict <= 1000 m, velocity/weapon-aware lead pip)
     let activeCount = 0;
     let bestTarget: AircraftEntity | null = null;
-    let bestDist = 1000;
+    let bestScore = Infinity;
+
+    const noseDirWorld = {
+      x: this.tmpNose.x - this.tmpPos.x,
+      y: this.tmpNose.y - this.tmpPos.y,
+      z: this.tmpNose.z - this.tmpPos.z,
+    };
+    const noseLen = Math.hypot(noseDirWorld.x, noseDirWorld.y, noseDirWorld.z) || 1;
+    noseDirWorld.x /= noseLen;
+    noseDirWorld.y /= noseLen;
+    noseDirWorld.z /= noseLen;
 
     for (const t of targets) {
-      if (t.damage.destroyed) continue;
+      if (t.damage.destroyed || t.id === player.id) continue;
       const tf = t.flight;
-      const d = Math.hypot(tf.pos.x - f.pos.x, tf.pos.y - f.pos.y, tf.pos.z - f.pos.z);
-      if (!t.isParked && d <= bestDist) {
-        bestDist = d;
-        bestTarget = t;
+      const dx = tf.pos.x - f.pos.x;
+      const dy = tf.pos.y - f.pos.y;
+      const dz = tf.pos.z - f.pos.z;
+      const d = Math.hypot(dx, dy, dz);
+
+      if (t.team !== player.team && !t.isParked && d <= 1000 && d > 5) {
+        const alignDot = (dx * noseDirWorld.x + dy * noseDirWorld.y + dz * noseDirWorld.z) / d;
+        const score = (1 - alignDot) * 900 + d * 0.35;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = t;
+        }
       }
+
       if (d <= 1000) {
         this.tmpLead.set(
           lerp(tf.prevPos.x, tf.pos.x, alpha),
@@ -388,6 +442,8 @@ export class HudView {
         const scr = this.projectToScreen(this.tmpLead, camera, w, h);
         if (scr && scr.x >= 20 && scr.x <= w - 20 && scr.y >= 20 && scr.y <= h - 20) {
           const m = this.getPooledMarker(activeCount++);
+          const isAlly = t.team === player.team;
+          m.el.classList.toggle('is-ally', isAlly);
           m.labelEl.textContent = t.isParked ? 'Target' : t.spec.nameRu;
           m.distEl.textContent = `${Math.round(d)} m`;
           m.el.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${(scr.y - 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
@@ -402,14 +458,21 @@ export class HudView {
     }
 
     if (bestTarget && !freeLook) {
-      const tof = bestDist / 825;
-      this.tmpLead.set(
-        lerp(bestTarget.flight.prevPos.x, bestTarget.flight.pos.x, alpha) + bestTarget.flight.vel.x * tof,
-        lerp(bestTarget.flight.prevPos.y, bestTarget.flight.pos.y, alpha) +
-          bestTarget.flight.vel.y * tof +
-          0.5 * 9.81 * tof * tof,
-        lerp(bestTarget.flight.prevPos.z, bestTarget.flight.pos.z, alpha) + bestTarget.flight.vel.z * tof,
+      const activeGun =
+        player.guns.find((g) => !player.damage.parts[g.attachedTo].detached) ?? player.guns[0];
+      const interpTargetPos = {
+        x: lerp(bestTarget.flight.prevPos.x, bestTarget.flight.pos.x, alpha),
+        y: lerp(bestTarget.flight.prevPos.y, bestTarget.flight.pos.y, alpha),
+        z: lerp(bestTarget.flight.prevPos.z, bestTarget.flight.pos.z, alpha),
+      };
+      const leadRes = computeBallisticLeadPoint(
+        this.tmpPos,
+        f.vel,
+        interpTargetPos,
+        bestTarget.flight.vel,
+        activeGun.weapon,
       );
+      this.tmpLead.set(leadRes.point.x, leadRes.point.y, leadRes.point.z);
       const leadScreen = this.projectToScreen(this.tmpLead, camera, w, h);
       if (leadScreen) {
         this.leadPip.classList.remove('hidden');
@@ -423,7 +486,7 @@ export class HudView {
 
     // 7. Damage Paper-Doll & Radar
     this.damageDoll.update(player.damage);
-    this.drawRadar(f, targets);
+    this.drawRadar(f, player.team, targets);
   }
 
   private projectToScreen(
@@ -440,7 +503,7 @@ export class HudView {
     };
   }
 
-  private drawRadar(f: FlightState, targets: readonly AircraftEntity[]): void {
+  private drawRadar(f: FlightState, playerTeam: 'blue' | 'red', targets: readonly AircraftEntity[]): void {
     const ctx = this.radarCtx;
     const size = this.radarCanvas.width;
     const cx = size * 0.5;
@@ -466,23 +529,39 @@ export class HudView {
     ctx.translate(cx, cy);
     ctx.rotate(-heading);
 
+    // Clip to circular radar dish so far runways stay inside
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 2, 0, Math.PI * 2);
+    ctx.clip();
+
     const toRadar = (wx: number, wz: number) => {
       const dx = ((wx - f.pos.x) / rangeM) * r;
       const dz = ((wz - f.pos.z) / rangeM) * r;
       return [dx, dz] as const;
     };
 
-    const [r1x, r1z] = toRadar(0, -740);
-    const [r2x, r2z] = toRadar(0, 710);
+    // Allied Southern Runway
+    const [a1x, a1z] = toRadar(0, RUNWAY_BOUNDS.minZ);
+    const [a2x, a2z] = toRadar(0, RUNWAY_BOUNDS.maxZ);
     ctx.beginPath();
-    ctx.moveTo(r1x, r1z);
-    ctx.lineTo(r2x, r2z);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+    ctx.moveTo(a1x, a1z);
+    ctx.lineTo(a2x, a2z);
+    ctx.strokeStyle = 'rgba(116, 194, 255, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Enemy Northern Runway
+    const [e1x, e1z] = toRadar(0, ENEMY_RUNWAY_BOUNDS.minZ);
+    const [e2x, e2z] = toRadar(0, ENEMY_RUNWAY_BOUNDS.maxZ);
+    ctx.beginPath();
+    ctx.moveTo(e1x, e1z);
+    ctx.lineTo(e2x, e2z);
+    ctx.strokeStyle = 'rgba(255, 114, 102, 0.65)';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
     for (const t of targets) {
-      if (t.damage.destroyed) continue;
+      if (t.damage.destroyed || t.id === f.id) continue;
       let [tx, tz] = toRadar(t.flight.pos.x, t.flight.pos.z);
       const d = Math.hypot(tx, tz);
       if (d > r - 4) {
@@ -490,8 +569,12 @@ export class HudView {
         tz = (tz / d) * (r - 4);
       }
       ctx.beginPath();
-      ctx.arc(tx, tz, t.isParked ? 2.1 : 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = t.isParked ? 'rgba(255, 220, 120, 0.78)' : '#ff584d';
+      ctx.arc(tx, tz, t.isParked ? 2.0 : 3.0, 0, Math.PI * 2);
+      ctx.fillStyle = t.isParked
+        ? 'rgba(255, 212, 112, 0.80)'
+        : t.team === playerTeam
+          ? '#6ab9ff'
+          : '#ff584d';
       ctx.fill();
     }
     ctx.restore();

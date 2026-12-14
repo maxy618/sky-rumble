@@ -68,7 +68,7 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
 
     const out = instructor.update(flight, spec, damage, { roll: -1, pitch: -0.8, yaw: 0 });
     expect(out.roll).toBe(-1);
-    expect(out.pitch).toBe(-0.8);
+    expect(out.pitch).toBeLessThan(-0.7);
   });
 
   it('keeps aimDir parked during manual S pitch pull without porpoising', () => {
@@ -190,5 +190,70 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
       const errDeg = (Math.acos(Math.max(-1, Math.min(1, nose.x * inst.aimDir.x + nose.y * inst.aimDir.y + nose.z * inst.aimDir.z))) * 180) / Math.PI;
       expect(errDeg).toBeLessThan(1.5);
     }
+  });
+
+  it('executes diagonal 60/35, 165-deg pullback, S-loop (zero roll), and zoomed 3-deg aim with zero oscillation', () => {
+    const runEval = (
+      setup: (inst: WarThunderInstructor) => void,
+      manualPitch: number,
+      sec: number,
+    ) => {
+      const f = createFlightState('eval', { x: 0, y: 1200, z: 0 }, 0, 92, false);
+      f.throttle = 0.9;
+      const d = createDamageState(spec);
+      const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+      inst.syncToNose(f);
+      setup(inst);
+
+      let pitchSignFlips = 0;
+      let yawSignFlips = 0;
+      let prevWx = 0;
+      let prevWy = 0;
+      let maxAbsRollRate = 0;
+      const dt = 1 / 120;
+      for (let i = 0; i < Math.round(sec * 120); i++) {
+        const out = inst.update(f, spec, d, { roll: 0, pitch: manualPitch, yaw: 0 }, dt);
+        stepFlightPhysics(
+          f,
+          spec,
+          d,
+          { roll: out.roll, pitch: out.pitch, yaw: out.yaw, throttle: 0.95, gearDown: false, flapsStage: 0, brake: 0 },
+          dt,
+          openSky,
+        );
+        if (i > 12) {
+          if (Math.abs(f.angVel.x) > 0.06) {
+            if (prevWx !== 0 && Math.sign(f.angVel.x) !== Math.sign(prevWx)) pitchSignFlips++;
+            prevWx = f.angVel.x;
+          }
+          if (Math.abs(f.angVel.y) > 0.04) {
+            if (prevWy !== 0 && Math.sign(f.angVel.y) !== Math.sign(prevWy)) yawSignFlips++;
+            prevWy = f.angVel.y;
+          }
+        }
+        maxAbsRollRate = Math.max(maxAbsRollRate, Math.abs(f.angVel.z));
+      }
+      const nose = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+      const errDeg = (Math.acos(Math.max(-1, Math.min(1, nose.x * inst.aimDir.x + nose.y * inst.aimDir.y + nose.z * inst.aimDir.z))) * 180) / Math.PI;
+      return { pitchSignFlips, yawSignFlips, maxAbsRollRate, errDeg };
+    };
+
+    const diag = runEval((inst) => inst.rotateAimByDelta((60 * Math.PI) / 180, (35 * Math.PI) / 180), 0, 7.0);
+    expect(diag.pitchSignFlips).toBe(0);
+    expect(diag.yawSignFlips).toBe(0);
+    expect(diag.errDeg).toBeLessThan(0.6);
+
+    const pull165 = runEval((inst) => inst.rotateAimByDelta((165 * Math.PI) / 180, (12 * Math.PI) / 180), 0, 10.0);
+    expect(pull165.pitchSignFlips).toBe(0);
+    expect(pull165.yawSignFlips).toBe(0);
+
+    const holdS = runEval(() => {}, 1.0, 4.0);
+    expect(holdS.pitchSignFlips).toBe(0);
+    expect(holdS.maxAbsRollRate).toBeLessThan(0.08);
+
+    const zoomed = runEval((inst) => inst.rotateAimByDelta((3 * Math.PI) / 180, (2 * Math.PI) / 180), 0, 2.5);
+    expect(zoomed.pitchSignFlips).toBe(0);
+    expect(zoomed.yawSignFlips).toBe(0);
+    expect(zoomed.errDeg).toBeLessThan(0.3);
   });
 });

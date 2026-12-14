@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AircraftSpec, PartId } from '../data/aircraft';
 import { LiverySpec } from '../data/liveries';
 import { FlightState, createFlightState } from '../physics/aerodynamics';
@@ -7,10 +8,243 @@ import { GunRuntime, createGunRuntimes } from '../physics/ballistics';
 import { DamageEvent, DamageModelState, createDamageState } from '../physics/damage';
 import { DebrisSystem } from '../physics/debris';
 import { Vec3, clamp, lerp, qRotateVec, qSlerp } from '../physics/math';
-import { addSelectiveAircraftOutline, applyToyToonShader } from '../render/toonPbrMaterial';
+import {
+  addSelectiveAircraftOutline,
+  getCachedOutlineMaterial,
+  getSharedToyMaterial,
+} from '../render/toonPbrMaterial';
 
 let cachedI16Scene: THREE.Group | null = null;
 let loadingPromise: Promise<THREE.Group> | null = null;
+let sharedFlashGeo: THREE.ConeGeometry | null = null;
+let sharedFlashMat: THREE.MeshBasicMaterial | null = null;
+
+const PRESERVED_NODES = new Set([
+  'fuselage',
+  'propeller',
+  'prop_blur',
+  'wing_l',
+  'wing_r',
+  'aileron_l',
+  'aileron_r',
+  'flap_l',
+  'flap_r',
+  'tail_h_l',
+  'tail_h_r',
+  'elevator_l',
+  'elevator_r',
+  'tail_v',
+  'rudder',
+  'gear_l',
+  'gear_r',
+  'gear_tail',
+]);
+
+const SILHOUETTE_MERGED_NAMES = new Set([
+  'fuselage_merged',
+  'wing_l_merged',
+  'wing_r_merged',
+  'tail_h_l_merged',
+  'tail_h_r_merged',
+  'tail_v_merged',
+]);
+
+interface AircraftBlueprint {
+  articulatedTemplate: THREE.Group;
+  lodFlyingGeo: THREE.BufferGeometry;
+  lodParkedGeo: THREE.BufferGeometry;
+  sharedMat: THREE.MeshStandardMaterial;
+}
+
+const blueprintCache = new Map<string, AircraftBlueprint>();
+
+function resolveLiveryColor(mat: THREE.Material, livery: LiverySpec): THREE.Color {
+  if (mat.name === 'Mat_BodyTop') return new THREE.Color(livery.bodyTopHex);
+  if (mat.name === 'Mat_BodyBottom') return new THREE.Color(livery.bodyBottomHex);
+  if (mat.name === 'Mat_Accent') return new THREE.Color(livery.accentHex);
+  if (mat.name === 'Mat_StarRed') return new THREE.Color(livery.starRedHex);
+  if (mat.name === 'Mat_StarBorder') return new THREE.Color(livery.starBorderHex);
+  const std = mat as THREE.MeshStandardMaterial;
+  return std.color ? std.color.clone() : new THREE.Color(0xffffff);
+}
+
+function toVertexColoredGeometry(
+  mesh: THREE.Mesh,
+  transform: THREE.Matrix4,
+  livery: LiverySpec,
+): THREE.BufferGeometry {
+  const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+  g.applyMatrix4(transform);
+  if (!g.attributes.normal) {
+    g.computeVertexNormals();
+  }
+  const pos = g.attributes.position;
+  const colArr = new Float32Array(pos.count * 3);
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+
+  if (mats.length > 1 && g.groups.length > 0) {
+    for (const grp of g.groups) {
+      const m = mats[grp.materialIndex ?? 0] ?? mats[0];
+      const c = resolveLiveryColor(m, livery);
+      const end = Math.min(pos.count, grp.start + grp.count);
+      for (let i = grp.start; i < end; i++) {
+        colArr[i * 3] = c.r;
+        colArr[i * 3 + 1] = c.g;
+        colArr[i * 3 + 2] = c.b;
+      }
+    }
+  } else {
+    const c = resolveLiveryColor(mats[0], livery);
+    for (let i = 0; i < pos.count; i++) {
+      colArr[i * 3] = c.r;
+      colArr[i * 3 + 1] = c.g;
+      colArr[i * 3 + 2] = c.b;
+    }
+  }
+
+  g.clearGroups();
+  g.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  for (const attr of Object.keys(g.attributes)) {
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'color') {
+      g.deleteAttribute(attr);
+    }
+  }
+  return g;
+}
+
+function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: LiverySpec): AircraftBlueprint {
+  const existing = blueprintCache.get(livery.id);
+  if (existing) return existing;
+
+  const sharedMat = getSharedToyMaterial({
+    color: 0xffffff,
+    roughness: 0.42,
+    metalness: 0.08,
+    rimColor: 0xffe4b8,
+    rimStrength: 0.25,
+    vertexColors: true,
+  });
+
+  const work = templateScene.clone(true);
+  work.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(work.matrixWorld).invert();
+
+  const articulatedTemplate = new THREE.Group();
+  articulatedTemplate.name = 'I16_Articulated';
+
+  // Map preserved node name -> built Group preserving its transform in articulatedTemplate
+  const preservedOut = new Map<string, THREE.Object3D>();
+  const flyingGeos: THREE.BufferGeometry[] = [];
+  const parkedGeos: THREE.BufferGeometry[] = [];
+
+  const buildSubtreeForPreserved = (srcNode: THREE.Object3D, parentTarget: THREE.Object3D): void => {
+    // Find nearest owning preserved node
+    const nodeOut = new THREE.Group();
+    nodeOut.name = srcNode.name;
+    nodeOut.position.copy(srcNode.position);
+    nodeOut.quaternion.copy(srcNode.quaternion);
+    nodeOut.scale.copy(srcNode.scale);
+    parentTarget.add(nodeOut);
+    preservedOut.set(srcNode.name, nodeOut);
+
+    if (srcNode.name === 'prop_blur') {
+      // Keep prop blur mesh directly for dynamic RPM opacity
+      const collectBlur = (o: THREE.Object3D) => {
+        if ((o as THREE.Mesh).isMesh) {
+          const m = o as THREE.Mesh;
+          const clone = new THREE.Mesh(m.geometry, (m.material as THREE.MeshStandardMaterial).clone());
+          clone.name = m.name;
+          clone.position.copy(m.position);
+          clone.quaternion.copy(m.quaternion);
+          clone.scale.copy(m.scale);
+          clone.castShadow = false;
+          clone.receiveShadow = false;
+          nodeOut.add(clone);
+        }
+        for (const c of o.children) collectBlur(c);
+      };
+      collectBlur(srcNode);
+      return;
+    }
+
+    const nodeWorldInv = new THREE.Matrix4().copy(srcNode.matrixWorld).invert();
+    const localMat = new THREE.Matrix4();
+    const rootMat = new THREE.Matrix4();
+    const partOpaqueGeos: THREE.BufferGeometry[] = [];
+
+    const walkOwned = (o: THREE.Object3D): void => {
+      if (o !== srcNode && PRESERVED_NODES.has(o.name)) {
+        buildSubtreeForPreserved(o, nodeOut);
+        return;
+      }
+      if ((o as THREE.Mesh).isMesh) {
+        const mesh = o as THREE.Mesh;
+        const firstMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        if (firstMat && (firstMat as THREE.Material).transparent) {
+          // Preserve transparent windscreen on fuselage
+          const glass = new THREE.Mesh(mesh.geometry, (firstMat as THREE.Material).clone());
+          glass.name = mesh.name;
+          localMat.multiplyMatrices(nodeWorldInv, mesh.matrixWorld);
+          glass.applyMatrix4(localMat);
+          glass.castShadow = false;
+          nodeOut.add(glass);
+        } else {
+          localMat.multiplyMatrices(nodeWorldInv, mesh.matrixWorld);
+          const partG = toVertexColoredGeometry(mesh, localMat, livery);
+          partOpaqueGeos.push(partG);
+
+          // Also collect into LOD1 proxy geometries (excluding landing gear for clean flying proxy)
+          rootMat.multiplyMatrices(rootInv, mesh.matrixWorld);
+          const rootG = toVertexColoredGeometry(mesh, rootMat, livery);
+          parkedGeos.push(rootG);
+          if (srcNode.name !== 'gear_l' && srcNode.name !== 'gear_r') {
+            flyingGeos.push(rootG);
+          }
+        }
+      }
+      for (const ch of o.children) walkOwned(ch);
+    };
+
+    walkOwned(srcNode);
+
+    if (partOpaqueGeos.length > 0) {
+      const merged = mergeGeometries(partOpaqueGeos, false);
+      for (const g of partOpaqueGeos) g.dispose();
+      if (merged) {
+        const mergedMesh = new THREE.Mesh(merged, sharedMat);
+        mergedMesh.name = `${srcNode.name}_merged`;
+        mergedMesh.castShadow = true;
+        mergedMesh.receiveShadow = true;
+        nodeOut.add(mergedMesh);
+      }
+    }
+  };
+
+  for (const child of work.children) {
+    if (PRESERVED_NODES.has(child.name)) {
+      buildSubtreeForPreserved(child, articulatedTemplate);
+    } else {
+      for (const sub of child.children) {
+        if (PRESERVED_NODES.has(sub.name)) {
+          buildSubtreeForPreserved(sub, articulatedTemplate);
+        }
+      }
+    }
+  }
+
+  const lodFlyingGeo = mergeGeometries(flyingGeos, false) ?? new THREE.BoxGeometry(1, 1, 1);
+  const lodParkedGeo = mergeGeometries(parkedGeos, false) ?? lodFlyingGeo;
+  for (const g of parkedGeos) g.dispose();
+
+  const bp: AircraftBlueprint = {
+    articulatedTemplate,
+    lodFlyingGeo,
+    lodParkedGeo,
+    sharedMat,
+  };
+  blueprintCache.set(livery.id, bp);
+  return bp;
+}
 
 export async function preloadI16Model(modelPath: string): Promise<THREE.Group> {
   if (cachedI16Scene) return cachedI16Scene;
@@ -33,6 +267,7 @@ export async function preloadI16Model(modelPath: string): Promise<THREE.Group> {
 
 export class AircraftEntity {
   public readonly id: string;
+  public readonly team: 'blue' | 'red';
   public readonly spec: AircraftSpec;
   public readonly livery: LiverySpec;
   public readonly root: THREE.Group;
@@ -43,6 +278,9 @@ export class AircraftEntity {
   public isPlayer: boolean;
   public isParked: boolean;
 
+  private readonly articulatedRoot: THREE.Group;
+  private lodMesh: THREE.Mesh | null = null;
+  private lodOutlineMesh: THREE.Mesh | null = null;
   private nodes: Record<string, THREE.Object3D> = {};
   private propMesh: THREE.Object3D | null = null;
   private propBlurMesh: THREE.Mesh | null = null;
@@ -55,6 +293,8 @@ export class AircraftEntity {
   private muzzleFlashes: THREE.Mesh[] = [];
   private muzzleTimers: number[] = [];
   private outlineMeshes: THREE.Mesh[] = [];
+  private bodyMeshes: THREE.Mesh[] = [];
+  private shadowsEnabled = true;
 
   constructor(
     id: string,
@@ -67,8 +307,10 @@ export class AircraftEntity {
     gearDown: boolean,
     isPlayer = false,
     isParked = false,
+    team: 'blue' | 'red' = 'red',
   ) {
     this.id = id;
+    this.team = team;
     this.spec = spec;
     this.livery = livery;
     this.isPlayer = isPlayer;
@@ -78,28 +320,35 @@ export class AircraftEntity {
     this.damage = createDamageState(spec);
     this.guns = createGunRuntimes(spec);
 
-    this.root = templateScene.clone(true);
-    this.applyLiveryAndShader();
+    const bp = getOptimizedAircraftBlueprint(templateScene, livery);
+    this.root = new THREE.Group();
+    this.articulatedRoot = bp.articulatedTemplate.clone(true);
+    this.root.add(this.articulatedRoot);
+
+    this.setupMaterialsAndOutlines(bp);
     this.bindNodes();
     this.createMuzzleFlashes();
     this.syncVisuals();
   }
 
   private createMuzzleFlashes(): void {
-    const flashGeo = new THREE.ConeGeometry(0.14, 0.55, 6);
-    flashGeo.rotateX(-Math.PI / 2); // tip forward along -Z
-    const flashMat = new THREE.MeshBasicMaterial({
-      color: 0xffe074,
-      transparent: true,
-      opacity: 0.9,
-      toneMapped: false,
-      depthWrite: false,
-    });
+    if (!sharedFlashGeo) {
+      sharedFlashGeo = new THREE.ConeGeometry(0.14, 0.55, 5);
+      sharedFlashGeo.rotateX(-Math.PI / 2); // tip forward along -Z
+    }
+    if (!sharedFlashMat) {
+      sharedFlashMat = new THREE.MeshBasicMaterial({
+        color: 0xffe074,
+        transparent: true,
+        opacity: 0.9,
+        toneMapped: false,
+        depthWrite: false,
+      });
+    }
 
     for (const gun of this.spec.guns) {
-      const parentNode = this.nodes[this.spec.parts[gun.attachedTo].visualNodeName] ?? this.root;
-      const flash = new THREE.Mesh(flashGeo, flashMat);
-      // Position at barrel muzzle in parent's local coordinates
+      const parentNode = this.nodes[this.spec.parts[gun.attachedTo].visualNodeName] ?? this.articulatedRoot;
+      const flash = new THREE.Mesh(sharedFlashGeo, sharedFlashMat);
       if (gun.attachedTo === 'wing_l' || gun.attachedTo === 'wing_r') {
         const sign = gun.attachedTo === 'wing_l' ? -1 : 1;
         flash.position.set(sign * 1.55, 0.09, -1.48);
@@ -133,45 +382,77 @@ export class AircraftEntity {
     }
   }
 
-  private applyLiveryAndShader(): void {
-    const matMap = new Map<string, THREE.Material>();
-
-    this.root.traverse((obj) => {
+  private setupMaterialsAndOutlines(bp: AircraftBlueprint): void {
+    this.articulatedRoot.traverse((obj) => {
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
-      mesh.castShadow = true;
+      mesh.castShadow = this.isPlayer;
       mesh.receiveShadow = true;
-
-      const swapOne = (m: THREE.Material): THREE.Material => {
-        if (matMap.has(m.name)) return matMap.get(m.name)!;
-        const std = (m as THREE.MeshStandardMaterial).clone();
-        if (m.name === 'Mat_BodyTop') std.color.setHex(this.livery.bodyTopHex);
-        else if (m.name === 'Mat_BodyBottom') std.color.setHex(this.livery.bodyBottomHex);
-        else if (m.name === 'Mat_Accent') std.color.setHex(this.livery.accentHex);
-        else if (m.name === 'Mat_StarRed') std.color.setHex(this.livery.starRedHex);
-        else if (m.name === 'Mat_StarBorder') std.color.setHex(this.livery.starBorderHex);
-
-        if (!std.transparent) {
-          applyToyToonShader(std, 0xffe4b8, 0.25);
-        }
-        matMap.set(m.name, std);
-        return std;
-      };
-
-      if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map(swapOne);
-      } else if (mesh.material) {
-        mesh.material = swapOne(mesh.material);
-      }
+      this.bodyMeshes.push(mesh);
     });
 
+    const outlineColor = this.isPlayer ? 0x151e29 : this.team === 'blue' ? 0x3b9eff : 0xe83b35;
+    const thickness = this.isPlayer ? 0.018 : 0.04;
     this.outlineMeshes = addSelectiveAircraftOutline(
-      this.root,
-      this.isPlayer ? 0.018 : 0.042,
-      this.isPlayer ? 0x151e29 : 0xe83b35,
+      this.articulatedRoot,
+      thickness,
+      outlineColor,
+      (mesh) => SILHOUETTE_MERGED_NAMES.has(mesh.name),
     );
+
     if (!this.isPlayer) {
+      const lodGeo = this.isParked ? bp.lodParkedGeo : bp.lodFlyingGeo;
+      this.lodMesh = new THREE.Mesh(lodGeo, bp.sharedMat);
+      this.lodMesh.castShadow = false;
+      this.lodMesh.receiveShadow = true;
+      this.lodMesh.visible = false;
+      this.root.add(this.lodMesh);
+
+      const outMat = getCachedOutlineMaterial(thickness, outlineColor);
+      this.lodOutlineMesh = new THREE.Mesh(lodGeo, outMat);
+      this.lodOutlineMesh.castShadow = false;
+      this.lodOutlineMesh.receiveShadow = false;
+      this.lodOutlineMesh.visible = false;
+      this.root.add(this.lodOutlineMesh);
+
       this.setOutlineHighlighted(false);
+      this.shadowsEnabled = false;
+    }
+  }
+
+  public updateLodAndCulling(camDist: number, highlighted: boolean): void {
+    if (this.isPlayer) {
+      this.articulatedRoot.visible = true;
+      this.setShadowCasting(true);
+      this.setOutlineHighlighted(true);
+      return;
+    }
+
+    let anyDetached = false;
+    for (const k of Object.keys(this.damage.parts) as PartId[]) {
+      if (this.damage.parts[k].detached) {
+        anyDetached = true;
+        break;
+      }
+    }
+
+    const showHighlight = !this.damage.destroyed && highlighted;
+    const useLod = !anyDetached && camDist > 180;
+    const castShadows = camDist < 340 && !this.damage.destroyed;
+
+    if (useLod && this.lodMesh) {
+      this.articulatedRoot.visible = false;
+      this.lodMesh.visible = true;
+      this.lodMesh.castShadow = castShadows;
+      if (this.lodOutlineMesh) {
+        this.lodOutlineMesh.visible = showHighlight;
+      }
+    } else {
+      this.articulatedRoot.visible = true;
+      if (this.lodMesh) this.lodMesh.visible = false;
+      if (this.lodOutlineMesh) this.lodOutlineMesh.visible = false;
+      this.setOutlineHighlighted(showHighlight);
+      this.setShadowCasting(castShadows);
     }
   }
 
@@ -180,38 +461,27 @@ export class AircraftEntity {
     for (const m of this.outlineMeshes) {
       m.visible = show;
     }
+    if (this.lodOutlineMesh && this.lodMesh?.visible) {
+      this.lodOutlineMesh.visible = show;
+    }
+  }
+
+  public setShadowCasting(enabled: boolean): void {
+    if (this.shadowsEnabled === enabled) return;
+    this.shadowsEnabled = enabled;
+    for (const m of this.bodyMeshes) {
+      m.castShadow = enabled;
+    }
   }
 
   private bindNodes(): void {
-    const names = [
-      'fuselage',
-      'pilot',
-      'propeller',
-      'prop_blur',
-      'wing_l',
-      'wing_r',
-      'aileron_l',
-      'aileron_r',
-      'flap_l',
-      'flap_r',
-      'tail_h_l',
-      'tail_h_r',
-      'elevator_l',
-      'elevator_r',
-      'tail_v',
-      'rudder',
-      'gear_l',
-      'gear_r',
-      'gear_tail',
-    ];
-    for (const n of names) {
-      const found = this.root.getObjectByName(n);
+    for (const n of PRESERVED_NODES) {
+      const found = this.articulatedRoot.getObjectByName(n);
       if (found) this.nodes[n] = found;
     }
     this.propMesh = this.nodes.propeller ?? null;
     const pb = this.nodes.prop_blur;
     if (pb) {
-      // Find underlying mesh inside prop_blur node or itself
       pb.traverse((c) => {
         if ((c as THREE.Mesh).isMesh && !this.propBlurMesh) {
           this.propBlurMesh = c as THREE.Mesh;
@@ -238,6 +508,9 @@ export class AircraftEntity {
       this.nodes[key].visible = true;
     }
     this.root.visible = true;
+    this.articulatedRoot.visible = true;
+    if (this.lodMesh) this.lodMesh.visible = false;
+    if (this.lodOutlineMesh) this.lodOutlineMesh.visible = false;
     this.syncVisuals();
   }
 
@@ -256,7 +529,12 @@ export class AircraftEntity {
 
   public handleDamageEvents(events: DamageEvent[], debris: DebrisSystem): void {
     if (events.length === 0) return;
-    // Sync world matrix BEFORE cloning detached parts so debris spawns at exact current 3D position!
+    // Ensure articulated hierarchy is active if a part just detached while in LOD1
+    if (!this.articulatedRoot.visible) {
+      this.articulatedRoot.visible = true;
+      if (this.lodMesh) this.lodMesh.visible = false;
+      if (this.lodOutlineMesh) this.lodOutlineMesh.visible = false;
+    }
     this.root.position.set(this.flight.pos.x, this.flight.pos.y, this.flight.pos.z);
     this.root.quaternion.set(this.flight.quat.x, this.flight.quat.y, this.flight.quat.z, this.flight.quat.w);
     this.root.updateMatrixWorld(true);
@@ -290,20 +568,19 @@ export class AircraftEntity {
     this.root.position.set(rx, ry, rz);
     this.root.quaternion.set(rq.x, rq.y, rq.z, rq.w);
 
-    // Sync detached part visibility
+    if (!this.articulatedRoot.visible) return;
+
     for (const partId of Object.keys(this.spec.parts) as PartId[]) {
-      if (partId === 'fuselage') continue;
-      const nodeName = this.spec.parts[partId].visualNodeName;
-      const node = this.nodes[nodeName];
+      const pSpec = this.spec.parts[partId];
+      if (partId === 'fuselage' || pSpec.internal) continue;
+      const node = this.nodes[pSpec.visualNodeName];
       if (node) {
         node.visible = !this.damage.parts[partId].detached;
       }
     }
 
-    // Propeller spin & RPM-driven blur disc
     if (this.propMesh) {
       this.propMesh.rotation.z = this.flight.propAngle;
-      // Hide solid blades slightly at high RPM or blend with blur disc
       this.propMesh.visible = !this.damage.parts.propeller.detached;
     }
     if (this.propBlurMesh) {
@@ -315,7 +592,6 @@ export class AircraftEntity {
       }
     }
 
-    // Control surface animations (flaps deploy deeply and clearly in Combat & Landing stages!)
     const maxAil = 0.42;
     const maxElev = 0.45;
     const maxRud = 0.48;
@@ -347,7 +623,6 @@ export class AircraftEntity {
       this.nodes.rudder.rotation.y = this.flight.rudderDeflect * maxRud;
     }
 
-    // Retractable landing gear rotation inward into belly
     const retractAngle = (1 - this.flight.gearPos) * 1.48;
     if (this.nodes.gear_l) {
       this.nodes.gear_l.rotation.z = this.gearLBaseRotZ + retractAngle;

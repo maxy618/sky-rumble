@@ -229,10 +229,8 @@ export function buildToyBarn(
   const g = new THREE.Group();
   const trimMat = createToyMaterial({ color: 0xf7f2e8, roughness: 0.55 });
   const stoneMat = createToyMaterial({ color: 0x8d8882, roughness: 0.86 });
-  const wallMat = createToyMaterial({ color: wallColor, roughness: 0.62 });
-  wallMat.map = getWoodPlankTex();
-  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.54 });
-  roofMat.map = getRoofShingleTex();
+  const wallMat = createToyMaterial({ color: wallColor, roughness: 0.62, map: getWoodPlankTex() });
+  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.54, map: getRoofShingleTex() });
 
   // Stone foundation extending -4m below grade so slopes never expose floating walls
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 5.2, d + 0.6), stoneMat);
@@ -330,8 +328,7 @@ export function buildToyHouse(
   const trimMat = createToyMaterial({ color: 0xf9f5eb, roughness: 0.55 });
   const doorMat = createToyMaterial({ color: 0x6f4326, roughness: 0.72 });
   const wallMat = createToyMaterial({ color: wallColor, roughness: 0.65 });
-  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.52 });
-  roofMat.map = getRoofShingleTex();
+  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.52, map: getRoofShingleTex() });
 
   // Deep foundation plinth extending -3.5m underground
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 4.5, d + 0.5), stoneMat);
@@ -409,10 +406,8 @@ export function buildCastleLandmark(
   const cg = new THREE.Group();
   cg.position.set(x, y, z);
 
-  const stoneMat = createToyMaterial({ color: 0xc2b8aa, roughness: 0.82 });
-  stoneMat.map = getStoneWallTex();
-  const roofMat = createToyMaterial({ color: 0xd94436, roughness: 0.5 });
-  roofMat.map = getRoofShingleTex();
+  const stoneMat = createToyMaterial({ color: 0xc2b8aa, roughness: 0.82, map: getStoneWallTex() });
+  const roofMat = createToyMaterial({ color: 0xd94436, roughness: 0.5, map: getRoofShingleTex() });
   const darkMat = createToyMaterial({ color: 0x3b4450, roughness: 0.7 });
 
   // Outer curtain walls
@@ -508,8 +503,7 @@ export function buildGroundedArchBridge(
   bGroup.position.set(cx, 0, cz);
   bGroup.rotation.y = rotY;
 
-  const stoneMat = createToyMaterial({ color: 0xd8cfc2, roughness: 0.72 });
-  stoneMat.map = getStoneWallTex();
+  const stoneMat = createToyMaterial({ color: 0xd8cfc2, roughness: 0.72, map: getStoneWallTex() });
   const roadMat = createToyMaterial({ color: 0x4b535e, roughness: 0.88 });
   const steelMat = createToyMaterial({ color: 0xd9483b, roughness: 0.44 });
 
@@ -665,8 +659,7 @@ export function buildCanyonViaduct(
   const vg = new THREE.Group();
   vg.position.set(cx, 0, cz);
 
-  const stoneMat = createToyMaterial({ color: 0xd9cfc0, roughness: 0.78 });
-  stoneMat.map = getStoneWallTex();
+  const stoneMat = createToyMaterial({ color: 0xd9cfc0, roughness: 0.78, map: getStoneWallTex() });
   const trimMat = createToyMaterial({ color: 0xb8503c, roughness: 0.52 });
   const roadMat = createToyMaterial({ color: 0x4b535e, roughness: 0.88 });
 
@@ -1015,4 +1008,185 @@ export function buildAircraftCarrier(
   });
 
   return { group: cg, radar: radarPivot };
+}
+
+/**
+ * Central Industrial Factory City: brick sawtooth-roof manufacturing halls,
+ * tall striped smokestacks, gantry cranes, rail freight yard, coal silos & avenues.
+ */
+export function buildIndustrialCity(
+  cx: number,
+  y: number,
+  cz: number,
+  winMat: THREE.Material,
+  colliders: ColliderWorld,
+): THREE.Group {
+  const ig = new THREE.Group();
+  ig.position.set(cx, y, cz);
+
+  const brickMat = createToyMaterial({ color: 0xb85b46, roughness: 0.78 });
+  const darkBrickMat = createToyMaterial({ color: 0x8f4636, roughness: 0.8 });
+  const steelMat = createToyMaterial({ color: 0x5c6876, roughness: 0.55 });
+  const hallMat = createToyMaterial({ color: 0xbec7d1, roughness: 0.52 });
+  const asphaltMat = createToyMaterial({ color: 0x4b525c, roughness: 0.9, rimStrength: 0.04 });
+  const gantryMat = createToyMaterial({ color: 0xf0ad24, roughness: 0.48 });
+  const whiteMat = createToyMaterial({ color: 0xf4f2ec, roughness: 0.45 });
+  const redMat = createToyMaterial({ color: 0xd93829, roughness: 0.48 });
+
+  // Paved Main Factory Boulevards
+  for (const [rx, rz, rw, rd] of [
+    [0, 0, 560, 26],
+    [0, -140, 520, 20],
+    [0, 140, 520, 20],
+    [-120, 0, 24, 520],
+    [140, 0, 24, 520],
+  ] as const) {
+    const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.25, rd), asphaltMat);
+    road.position.set(rx, 0.14, rz);
+    road.receiveShadow = true;
+    ig.add(road);
+  }
+
+  // 4 Sawtooth-Roof Brick Factory Halls
+  const halls: Array<[number, number, number, number, number]> = [
+    [-60, -70, 86, 16, 52],
+    [-60, 75, 86, 16, 52],
+    [60, -70, 76, 18, 48],
+    [220, 65, 92, 19, 58],
+  ];
+  halls.forEach(([hx, hz, hw, hh, hd], idx) => {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hd), idx % 2 === 0 ? brickMat : darkBrickMat);
+    body.position.set(hx, hh * 0.5 - 1.0, hz);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    ig.add(body);
+
+    // Sawtooth skylight bays
+    const bays = 4;
+    const bayW = hw / bays;
+    for (let b = 0; b < bays; b++) {
+      const bx = hx - hw * 0.5 + (b + 0.5) * bayW;
+      const roof = new THREE.Mesh(createGableRoofGeometry(bayW * 0.94, hd - 2, 5.2, 0.2), steelMat);
+      roof.position.set(bx, hh - 1.0, hz);
+      roof.castShadow = true;
+      ig.add(roof);
+    }
+
+    // Lit factory clerestory strips
+    for (const sz of [-1, 1]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(hw * 0.86, 3.2, 0.5), winMat);
+      win.position.set(hx, hh * 0.62, hz + sz * (hd * 0.5 + 0.1));
+      ig.add(win);
+    }
+
+    colliders.addBox({
+      id: `factory_hall_${idx}`,
+      minX: cx + hx - hw * 0.5,
+      maxX: cx + hx + hw * 0.5,
+      minY: y - 2,
+      maxY: y + hh + 5,
+      minZ: cz + hz - hd * 0.5,
+      maxZ: cz + hz + hd * 0.5,
+      kind: 'building',
+    });
+  });
+
+  // 3 Tall Red-and-White Striped Smokestacks (62 m tall!)
+  const stacks: Array<[number, number]> = [
+    [-10, -210],
+    [95, -210],
+    [240, -185],
+  ];
+  stacks.forEach(([sx, sz], idx) => {
+    for (let seg = 0; seg < 6; seg++) {
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(3.4 - seg * 0.28, 3.8 - seg * 0.28, 10.5, 10),
+        seg % 2 === 0 ? brickMat : seg === 5 ? redMat : whiteMat,
+      );
+      cyl.position.set(sx, 4.5 + seg * 10.2, sz);
+      cyl.castShadow = true;
+      ig.add(cyl);
+    }
+    colliders.addBox({
+      id: `factory_stack_${idx}`,
+      minX: cx + sx - 4,
+      maxX: cx + sx + 4,
+      minY: y - 2,
+      maxY: y + 65,
+      minZ: cz + sz - 4,
+      maxZ: cz + sz + 4,
+      kind: 'building',
+    });
+  });
+
+  // Twin Yellow Overhead Gantry Cranes over Steel Freight Yard (210, -70)
+  for (let g = 0; g < 2; g++) {
+    const gx = 210 + g * 38;
+    const gz = -70;
+    for (const sx of [-12, 12]) {
+      for (const sz of [-24, 24]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(2.2, 24, 2.2), gantryMat);
+        leg.position.set(gx + sx, 12, gz + sz);
+        leg.castShadow = true;
+        ig.add(leg);
+      }
+    }
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(28, 3.2, 54), gantryMat);
+    bridge.position.set(gx, 24, gz);
+    bridge.castShadow = true;
+    ig.add(bridge);
+    colliders.addBox({
+      id: `factory_gantry_${g}`,
+      minX: cx + gx - 14,
+      maxX: cx + gx + 14,
+      minY: y + 18,
+      maxY: y + 26,
+      minZ: cz + gz - 27,
+      maxZ: cz + gz + 27,
+      kind: 'building',
+    });
+  }
+
+  // Water Tower & 2 Storage Silos at Industrial Core (-210, 0)
+  const wtLegs = new THREE.Mesh(new THREE.CylinderGeometry(5, 7, 26, 8), steelMat);
+  wtLegs.position.set(-210, 13, 180);
+  ig.add(wtLegs);
+  const wtTank = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.5, 10, 12), hallMat);
+  wtTank.position.set(-210, 30, 180);
+  wtTank.castShadow = true;
+  ig.add(wtTank);
+  const wtRoof = new THREE.Mesh(new THREE.ConeGeometry(9.4, 5.5, 12), redMat);
+  wtRoof.position.set(-210, 37.5, 180);
+  ig.add(wtRoof);
+  colliders.addBox({
+    id: 'factory_water_tower',
+    minX: cx - 219,
+    maxX: cx - 201,
+    minY: y,
+    maxY: y + 40,
+    minZ: cz + 171,
+    maxZ: cz + 189,
+    kind: 'building',
+  });
+
+  // Brick Workers' Apartment Blocks framing west edge of Industrial District
+  for (let b = 0; b < 4; b++) {
+    const bx = -225;
+    const bz = -165 + b * 75;
+    const apt = buildToyHouse(22, 16, 26, b % 2 === 0 ? 0xd99e7e : 0xe5d3b5, 0x3b4d5e, winMat, false, true);
+    apt.position.set(bx, 0, bz);
+    ig.add(apt);
+    colliders.addBox({
+      id: `factory_apt_${b}`,
+      minX: cx + bx - 11.5,
+      maxX: cx + bx + 11.5,
+      minY: y - 2,
+      maxY: y + 24,
+      minZ: cz + bz - 13.5,
+      maxZ: cz + bz + 13.5,
+      kind: 'building',
+    });
+  }
+
+  return ig;
 }

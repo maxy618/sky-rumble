@@ -21,12 +21,15 @@ export interface DamageEvent {
   worldPos: Vec3;
   worldVel: Vec3;
   attackerId?: string;
-  reason: 'ballistic' | 'collision' | 'overspeed' | 'overg';
+  reason: 'ballistic' | 'collision' | 'overspeed' | 'overg' | 'overheat';
 }
 
 export interface DamageModelState {
   parts: Record<PartId, PartState>;
   engineDead: boolean;
+  pilotDead: boolean;
+  fuelLeakRate: number;
+  oilLeakRate: number;
   destroyed: boolean;
 }
 
@@ -45,6 +48,9 @@ export function createDamageState(spec: AircraftSpec): DamageModelState {
   return {
     parts,
     engineDead: false,
+    pilotDead: false,
+    fuelLeakRate: 0,
+    oilLeakRate: 0,
     destroyed: false,
   };
 }
@@ -86,8 +92,26 @@ export function applyPartDamage(
   p.hp = Math.max(0, p.hp - amount);
 
   const wasEngineDead = damage.engineDead;
+  const wasPilotDead = damage.pilotDead;
+  const prevFuelLeak = damage.fuelLeakRate;
+  const prevOilLeak = damage.oilLeakRate;
+
   if (partId === 'fuselage' && p.hp <= p.maxHp * 0.25) {
     damage.engineDead = true;
+  } else if (partId === 'engine') {
+    if (p.hp < p.maxHp * 0.72) {
+      damage.oilLeakRate = Math.max(damage.oilLeakRate, 0.4 + (1 - p.hp / p.maxHp) * 1.0);
+    }
+    if (p.hp <= 0) {
+      damage.engineDead = true;
+    }
+  } else if (partId === 'fuel_tank') {
+    if (p.hp < p.maxHp * 0.75) {
+      damage.fuelLeakRate = Math.max(damage.fuelLeakRate, 5.0 + (1 - p.hp / p.maxHp) * 15.0);
+    }
+  } else if (partId === 'pilot' && p.hp <= 0) {
+    damage.pilotDead = true;
+    damage.destroyed = true;
   }
 
   const partSpec = spec.parts[partId];
@@ -100,6 +124,14 @@ export function applyPartDamage(
       // Fuselage cannot visually vanish; aircraft becomes destroyed/fatal
       damage.engineDead = true;
       damage.destroyed = true;
+    } else if (partSpec.internal) {
+      // Internal modules (pilot, engine, fuel_tank) never visually detach off the mesh
+      if (partId === 'engine') damage.engineDead = true;
+      if (partId === 'pilot') {
+        damage.pilotDead = true;
+        damage.destroyed = true;
+      }
+      if (partId === 'fuel_tank') damage.fuelLeakRate = Math.max(damage.fuelLeakRate, 20.0);
     } else {
       p.detached = true;
       wasDetached = true;
@@ -120,19 +152,33 @@ export function applyPartDamage(
       }
     }
 
-    events.push({
-      targetId,
-      partId,
-      wasDetached,
-      severity: damage.destroyed ? 'fatal' : 'critical',
-      worldPos,
-      worldVel: { ...aircraftVel },
-      attackerId,
-      reason,
-    });
+    const becameFatal = damage.destroyed && (!wasPilotDead || partId !== 'pilot' || p.hp <= 0);
+    const shouldEmitZeroHp =
+      wasDetached ||
+      partId === 'fuselage' ||
+      (partId === 'pilot' && !wasPilotDead) ||
+      (partId === 'engine' && !wasEngineDead) ||
+      (partId === 'fuel_tank' && prevFuelLeak < 19.5);
+
+    if (shouldEmitZeroHp) {
+      events.push({
+        targetId,
+        partId,
+        wasDetached,
+        severity: becameFatal ? 'fatal' : 'critical',
+        worldPos,
+        worldVel: { ...aircraftVel },
+        attackerId,
+        reason,
+      });
+    }
   } else {
+    const newLeakTriggered =
+      (partId === 'fuel_tank' && prevFuelLeak <= 0 && damage.fuelLeakRate > 0) ||
+      (partId === 'engine' && prevOilLeak <= 0 && damage.oilLeakRate > 0);
     const crossedCritical =
-      !p.criticalReported && (p.hp <= p.maxHp * 0.45 || (!wasEngineDead && damage.engineDead));
+      !p.criticalReported &&
+      (p.hp <= p.maxHp * 0.45 || (!wasEngineDead && damage.engineDead) || newLeakTriggered);
     if (crossedCritical) {
       p.criticalReported = true;
     }
@@ -167,8 +213,12 @@ export function triggerFullBreakup(
 ): DamageEvent[] {
   const events: DamageEvent[] = [];
   damage.engineDead = true;
+  damage.pilotDead = true;
   damage.destroyed = true;
   damage.parts.fuselage.hp = 0;
+  damage.parts.engine.hp = 0;
+  damage.parts.pilot.hp = 0;
+  damage.parts.fuel_tank.hp = 0;
 
   const order: PartId[] = ['wing_l', 'wing_r', 'tail_h_l', 'tail_h_r', 'tail_v', 'propeller', 'gear_l', 'gear_r'];
   for (const partId of order) {

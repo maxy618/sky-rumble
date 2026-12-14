@@ -130,7 +130,7 @@ body,
 
 .wt-center-warnings {
   position: fixed;
-  top: 13%;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -139,6 +139,53 @@ body,
   gap: 4px;
   pointer-events: none;
   z-index: 6;
+}
+
+.team-score-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(12, 22, 36, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: var(--shadow);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.team-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-blue {
+  color: #6ab9ff;
+}
+
+.team-red {
+  color: #ff6b5e;
+}
+
+.team-kills {
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.team-sep {
+  color: rgba(255, 255, 255, 0.35);
+  font-weight: 600;
 }
 
 .center-warn {
@@ -229,6 +276,10 @@ body,
   pointer-events: none;
 }
 
+.enemy-marker.is-ally {
+  color: #6ab9ff;
+}
+
 .enemy-label {
   font-size: 10.5px;
   font-weight: 500;
@@ -243,6 +294,10 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+.enemy-marker.is-ally .enemy-dist {
+  color: rgba(154, 210, 255, 0.94);
+}
+
 /* Top-right Radar + Icon Bar */
 .hud-top-right {
   z-index: 4;
@@ -255,10 +310,27 @@ body,
   gap: 8px;
 }
 
+body.flight-cursor-hidden,
+body.flight-cursor-hidden * {
+  cursor: none !important;
+}
+
 .quick-icons {
   display: flex;
   gap: 6px;
+  pointer-events: none;
+  opacity: 0.72;
+  transition: opacity 0.15s ease;
+}
+
+body.alt-cursor-active .quick-icons,
+body.mobile-active .quick-icons {
   pointer-events: auto;
+  opacity: 1;
+}
+
+.quick-icons button {
+  pointer-events: inherit;
 }
 
 .icon-pill {
@@ -827,7 +899,7 @@ input[type='range'] {
 
 .pwa-update {
   position: fixed;
-  top: 14px;
+  bottom: 64px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(18, 31, 48, 0.92);
@@ -841,6 +913,11 @@ input[type='range'] {
   font-weight: 700;
   pointer-events: auto;
   z-index: 30;
+}
+
+body.flight-cursor-hidden .pwa-update {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pwa-update button {

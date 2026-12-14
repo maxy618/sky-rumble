@@ -18,14 +18,14 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
     const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
     const indexAttr = mesh.geometry.getIndex()!;
 
-    // Verify triangle vertex positions at steep canyon & western hill test coordinates
+    // Verify triangle vertex positions at steep canyon, ridge, mountain & valley test coordinates
     const testCoords: Array<[number, number]> = [
-      [-1150, 820], // Western windmill hill peak
-      [-840, 520],  // Steep western slope
-      [1320, -180], // Canyon channel bottom
-      [1135, -180], // West canyon bridge rim
-      [380, 1480],  // Southern castle summit
-      [-340, 220],  // Countryside farmstead point
+      [-1180, 1280], // Western windmill ridge
+      [-840, 960],   // Western valley slope
+      [1320, -180],  // Canyon channel bottom
+      [1135, -180],  // West canyon bridge rim
+      [960, 1780],   // Southern castle summit
+      [1720, -1480], // Cliffside lighthouse summit
     ];
 
     const raycaster = new THREE.Raycaster();
@@ -43,9 +43,9 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
     expect(posAttr.count).toBe((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
     expect(indexAttr.count).toBe(TERRAIN_SEGS * TERRAIN_SEGS * 6);
     expect(TERRAIN_SIZE).toBe(8400);
-    expect(queryTerrainForPhysics(0, 0).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(0, -700).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(85, 95).height).toBe(APRON_SURFACE_Y);
+    expect(queryTerrainForPhysics(0, 1800).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(0, -2000).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(85, 1750).height).toBe(APRON_SURFACE_Y);
   });
 
   it('pushes intersecting hull probes strictly outside BoxCollider AABBs on nearest face', () => {

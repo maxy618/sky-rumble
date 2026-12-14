@@ -14,18 +14,18 @@ CREDITS_PATH = ROOT / "CREDITS.md"
 SOURCES = [
     {
         "id": "engine_radial",
-        "page": "https://commons.wikimedia.org/wiki/File:Stanton_Special_Cropduster_(1953).ogg",
-        "url": "https://upload.wikimedia.org/wikipedia/commons/7/71/Stanton_Special_Cropduster_%281953%29.ogg",
+        "page": "https://opengameart.org/content/airplane-prop-loop",
+        "url": "https://opengameart.org/sites/default/files/airplane_prop.ogg",
         "ext": ".ogg",
-        "license": "CC BY-SA 3.0",
-        "author": "Edvvc (Wikimedia Commons)",
+        "license": "CC BY 3.0",
+        "author": "jakobthiesen / AntumDeluge (OpenGameArt)",
         "mode": "loop",
         "channels": 1,
-        "target_lufs": -14,
-        # Pick steady mid-portion of the 1953 radial/piston prop plane pass
-        "ss": 2.0,
-        "dur": 4.2,
-        "xfade": 0.65,
+        "target_lufs": -16,
+        # Seamless close-up piston propeller loop without fly-by Doppler wind whoosh
+        "ss": 0.0,
+        "dur": 4.9,
+        "xfade": 0.35,
     },
     {
         "id": "flyby",

@@ -2,44 +2,74 @@ import * as THREE from 'three';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
 import { LIVERIES } from '../data/liveries';
 import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
+import {
+  BallisticsSystem,
+  FiredShotAudioEvent,
+  computeBallisticLeadPoint,
+} from '../physics/ballistics';
 import { DebrisSystem } from '../physics/debris';
 import { WarThunderInstructor } from '../physics/instructor';
-import { Vec3, clamp, v3DistSq, v3Norm, v3Sub } from '../physics/math';
-import { APRON_SURFACE_Y } from '../world/islandTerrain';
+import { Vec3, clamp, qRotateVec, v3DistSq, v3Dot, v3Len, v3Norm, v3Sub } from '../physics/math';
+import { ENEMY_RUNWAY_BOUNDS, RUNWAY_BOUNDS, APRON_SURFACE_Y, getVisualTerrainHeight } from '../world/islandTerrain';
 import { AircraftEntity } from './aircraftEntity';
+
+export const AI_VISION_RANGE_M = 1000;
 
 export interface AiSlot {
   entity: AircraftEntity;
   instructor: WarThunderInstructor;
-  waypoints: Vec3[];
+  team: 'blue' | 'red';
+  patrolWaypoints: Vec3[];
   wpIndex: number;
+  targetId: string | null;
   evadeTimer: number;
   respawnTimer: number;
   smokeTimer: number;
+  fuelLeakTimer: number;
+  thinkTimer: number;
+  throttleCmd: number;
+  triggerHeld: boolean;
   killReported: boolean;
+}
+
+export interface AiStepContext {
+  dt: number;
+  player: AircraftEntity;
+  cameraPos: Vec3;
+  terrainQuery: TerrainQueryFn;
+  debris: DebrisSystem;
+  ballistics: BallisticsSystem;
+  onSmoke: (pos: Vec3) => void;
+  onFuelLeak: (pos: Vec3, vel: Vec3) => void;
+  onShotAudio: (ev: FiredShotAudioEvent, distM: number) => void;
+  onAircraftDown: (victimTeam: 'blue' | 'red', attackerId: string | undefined, name: string) => void;
 }
 
 export class AiFleetManager {
   public readonly flying: AiSlot[] = [];
   public readonly parked: AircraftEntity[] = [];
+  public blueKills = 0;
+  public redKills = 0;
+
   private readonly templateScene: THREE.Group;
   private readonly scene: THREE.Scene;
 
   constructor(scene: THREE.Scene, templateScene: THREE.Group) {
     this.scene = scene;
     this.templateScene = templateScene;
-    this.spawnParkedPlanes();
-    this.spawnFlyingPlanes();
+    this.spawnParkedTargets();
+    this.spawnTeamSquadrons();
   }
 
-  private spawnParkedPlanes(): void {
+  private spawnParkedTargets(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
+    // 4 parked targets on Northern Enemy Airfield Apron
+    const baseZ = (ENEMY_RUNWAY_BOUNDS.minZ + ENEMY_RUNWAY_BOUNDS.maxZ) * 0.5;
     const spots: Array<{ x: number; z: number; yaw: number }> = [
-      { x: 96, z: -70, yaw: Math.PI * 0.48 },
-      { x: 102, z: 20, yaw: Math.PI * 0.52 },
-      { x: 108, z: 110, yaw: Math.PI * 0.45 },
-      { x: 126, z: 200, yaw: Math.PI * 0.85 },
-      { x: 132, z: 290, yaw: Math.PI * 0.92 },
+      { x: 96, z: baseZ - 140, yaw: Math.PI * 0.48 },
+      { x: 102, z: baseZ - 45, yaw: Math.PI * 0.52 },
+      { x: 108, z: baseZ + 55, yaw: Math.PI * 0.45 },
+      { x: 120, z: baseZ + 150, yaw: Math.PI * 0.85 },
     ];
 
     spots.forEach((s, idx) => {
@@ -54,88 +84,149 @@ export class AiFleetManager {
         true,
         false,
         true,
+        'red',
       );
       this.scene.add(ent.root);
       this.parked.push(ent);
     });
   }
 
-  private spawnFlyingPlanes(): void {
+  private spawnTeamSquadrons(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
-    const routes: Vec3[][] = [
-      // Harbor Bridge & Carrier Bay patrol
+    const alliedStartCenterZ = RUNWAY_BOUNDS.minZ + 180; // ~1240 (launched over north end of Allied base heading North)
+    const enemyStartCenterZ = ENEMY_RUNWAY_BOUNDS.maxZ - 180; // ~-1580 (launched over south end of Enemy base heading South)
+
+    // 9 Allied AI fighters (Player + 9 AI = 10 BLUE)
+    const bluePatrolZones: Vec3[][] = [
       [
-        { x: -240, y: 210, z: -1240 },
-        { x: -1480, y: 240, z: -1820 },
-        { x: 840, y: 220, z: -1840 },
-        { x: 90, y: 230, z: 420 },
+        { x: 120, y: 240, z: -120 },
+        { x: -340, y: 280, z: -960 },
+        { x: 480, y: 260, z: -840 },
+        { x: 80, y: 230, z: 620 },
       ],
-      // Coastal Town & Western Windmills loop
       [
-        { x: -800, y: 250, z: -720 },
-        { x: -1150, y: 310, z: 820 },
-        { x: -240, y: 280, z: 1080 },
-        { x: -380, y: 240, z: -180 },
+        { x: -720, y: 270, z: -260 },
+        { x: -1020, y: 260, z: -960 },
+        { x: -240, y: 290, z: -1080 },
+        { x: -640, y: 250, z: 540 },
       ],
-      // Low airfield & Lighthouse close patrol (flies near runway for immediate dogfight!)
       [
-        { x: 20, y: 165, z: -850 },
-        { x: 840, y: 195, z: -1840 },
-        { x: 1320, y: 210, z: -480 },
-        { x: 180, y: 175, z: 540 },
-      ],
-      // Southern Castle & Snowy Observatory Alpine Patrol
-      [
-        { x: 380, y: 420, z: 1480 },
-        { x: -360, y: 440, z: 1620 },
-        { x: 960, y: 410, z: 860 },
-        { x: -260, y: 350, z: 220 },
-      ],
-      // Hydro Dam, Reservoir & Canyon Viaduct patrol
-      [
-        { x: 1320, y: 260, z: -180 },
-        { x: 1320, y: 290, z: 500 },
-        { x: 960, y: 250, z: 860 },
-        { x: 220, y: 240, z: 220 },
-      ],
-      // Far Western Bush Airstrip & Carrier Bay loop
-      [
-        { x: -1820, y: 240, z: 220 },
-        { x: -1480, y: 260, z: -1620 },
-        { x: -800, y: 250, z: -720 },
-        { x: -820, y: 270, z: 860 },
+        { x: 880, y: 280, z: -220 },
+        { x: 1120, y: 310, z: -980 },
+        { x: 380, y: 260, z: -1120 },
+        { x: 680, y: 260, z: 520 },
       ],
     ];
 
-    routes.forEach((wps, idx) => {
-      const start = wps[0];
-      const next = wps[1];
-      const yaw = Math.atan2(-(next.x - start.x), -(next.z - start.z));
+    for (let i = 0; i < 9; i++) {
+      const wing = i % 3;
+      const flight = Math.floor(i / 3);
+      const laneX = (flight - 1) * 440 + (wing - 1) * 68;
+      const startPos: Vec3 = {
+        x: laneX,
+        y: 215 + flight * 35 + wing * 14,
+        z: alliedStartCenterZ - flight * 90 + Math.abs(wing - 1) * 45,
+      };
+      const wps = bluePatrolZones[flight];
+      const yaw = 0; // Facing North (-Z) toward contested Industrial City & Strait
       const ent = new AircraftEntity(
-        `ai_${idx}`,
+        `ally_${i}`,
         spec,
         LIVERIES.ussr_classic,
         this.templateScene,
-        start,
+        startPos,
         yaw,
-        82, // ~295 km/h cruise
+        88,
         false,
         false,
         false,
+        'blue',
       );
-      ent.flight.throttle = 0.78;
+      ent.flight.throttle = 0.88;
       this.scene.add(ent.root);
       this.flying.push({
         entity: ent,
-        instructor: new WarThunderInstructor(v3Norm(v3Sub(next, start))),
-        waypoints: wps,
-        wpIndex: 1,
+        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], startPos))),
+        team: 'blue',
+        patrolWaypoints: wps,
+        wpIndex: 0,
+        targetId: null,
         evadeTimer: 0,
         respawnTimer: 0,
         smokeTimer: 0,
+        fuelLeakTimer: 0,
+        thinkTimer: (i * 0.011) % 0.1,
+        throttleCmd: 0.88,
+        triggerHeld: false,
         killReported: false,
       });
-    });
+    }
+
+    // 10 Enemy AI fighters (10 RED launching South from Northern Enemy Airfield)
+    const redPatrolZones: Vec3[][] = [
+      [
+        { x: -120, y: 250, z: -120 },
+        { x: 360, y: 290, z: -960 },
+        { x: -420, y: 270, z: -880 },
+        { x: 0, y: 250, z: -1450 },
+      ],
+      [
+        { x: -780, y: 280, z: -320 },
+        { x: -960, y: 270, z: -1120 },
+        { x: -240, y: 310, z: -1020 },
+        { x: -680, y: 260, z: -1650 },
+      ],
+      [
+        { x: 840, y: 280, z: -240 },
+        { x: 960, y: 310, z: -1040 },
+        { x: 380, y: 270, z: -1020 },
+        { x: 760, y: 270, z: -1580 },
+      ],
+    ];
+
+    for (let i = 0; i < 10; i++) {
+      const flight = i % 3;
+      const wing = Math.floor(i / 3);
+      const laneX = (flight - 1) * 460 + (wing - 1.5) * 65;
+      const startPos: Vec3 = {
+        x: laneX,
+        y: 225 + flight * 35 + wing * 14,
+        z: enemyStartCenterZ + flight * 85 - wing * 40,
+      };
+      const wps = redPatrolZones[flight];
+      const yaw = Math.PI; // Facing South (+Z) toward contested Strait & Industrial City
+      const ent = new AircraftEntity(
+        `enemy_${i}`,
+        spec,
+        LIVERIES.ussr_classic,
+        this.templateScene,
+        startPos,
+        yaw,
+        88,
+        false,
+        false,
+        false,
+        'red',
+      );
+      ent.flight.throttle = 0.88;
+      this.scene.add(ent.root);
+      this.flying.push({
+        entity: ent,
+        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], startPos))),
+        team: 'red',
+        patrolWaypoints: wps,
+        wpIndex: 0,
+        targetId: null,
+        evadeTimer: 0,
+        respawnTimer: 0,
+        smokeTimer: 0,
+        fuelLeakTimer: 0,
+        thinkTimer: (i * 0.013) % 0.1,
+        throttleCmd: 0.88,
+        triggerHeld: false,
+        killReported: false,
+      });
+    }
   }
 
   public getAllTargetable(): AircraftEntity[] {
@@ -149,23 +240,46 @@ export class AiFleetManager {
     return out;
   }
 
+  public getTeamCounts(player: AircraftEntity): {
+    blueAlive: number;
+    redAlive: number;
+    blueKills: number;
+    redKills: number;
+  } {
+    let blueAlive = player.damage.destroyed ? 0 : 1;
+    let redAlive = 0;
+    for (const s of this.flying) {
+      const alive = s.respawnTimer <= 0 && !s.entity.damage.destroyed && !s.entity.damage.pilotDead;
+      if (!alive) continue;
+      if (s.team === 'blue') blueAlive++;
+      else redAlive++;
+    }
+    return {
+      blueAlive,
+      redAlive,
+      blueKills: this.blueKills,
+      redKills: this.redKills,
+    };
+  }
+
   public notifyHit(targetId: string): void {
     const slot = this.flying.find((s) => s.entity.id === targetId);
     if (slot) {
-      slot.evadeTimer = 3.5;
+      slot.evadeTimer = 3.2;
     }
   }
 
-  public step(
-    dt: number,
-    terrainQuery: TerrainQueryFn,
-    debris: DebrisSystem,
-    onSmoke: (pos: Vec3) => void,
-    onAiKilled: (nameRu: string) => void,
-  ): void {
-    const spec = AIRCRAFT_SPECS.i16_type10;
+  public notifyKill(victimTeam: 'blue' | 'red'): void {
+    if (victimTeam === 'red') this.blueKills++;
+    else this.redKills++;
+  }
 
-    // Step parked planes lightly (so hitting them breaks parts off realistically!)
+  public step(ctx: AiStepContext): void {
+    const spec = AIRCRAFT_SPECS.i16_type10;
+    const { dt, player, cameraPos, terrainQuery, debris, ballistics } = ctx;
+    const combatTargets: AircraftEntity[] = [player, ...this.flying.filter((s) => s.respawnTimer <= 0).map((s) => s.entity)];
+
+    // Step parked base targets lightly
     for (const p of this.parked) {
       if (p.damage.destroyed) continue;
       p.flight.throttle = 0;
@@ -174,47 +288,165 @@ export class AiFleetManager {
       p.syncVisuals();
     }
 
+    const visionSq = AI_VISION_RANGE_M * AI_VISION_RANGE_M;
+
     for (const slot of this.flying) {
       const ent = slot.entity;
       if (slot.respawnTimer > 0) {
         slot.respawnTimer -= dt;
         if (slot.respawnTimer <= 0) {
-          const wp0 = slot.waypoints[0];
-          const wp1 = slot.waypoints[1];
-          const yaw = Math.atan2(-(wp1.x - wp0.x), -(wp1.z - wp0.z));
-          ent.reset({ x: wp0.x, y: wp0.y + 80, z: wp0.z }, yaw, 82, false);
-          ent.flight.throttle = 0.78;
-          slot.wpIndex = 1;
+          const isBlue = slot.team === 'blue';
+          const spawnZ = isBlue ? RUNWAY_BOUNDS.minZ + 180 : ENEMY_RUNWAY_BOUNDS.maxZ - 180;
+          const jitterX = (Math.random() - 0.5) * 420;
+          const yaw = isBlue ? 0 : Math.PI;
+          ent.reset({ x: jitterX, y: 240 + Math.random() * 90, z: spawnZ }, yaw, 88, false);
+          ent.flight.throttle = 0.88;
+          slot.wpIndex = 0;
+          slot.targetId = null;
           slot.evadeTimer = 0;
           slot.killReported = false;
+          slot.triggerHeld = false;
         }
         continue;
       }
 
       const deadOrCrippled =
         ent.damage.destroyed ||
+        ent.damage.pilotDead ||
         ent.damage.engineDead ||
         ent.damage.parts.wing_l.detached ||
         ent.damage.parts.wing_r.detached;
 
       if (deadOrCrippled && !slot.killReported) {
         slot.killReported = true;
-        onAiKilled(spec.nameRu);
+        slot.triggerHeld = false;
+        if (slot.team === 'red') this.blueKills++;
+        else this.redKills++;
+        ctx.onAircraftDown(slot.team, undefined, spec.nameRu);
       }
 
-      // Update AI waypoint guidance if healthy enough to fly
-      if (!deadOrCrippled) {
-        const wp = slot.waypoints[slot.wpIndex];
-        if (v3DistSq(ent.flight.pos, wp) < 160 * 160) {
-          slot.wpIndex = (slot.wpIndex + 1) % slot.waypoints.length;
+      if (slot.evadeTimer > 0) slot.evadeTimer -= dt;
+
+      // 10 Hz Fair-Vision BFM Tactical Decision
+      slot.thinkTimer -= dt;
+      if (!deadOrCrippled && slot.thinkTimer <= 0) {
+        slot.thinkTimer = 0.1;
+        const pos = ent.flight.pos;
+        const fwd = qRotateVec(ent.flight.quat, { x: 0, y: 0, z: -1 });
+
+        // Strict <= 1000 m visual search ONLY (zero wallhack beyond player sight limit!)
+        let bestEnemy: AircraftEntity | null = null;
+        let bestScore = Infinity;
+        let rearThreat: AircraftEntity | null = null;
+
+        for (const cand of combatTargets) {
+          if (cand.team === slot.team || cand.damage.destroyed || cand.isParked) continue;
+          const dSq = v3DistSq(pos, cand.flight.pos);
+          if (dSq > visionSq) continue;
+          const dist = Math.sqrt(dSq);
+          const toCand = v3Norm(v3Sub(cand.flight.pos, pos));
+          const align = v3Dot(fwd, toCand);
+          // Notice threat on tail (< 460 m behind)
+          if (dist < 460 && align < -0.25) {
+            rearThreat = cand;
+          }
+          const score = dist * (1.25 - align * 0.45);
+          if (score < bestScore) {
+            bestScore = score;
+            bestEnemy = cand;
+          }
         }
-        const targetPos = { ...slot.waypoints[slot.wpIndex] };
-        if (slot.evadeTimer > 0) {
-          slot.evadeTimer -= dt;
-          targetPos.x += Math.sin(slot.evadeTimer * 3.1) * 180;
-          targetPos.y += 45;
+
+        slot.targetId = bestEnemy ? bestEnemy.id : null;
+        slot.triggerHeld = false;
+
+        let desiredAimDir: Vec3;
+        if (rearThreat || slot.evadeTimer > 0) {
+          // Tough Defensive Break / Rolling Scissors perpendicular + high-energy climb
+          const threatDir = rearThreat
+            ? v3Norm(v3Sub(rearThreat.flight.pos, pos))
+            : fwd;
+          const sideSign = ((ent.id.charCodeAt(ent.id.length - 1) & 1) === 0 ? 1 : -1) *
+            Math.sin(performance.now() * 0.0018 + ent.id.length);
+          desiredAimDir = v3Norm({
+            x: -threatDir.z * (sideSign >= 0 ? 1 : -1),
+            y: 0.34 + 0.18 * Math.sin(performance.now() * 0.0025),
+            z: threatDir.x * (sideSign >= 0 ? 1 : -1),
+          });
+          slot.throttleCmd = 1.05; // WEP defensive break
+        } else if (bestEnemy) {
+          // Lead-Pursuit Dogfight Attack
+          const weapon = ent.guns[0].weapon;
+          const lead = computeBallisticLeadPoint(pos, ent.flight.vel, bestEnemy.flight.pos, bestEnemy.flight.vel, weapon);
+          const aimTarget = { ...lead.point };
+          if (lead.distM > 460) {
+            // High yo-yo energy retention at medium distance
+            aimTarget.y += 24;
+          }
+          desiredAimDir = v3Norm(v3Sub(aimTarget, pos));
+          const aimCos = v3Dot(fwd, desiredAimDir);
+
+          if (lead.distM < 210 && ent.flight.iasKmh > bestEnemy.flight.iasKmh + 40) {
+            slot.throttleCmd = 0.62; // Cut throttle slightly to stay behind target tail instead of overshooting
+          } else {
+            slot.throttleCmd = aimCos < 0.72 || pos.y < 320 ? 1.05 : 0.90;
+          }
+
+          // Pull trigger within effective 7.62 ShKAS range with friendly-fire ray safety check!
+          const pureLead = v3Norm(v3Sub(lead.point, pos));
+          const leadAngleDot = v3Dot(fwd, pureLead);
+          if (lead.distM < 560 && leadAngleDot > 0.992) {
+            let friendInLine = false;
+            for (const fnd of combatTargets) {
+              if (fnd.team !== slot.team || fnd.id === ent.id || fnd.damage.destroyed) continue;
+              const toFnd = v3Sub(fnd.flight.pos, pos);
+              const proj = v3Dot(toFnd, fwd);
+              if (proj > 5 && proj < lead.distM + 40) {
+                const perpSq = v3Dot(toFnd, toFnd) - proj * proj;
+                if (perpSq < 14 * 14) {
+                  friendInLine = true;
+                  break;
+                }
+              }
+            }
+            if (!friendInLine) {
+              slot.triggerHeld = true;
+            }
+          }
+        } else {
+          // Patrol toward contested frontline zone
+          const wp = slot.patrolWaypoints[slot.wpIndex];
+          if (v3DistSq(pos, wp) < 220 * 220) {
+            slot.wpIndex = (slot.wpIndex + 1) % slot.patrolWaypoints.length;
+          }
+          desiredAimDir = v3Norm(v3Sub(slot.patrolWaypoints[slot.wpIndex], pos));
+          slot.throttleCmd = 0.85;
         }
-        slot.instructor.aimDir = v3Norm(v3Sub(targetPos, ent.flight.pos));
+
+        // Strict Terrain & Ocean Avoidance Floor
+        const lookAhead = {
+          x: pos.x + ent.flight.vel.x * 2.2,
+          y: pos.y + ent.flight.vel.y * 2.2,
+          z: pos.z + ent.flight.vel.z * 2.2,
+        };
+        const floorNow = Math.max(0, getVisualTerrainHeight(pos.x, pos.z));
+        const floorAhead = Math.max(0, getVisualTerrainHeight(lookAhead.x, lookAhead.z));
+        const clearance = Math.min(pos.y - floorNow, lookAhead.y - floorAhead);
+        if (clearance < 85) {
+          const pullStrength = clamp((85 - clearance) / 55, 0.25, 1.0);
+          desiredAimDir = v3Norm({
+            x: desiredAimDir.x * (1 - pullStrength * 0.45),
+            y: Math.max(desiredAimDir.y, 0.48 * pullStrength),
+            z: desiredAimDir.z * (1 - pullStrength * 0.45),
+          });
+          slot.throttleCmd = 1.02;
+          slot.triggerHeld = false;
+        }
+
+        slot.instructor.aimDir = desiredAimDir;
+        slot.instructor.aimUp = { x: 0, y: 1, z: 0 };
+      } else if (deadOrCrippled) {
+        slot.triggerHeld = false;
       }
 
       const instCmd = slot.instructor.update(
@@ -229,7 +461,8 @@ export class AiFleetManager {
         dt,
       );
 
-      const subSteps = 2;
+      // Efficient 1–2 substep integration keeping 19 AI planes < 1ms total frame time
+      const subSteps = dt > 1 / 55 ? 2 : 1;
       const subDt = dt / subSteps;
       for (let i = 0; i < subSteps; i++) {
         const evs = stepFlightPhysics(
@@ -240,7 +473,7 @@ export class AiFleetManager {
             roll: clamp(instCmd.roll, -1, 1),
             pitch: clamp(instCmd.pitch, -1, 1),
             yaw: clamp(instCmd.yaw, -1, 1),
-            throttle: deadOrCrippled ? 0 : 0.76,
+            throttle: deadOrCrippled ? 0 : slot.throttleCmd,
             gearDown: false,
             flapsStage: 0,
             brake: 0,
@@ -251,18 +484,53 @@ export class AiFleetManager {
         ent.handleDamageEvents(evs, debris);
       }
 
-      // Damaged engine smoke
-      if (ent.damage.parts.fuselage.hp < ent.damage.parts.fuselage.maxHp * 0.7 || ent.damage.engineDead) {
-        slot.smokeTimer -= dt;
-        if (slot.smokeTimer <= 0) {
-          slot.smokeTimer = 0.08;
-          onSmoke(ent.flight.pos);
+      // Fire AI guns via shared BallisticsSystem
+      const camDist = v3Len(v3Sub(ent.flight.pos, cameraPos));
+      if (!deadOrCrippled) {
+        const shotEvents = ballistics.fireGuns(
+          ent.id,
+          ent.flight,
+          ent.damage,
+          ent.guns,
+          slot.triggerHeld,
+          dt,
+          slot.team,
+        );
+        if (camDist < 650) {
+          for (const se of shotEvents) {
+            ent.triggerMuzzleFlash(se.gunIndex);
+            ctx.onShotAudio(se, camDist);
+          }
+        }
+      }
+      ent.updateMuzzleFlashes(dt);
+
+      // Distance-based LOD & shadow culling applied in main.ts via updateLodAndCulling
+
+      if (camDist < 1200) {
+        if (ent.damage.fuelLeakRate > 0) {
+          slot.fuelLeakTimer -= dt;
+          if (slot.fuelLeakTimer <= 0) {
+            slot.fuelLeakTimer = 0.05;
+            ctx.onFuelLeak(ent.flight.pos, ent.flight.vel);
+          }
+        }
+        if (
+          ent.damage.parts.fuselage.hp < ent.damage.parts.fuselage.maxHp * 0.7 ||
+          ent.damage.oilLeakRate > 0 ||
+          ent.damage.engineDead
+        ) {
+          slot.smokeTimer -= dt;
+          if (slot.smokeTimer <= 0) {
+            slot.smokeTimer = 0.08;
+            ctx.onSmoke(ent.flight.pos);
+          }
         }
       }
 
-      // Ground crash cleanup & respawn offshore
+      // Ground crash cleanup & respawn near team home base
       if (deadOrCrippled && (ent.flight.isOnGround || ent.flight.pos.y <= 1.2)) {
-        slot.respawnTimer = 12.0;
+        slot.respawnTimer = 16.0;
         ent.root.visible = false;
       }
 

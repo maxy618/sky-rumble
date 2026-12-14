@@ -132,7 +132,8 @@ export class SoundEngine {
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 650;
+      filter.Q.value = 0.65;
+      filter.frequency.value = 2200;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
@@ -194,10 +195,10 @@ export class SoundEngine {
       if (!engineAlive) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
-        const rate = clamp(0.62 + rpm * 0.85, 0.58, 1.58);
-        this.engineSource.playbackRate.setTargetAtTime(rate, now, 0.06);
-        this.engineFilter.frequency.setTargetAtTime(420 + rpm * 2400, now, 0.06);
-        const targetGain = inFlight ? 0.24 + rpm * 0.24 : 0.14;
+        const rate = clamp(0.72 + rpm * 0.68, 0.68, 1.44);
+        this.engineSource.playbackRate.setTargetAtTime(rate, now, 0.08);
+        this.engineFilter.frequency.setTargetAtTime(1500 + rpm * 4200, now, 0.08);
+        const targetGain = inFlight ? 0.14 + rpm * 0.26 : 0.10;
         this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
       }
     }
@@ -210,9 +211,10 @@ export class SoundEngine {
 
   public playWeaponShot(weapon: WeaponSpec, pan: number, isPlayer: boolean, distanceM = 0): void {
     if (!this.ctx || !this.sfxGain || !this.unlocked || this.muted) return;
+    if (!isPlayer && distanceM > 480) return;
     const nowMs = performance.now();
-    // Rate-limit overlapping acoustic voices slightly so 4x1800 RPM stays crisp & punchy
-    const minIntervalMs = isPlayer ? 42 : 75;
+    // Rate-limit overlapping acoustic voices slightly so 10v10 battles stay crisp & punchy
+    const minIntervalMs = isPlayer ? 42 : 60;
     if (nowMs - this.lastShotSoundMs < minIntervalMs) return;
     this.lastShotSoundMs = nowMs;
 
@@ -220,7 +222,7 @@ export class SoundEngine {
     const buf = this.buffers.get(slot);
     if (!buf) return;
 
-    const distGain = isPlayer ? 0.42 : clamp(1 - distanceM / 950, 0, 1) * 0.28;
+    const distGain = isPlayer ? 0.42 : clamp(1 - distanceM / 480, 0, 1) * 0.22;
     if (distGain < 0.02) return;
 
     const src = this.ctx.createBufferSource();

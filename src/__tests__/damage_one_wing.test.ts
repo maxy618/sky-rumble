@@ -116,4 +116,25 @@ describe('One-Wing Structural Damage & Asymmetric Flight', () => {
     expect(evFatal[0].severity).toBe('fatal');
     expect(damage.destroyed).toBe(true);
   });
+
+  it('models War Thunder internal pilot KO, fuel tank leak, and engine oil leak', () => {
+    const flight = createFlightState('internals', { x: 0, y: 600, z: 0 }, 0, 88, false);
+    const damage = createDamageState(spec);
+
+    // Hit fuel_tank -> active fuel leak drains fuel rapidly
+    const evFuel = applyPartDamage('internals', spec, damage, 'fuel_tank', 28, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(damage.fuelLeakRate).toBeGreaterThan(3);
+    expect(evFuel[0].severity).toBe('critical');
+
+    // Hit engine -> active oil leak spikes oil temperature faster
+    const evEng = applyPartDamage('internals', spec, damage, 'engine', 45, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(damage.oilLeakRate).toBeGreaterThan(0.3);
+    expect(evEng[0].severity).toBe('critical');
+
+    // Hit pilot cleanly -> lethal PILOT KNOCKED OUT
+    const evPilot = applyPartDamage('internals', spec, damage, 'pilot', 40, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(damage.pilotDead).toBe(true);
+    expect(damage.destroyed).toBe(true);
+    expect(evPilot[0].severity).toBe('fatal');
+  });
 });

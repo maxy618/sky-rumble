@@ -7,7 +7,10 @@ export type PartId =
   | 'tail_v'
   | 'propeller'
   | 'gear_l'
-  | 'gear_r';
+  | 'gear_r'
+  | 'pilot'
+  | 'engine'
+  | 'fuel_tank';
 
 export interface GunMountSpec {
   readonly weaponId: string;
@@ -26,6 +29,7 @@ export interface PartSpec {
   readonly hitRadius: number;
   readonly visualNodeName: string;
   readonly parentPart?: PartId;
+  readonly internal?: boolean;
 }
 
 export interface AircraftSpec {
@@ -95,10 +99,10 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     clZeroAlpha: 0.16,
     clSlopePerRad: 4.85,
     clMaxClean: 1.42,
-    clMaxFlapsLanding: 1.92,
+    clMaxFlapsLanding: 1.94,
     cd0Clean: 0.0245,
     cdGear: 0.022,
-    cdFlapsMax: 0.036,
+    cdFlapsMax: 0.075,
     vneKmh: 700,
     maxGLimit: 10.5,
     minGLimit: -5.5,
@@ -194,6 +198,36 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
         hitRadius: 0.55,
         visualNodeName: 'gear_r',
         parentPart: 'wing_r',
+      },
+      pilot: {
+        id: 'pilot',
+        labelRu: 'Pilot',
+        maxHp: 30,
+        massKg: 0,
+        localPos: [0, 0.42, 0.35],
+        hitRadius: 0.48,
+        visualNodeName: 'pilot',
+        internal: true,
+      },
+      engine: {
+        id: 'engine',
+        labelRu: 'Engine',
+        maxHp: 85,
+        massKg: 0,
+        localPos: [0, 0.02, -1.45],
+        hitRadius: 0.68,
+        visualNodeName: 'fuselage',
+        internal: true,
+      },
+      fuel_tank: {
+        id: 'fuel_tank',
+        labelRu: 'Fuel Tank',
+        maxHp: 45,
+        massKg: 0,
+        localPos: [0, 0.06, -0.58],
+        hitRadius: 0.52,
+        visualNodeName: 'fuselage',
+        internal: true,
       },
     },
   },

@@ -12,6 +12,9 @@ export interface WeaponSpec {
   readonly muzzleVelocityMs: number;
   readonly projectileMassKg: number;
   readonly ballisticDrag: number;
+  readonly effectiveRangeM: number;
+  readonly maxRangeM: number;
+  readonly minDamageRatio: number;
   readonly damage: number;
   readonly tracerEvery: number;
   readonly tracerColor: number;
@@ -28,6 +31,9 @@ export const WEAPONS: Record<string, WeaponSpec> = {
     muzzleVelocityMs: 825,
     projectileMassKg: 0.0096,
     ballisticDrag: 0.00055,
+    effectiveRangeM: 500,
+    maxRangeM: 1650,
+    minDamageRatio: 0.14,
     damage: 6.5,
     tracerEvery: 3,
     tracerColor: 0xffdd55,
@@ -43,6 +49,9 @@ export const WEAPONS: Record<string, WeaponSpec> = {
     muzzleVelocityMs: 850,
     projectileMassKg: 0.048,
     ballisticDrag: 0.00042,
+    effectiveRangeM: 650,
+    maxRangeM: 2100,
+    minDamageRatio: 0.18,
     damage: 18,
     tracerEvery: 2,
     tracerColor: 0xff8833,
@@ -57,6 +66,9 @@ export const WEAPONS: Record<string, WeaponSpec> = {
     muzzleVelocityMs: 790,
     projectileMassKg: 0.096,
     ballisticDrag: 0.00038,
+    effectiveRangeM: 750,
+    maxRangeM: 2400,
+    minDamageRatio: 0.32,
     damage: 42,
     tracerEvery: 1,
     tracerColor: 0xff4422,

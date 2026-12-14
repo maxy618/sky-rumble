@@ -89,10 +89,12 @@ export class InputManager {
   }
 
   public syncCursorStyle(): void {
-    if (!this.isFlightActive || this.isTouchDevice() || this.altCursorMode) {
-      this.canvas.style.cursor = 'auto';
-    } else {
-      this.canvas.style.cursor = 'none';
+    const touch = this.isTouchDevice();
+    const hideCursor = this.isFlightActive && !touch && !this.altCursorMode;
+    this.canvas.style.cursor = hideCursor ? 'none' : 'auto';
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('flight-cursor-hidden', hideCursor);
+      document.body.classList.toggle('alt-cursor-active', this.isFlightActive && this.altCursorMode);
     }
   }
 
