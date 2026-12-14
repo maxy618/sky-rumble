@@ -119,6 +119,110 @@ export function getRunwayAsphaltTex(): THREE.CanvasTexture {
   });
 }
 
+export function getSkyscraperArtDecoTex(): THREE.CanvasTexture {
+  return makeCanvasTex('skyscraper_art_deco', 256, 2, 6, (ctx, s) => {
+    ctx.fillStyle = '#cbb693';
+    ctx.fillRect(0, 0, s, s);
+    const cols = 6;
+    const rows = 10;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const tone = 196 + ((r * 13 + c * 29) % 30);
+        ctx.fillStyle = `rgb(${tone}, ${tone - 22}, ${tone - 62})`;
+        ctx.fillRect(c * cw + 2, r * rh + 2, cw - 4, rh - 4);
+        // recessed dark window pane
+        ctx.fillStyle = 'rgba(38,44,54,0.85)';
+        ctx.fillRect(c * cw + cw * 0.28, r * rh + rh * 0.22, cw * 0.44, rh * 0.56);
+        // stone lintel highlight
+        ctx.fillStyle = 'rgba(255,244,214,0.5)';
+        ctx.fillRect(c * cw + 3, r * rh + 2, cw - 6, 3);
+      }
+      // spandrel band between floors
+      ctx.fillStyle = 'rgba(120,96,64,0.55)';
+      ctx.fillRect(0, (r + 1) * rh - 3, s, 3);
+    }
+    // vertical piers
+    ctx.fillStyle = 'rgba(146,118,78,0.6)';
+    for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 2, 0, 4, s);
+  });
+}
+
+export function getSkyscraperGlassTex(): THREE.CanvasTexture {
+  return makeCanvasTex('skyscraper_glass', 256, 3, 8, (ctx, s) => {
+    ctx.fillStyle = '#5d7d94';
+    ctx.fillRect(0, 0, s, s);
+    const cols = 8;
+    const rows = 12;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const v = (r * 7 + c * 11) % 5;
+        const tones = ['#7fa8c4', '#6d97b5', '#8db4cf', '#5f869f', '#749db8'];
+        ctx.fillStyle = tones[v];
+        ctx.fillRect(c * cw + 1, r * rh + 1, cw - 2, rh - 2);
+        ctx.fillStyle = 'rgba(230,244,255,0.35)';
+        ctx.fillRect(c * cw + 2, r * rh + 2, cw * 0.4, rh * 0.3);
+      }
+    }
+    ctx.fillStyle = 'rgba(30,42,54,0.8)';
+    for (let c = 0; c <= cols; c++) ctx.fillRect(c * cw - 1, 0, 2, s);
+    for (let r = 0; r <= rows; r++) ctx.fillRect(0, r * rh - 1, s, 2);
+  });
+}
+
+export function getUrbanFacadeTex(): THREE.CanvasTexture {
+  return makeCanvasTex('urban_facade', 256, 2, 2, (ctx, s) => {
+    ctx.fillStyle = '#d9c9a8';
+    ctx.fillRect(0, 0, s, s);
+    const cols = 5;
+    const rows = 4;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const tone = 205 + ((r * 17 + c * 23) % 26);
+        ctx.fillStyle = `rgb(${tone}, ${tone - 18}, ${tone - 52})`;
+        ctx.fillRect(c * cw + 3, r * rh + 3, cw - 6, rh - 6);
+        ctx.fillStyle = 'rgba(44,52,64,0.85)';
+        ctx.fillRect(c * cw + cw * 0.24, r * rh + rh * 0.2, cw * 0.52, rh * 0.6);
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.fillRect(c * cw + cw * 0.24, r * rh + rh * 0.2, cw * 0.52, 3);
+      }
+    }
+    // ground-floor arcade shadow band
+    ctx.fillStyle = 'rgba(70,58,40,0.5)';
+    ctx.fillRect(0, s - 14, s, 14);
+  });
+}
+
+export function getBuildingEmissiveTex(): THREE.CanvasTexture {
+  return makeCanvasTex('building_emissive', 256, 2, 6, (ctx, s) => {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, s, s);
+    let seed = 987654321;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    const cols = 6;
+    const rows = 10;
+    const cw = s / cols;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (rand() < 0.42) continue;
+        const warm = rand();
+        ctx.fillStyle =
+          warm < 0.75 ? 'rgba(255,196,110,0.95)' : warm < 0.9 ? 'rgba(255,224,160,0.95)' : 'rgba(190,220,255,0.9)';
+        ctx.fillRect(c * cw + cw * 0.28, r * rh + rh * 0.22, cw * 0.44, rh * 0.56);
+      }
+    }
+  });
+}
+
 /**
  * Clean 100% zero-skew symmetric gable roof centered at (x=0, y=0..ridgeHeight, z=-depth/2..+depth/2).
  */
@@ -462,23 +566,26 @@ export function buildCastleLandmark(
 
   colliders.addBox({
     id: 'southern_castle_outer',
-    minX: x - 26,
-    maxX: x + 26,
+    minX: x - 22.5,
+    maxX: x + 22.5,
     minY: y - 4,
-    maxY: y + 32,
-    minZ: z - 26,
-    maxZ: z + 26,
+    maxY: y + 16,
+    minZ: z - 22.5,
+    maxZ: z + 22.5,
     kind: 'building',
   });
   colliders.addBox({
     id: 'southern_castle_keep',
-    minX: x - 10,
-    maxX: x + 10,
+    minX: x - 9.5,
+    maxX: x + 9.5,
     minY: y + 10,
-    maxY: y + 46,
-    minZ: z - 10,
-    maxZ: z + 10,
+    maxY: y + 41,
+    minZ: z - 9.5,
+    maxZ: z + 9.5,
     kind: 'building',
+  });
+  corners.forEach(([tx, tz], ti) => {
+    colliders.addCylinder(`southern_castle_turret_${ti}`, x + tx, z + tz, 5.2, y - 2, y + 32, 'building');
   });
 
   return cg;
@@ -767,10 +874,11 @@ export function buildHydroDam(
   powerHouse.castShadow = true;
   dg.add(powerHouse);
 
-  // Elevated Mountain Reservoir Lake upstream behind the dam (y = 48m)
-  const lake = new THREE.Mesh(new THREE.PlaneGeometry(340, 480), lakeMat);
+  // Elevated Mountain Reservoir Lake cradled naturally inside canyon walls (y = 48m)
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(195, 24), lakeMat);
   lake.rotation.x = -Math.PI / 2;
-  lake.position.set(cx, 48, cz + 250);
+  lake.scale.set(0.62, 1.08, 1);
+  lake.position.set(cx, 48, cz + 230);
   lake.receiveShadow = true;
   dg.add(lake);
 
@@ -825,16 +933,7 @@ export function buildObservatory(
   domeGroup.add(scope);
   og.add(domeGroup);
 
-  colliders.addBox({
-    id: 'alpine_observatory',
-    minX: x - 19,
-    maxX: x + 19,
-    minY: y - 4,
-    maxY: y + 30,
-    minZ: z - 19,
-    maxZ: z + 19,
-    kind: 'building',
-  });
+  colliders.addCylinder('alpine_observatory', x, z, 15.6, y - 3, y + 29.5, 'building');
 
   return { group: og, dome: domeGroup };
 }
@@ -899,26 +998,29 @@ export function buildRefinery(
   depot.position.set(-10, 0, 42);
   rg.add(depot);
 
+  for (let t = 0; t < 4; t++) {
+    const tx = -54 + (t % 2) * 34;
+    const tz = -34 + Math.floor(t / 2) * 34;
+    colliders.addCylinder(`refinery_tank_${t}`, cx + tx, cz + tz, 12.0, y - 1, y + 15.5, 'building');
+  }
+  for (let s = 0; s < 2; s++) {
+    const sz = -26 + s * 38;
+    colliders.addCylinder(`refinery_sphere_${s}`, cx + 34, cz + sz, 10.0, y - 1, y + 24.0, 'building');
+  }
   colliders.addBox({
-    id: 'refinery_tanks',
-    minX: cx - 70,
-    maxX: cx + 50,
-    minY: y - 2,
-    maxY: y + 24,
-    minZ: cz - 50,
-    maxZ: cz + 56,
+    id: 'refinery_depot',
+    minX: cx - 23,
+    maxX: cx + 3,
+    minY: y - 1,
+    maxY: y + 14,
+    minZ: cz + 33,
+    maxZ: cz + 51,
     kind: 'building',
   });
-  colliders.addBox({
-    id: 'refinery_stacks',
-    minX: cx + 62,
-    maxX: cx + 74,
-    minY: y - 2,
-    maxY: y + 46,
-    minZ: cz - 24,
-    maxZ: cz + 22,
-    kind: 'building',
-  });
+  for (let c = 0; c < 2; c++) {
+    const sz = -18 + c * 32;
+    colliders.addCylinder(`refinery_stack_${c}`, cx + 68, cz + sz, 2.8, y - 1, y + 44.0, 'building');
+  }
 
   return rg;
 }
@@ -1107,16 +1209,7 @@ export function buildIndustrialCity(
       cyl.castShadow = true;
       ig.add(cyl);
     }
-    colliders.addBox({
-      id: `factory_stack_${idx}`,
-      minX: cx + sx - 4,
-      maxX: cx + sx + 4,
-      minY: y - 2,
-      maxY: y + 65,
-      minZ: cz + sz - 4,
-      maxZ: cz + sz + 4,
-      kind: 'building',
-    });
+    colliders.addCylinder(`factory_stack_${idx}`, cx + sx, cz + sz, 3.6, y - 2, y + 62, 'building');
   });
 
   // Twin Yellow Overhead Gantry Cranes over Steel Freight Yard (210, -70)
@@ -1158,16 +1251,8 @@ export function buildIndustrialCity(
   const wtRoof = new THREE.Mesh(new THREE.ConeGeometry(9.4, 5.5, 12), redMat);
   wtRoof.position.set(-210, 37.5, 180);
   ig.add(wtRoof);
-  colliders.addBox({
-    id: 'factory_water_tower',
-    minX: cx - 219,
-    maxX: cx - 201,
-    minY: y,
-    maxY: y + 40,
-    minZ: cz + 171,
-    maxZ: cz + 189,
-    kind: 'building',
-  });
+  colliders.addCylinder('factory_water_tower_stem', cx - 210, cz + 180, 6.5, y, y + 25, 'building');
+  colliders.addCylinder('factory_water_tower_tank', cx - 210, cz + 180, 8.6, y + 25, y + 39, 'building');
 
   // Brick Workers' Apartment Blocks framing west edge of Industrial District
   for (let b = 0; b < 4; b++) {

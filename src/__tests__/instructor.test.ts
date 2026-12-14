@@ -256,4 +256,51 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
     expect(zoomed.yawSignFlips).toBe(0);
     expect(zoomed.errDeg).toBeLessThan(0.3);
   });
+
+  it('banks toward mouse aim circle while holding W/S/Q/E, and holds wings level when centered', () => {
+    const damage = createDamageState(spec);
+
+    // Centered mouse + holding S -> near-zero roll
+    const fCenter = createFlightState('qwes_center', { x: 0, y: 600, z: 0 }, 0, 90, false);
+    const instCenter = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+    const outCenter = instCenter.update(fCenter, spec, damage, { roll: 0, pitch: 1, yaw: 0 }, 1 / 120);
+    expect(Math.abs(outCenter.roll)).toBeLessThan(0.05);
+
+    // Aim deflected right + holding S, W, Q, or E -> positive roll toward mouse aim
+    for (const axes of [
+      { roll: 0, pitch: 1, yaw: 0 },   // S
+      { roll: 0, pitch: -1, yaw: 0 },  // W
+      { roll: 0, pitch: 0, yaw: -1 },  // Q
+      { roll: 0, pitch: 0, yaw: 1 },   // E
+    ]) {
+      const f = createFlightState('qwes_right', { x: 0, y: 600, z: 0 }, 0, 90, false);
+      const inst = new WarThunderInstructor({ x: 0.707, y: 0, z: -0.707 });
+      const out = inst.update(f, spec, damage, axes, 1 / 120);
+      expect(out.roll).toBeGreaterThan(0.5);
+    }
+  });
+
+  it('sustains high-G pull smoothly without pitch-slap chatter and relaxes stick during G-LOC', () => {
+    const damage = createDamageState(spec);
+    const f = createFlightState('high_g', { x: 0, y: 900, z: 0 }, 0, 118, false);
+    const inst = new WarThunderInstructor({ x: 0, y: 0.9, z: -0.4 });
+    let cmdReversals = 0;
+    let prevCmd = 0;
+    for (let i = 0; i < 120 * 2.5; i++) {
+      const fwd = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+      f.vel = { x: fwd.x * 118, y: fwd.y * 118, z: fwd.z * 118 };
+      const out = inst.update(f, spec, damage, { roll: 0, pitch: 1, yaw: 0 }, 1 / 120);
+      stepFlightPhysics(f, spec, damage, { ...out, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 }, 1 / 120, openSky);
+      if (i > 15 && out.pitch < -0.05 && prevCmd > 0.2) cmdReversals++;
+      prevCmd = out.pitch;
+    }
+    expect(cmdReversals).toBe(0);
+
+    // G-LOC limp recovery commands
+    f.gLocActive = true;
+    f.angVel = { x: 0.4, y: 0.2, z: -0.3 };
+    const limp = inst.update(f, spec, damage, { roll: 1, pitch: 1, yaw: 1 }, 1 / 120);
+    expect(Math.abs(limp.pitch)).toBeLessThan(0.25);
+    expect(limp.yaw).toBe(0);
+  });
 });

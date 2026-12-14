@@ -43,9 +43,21 @@ export class VfxSystem {
       roughness: 0.92,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.48,
       depthWrite: false,
     });
+    puffMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <opaque_fragment>',
+        `
+        float vfxNearFade = smoothstep(5.5, 16.0, length(vViewPosition));
+        diffuseColor.a *= vfxNearFade;
+        if (diffuseColor.a < 0.02) discard;
+        #include <opaque_fragment>
+        `,
+      );
+    };
+    puffMat.customProgramCacheKey = () => 'vfx-puff-nearfade-v2';
     this.puffMesh = new THREE.InstancedMesh(puffGeo, puffMat, this.maxPuffs);
     this.puffMesh.frustumCulled = false;
     this.puffMesh.count = 0;
@@ -121,11 +133,11 @@ export class VfxSystem {
   public spawnEngineSmoke(pos: Vec3): void {
     this.spawnPuff(
       pos,
-      { x: (Math.random() - 0.5) * 2, y: 1.5, z: (Math.random() - 0.5) * 2 },
+      { x: (Math.random() - 0.5) * 1.8, y: 1.4, z: (Math.random() - 0.5) * 1.8 },
       0x40444a,
-      0.55,
-      2.6,
-      1.3,
+      0.42,
+      1.45,
+      1.15,
     );
   }
 
@@ -173,8 +185,8 @@ export class VfxSystem {
         pos,
         { x: (Math.random() - 0.5) * 9, y: 3 + Math.random() * 6, z: (Math.random() - 0.5) * 9 },
         0xfaf8f2,
-        2.6,
-        6.8,
+        2.2,
+        4.6,
         0.7,
       );
     }

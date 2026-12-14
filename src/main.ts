@@ -4,7 +4,8 @@ import { registerSW } from 'virtual:pwa-register';
 import { SoundEngine } from './audio/soundEngine';
 import { AIRCRAFT_SPECS, PartId } from './data/aircraft';
 import { LIVERIES } from './data/liveries';
-import { AircraftEntity, preloadI16Model } from './entities/aircraftEntity';
+import { DEFAULT_MISSION_ID, getMissionSpec } from './data/missions';
+import { AircraftEntity, preloadAircraftModel } from './entities/aircraftEntity';
 import { AiFleetManager } from './entities/aiPilot';
 import { InputManager } from './input/inputManager';
 import {
@@ -31,8 +32,10 @@ import { clamp, lerp, qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Scale, v3Sub 
 import { CAMERA_LABELS_RU, CameraMode, CameraRig } from './render/cameraRig';
 import { SceneManager } from './render/sceneManager';
 import { SkyAtmosphere } from './render/skyAtmosphere';
+import { updateGlobalLightingUniforms } from './render/toonPbrMaterial';
 import { VfxSystem } from './render/vfx';
 import { StylizedWater } from './render/water';
+import { VolumetricLightingSystem } from './render/volumetricLighting';
 import { WeatherSystem, computeTurbulenceVector } from './render/weather';
 import { HudView } from './ui/hud';
 import { MenusView } from './ui/menus';
@@ -40,11 +43,11 @@ import { MobileControls } from './ui/mobileControls';
 import { buildAirfield } from './world/airfield';
 import { ColliderWorld } from './world/colliderWorld';
 import {
-  RUNWAY_SURFACE_Y,
+  AIRFIELDS,
   buildIslandTerrainMesh,
   getVisualTerrainHeight,
   isOnAlliedRunway,
-  isOnApron,
+  isOnAlliedApron,
   queryTerrainForPhysics,
 } from './world/islandTerrain';
 import { buildLivingProps } from './world/livingProps';
@@ -67,6 +70,7 @@ async function bootstrap(): Promise<void> {
   sound.setVolumes(settings.sfxVolume, settings.musicVolume, settings.muted);
 
   const sky = new SkyAtmosphere(sceneMgr.scene);
+  const cloudMistEl = document.getElementById('cloud-mist');
   const weather = new WeatherSystem(sceneMgr.scene);
   weather.setMode(settings.weather);
   sky.setTimeMode(
@@ -84,24 +88,33 @@ async function bootstrap(): Promise<void> {
   buildIslandTerrainMesh(sceneMgr.scene);
   const airfieldRt = buildAirfield(sceneMgr.scene, colliders);
   const townRt = buildTownAndHarbor(sceneMgr.scene, colliders);
+  const volumetric = new VolumetricLightingSystem(
+    sceneMgr.scene,
+    townRt.streetLampPositions,
+    townRt.cityGlowCenters,
+  );
+  volumetric.setQuality(settings.quality);
+  sky.setQuality(settings.quality);
 
   const vfx = new VfxSystem(sceneMgr.scene);
   const debris = new DebrisSystem(sceneMgr.scene);
   const ballistics = new BallisticsSystem();
   const cameraRig = new CameraRig();
 
-  // Load Blender-crafted I-16 Type 10 model
+  // Load mission spec & aircraft model
+  const mission = getMissionSpec(DEFAULT_MISSION_ID)!;
   const spec = AIRCRAFT_SPECS.i16_type10;
-  const i16Template = await preloadI16Model(spec.modelPath);
+  const i16Template = await preloadAircraftModel(spec.modelPath);
 
-  const spawnPos = { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 2320 };
+  const playerAf = AIRFIELDS.find((a) => a.id === mission.playerAirfieldId) ?? AIRFIELDS[0];
+  const spawnPos = { x: playerAf.cx, y: playerAf.elevation + 0.175 + 1.16, z: playerAf.maxZ - 150 };
   const player = new AircraftEntity(
     'player',
     spec,
     LIVERIES.ussr_classic,
     i16Template,
     spawnPos,
-    0,
+    playerAf.spawnYaw,
     0,
     true,
     true,
@@ -111,9 +124,11 @@ async function bootstrap(): Promise<void> {
   sceneMgr.scene.add(player.root);
 
   const instructor = new WarThunderInstructor({ x: 0, y: 0.04, z: -1 });
-  const aiFleet = new AiFleetManager(sceneMgr.scene, i16Template);
+  const aiFleet = new AiFleetManager(sceneMgr.scene, i16Template, mission.winScore);
   const queryGroundHeight = (x: number, z: number): number => queryTerrainForPhysics(x, z).height;
   const shadowTargetTmp = new THREE.Vector3();
+  const planePosTmp = new THREE.Vector3();
+  let overviewCam: { x: number; y: number; z: number; noFog: boolean } | null = null;
 
   let mode: 'title' | 'flight' | 'paused' = 'title';
   let flapsStage: FlapsStage = 0;
@@ -121,6 +136,8 @@ async function bootstrap(): Promise<void> {
   let playerSmokeTimer = 0;
   let playerVaporTimer = 0;
   let playerFuelLeakTimer = 0;
+  let bellyScrapeVfxTimer = 0;
+  let bellyScrapeSfxTimer = 0;
   let runwayRepairTimer = 0;
   let respawnDelayTimer = 0;
   let smoothedFps = 60;
@@ -136,7 +153,6 @@ async function bootstrap(): Promise<void> {
     (pos, colorHex) => {
       vfx.spawnBalloonBurst(pos, colorHex);
       playerBalloons++;
-      hud?.showToast('Balloon burst!');
       sound.playWingRip();
     },
     (x, z) => vfx.spawnWaterSplash(x, z),
@@ -213,6 +229,7 @@ async function bootstrap(): Promise<void> {
     input.updateSettings(next);
     sceneMgr.setQuality(next.quality);
     sky.setQuality(next.quality);
+    volumetric.setQuality(next.quality);
     livingPropsRt.setQuality(next.quality);
     weather.setMode(next.weather);
     sky.setTimeMode(
@@ -237,14 +254,18 @@ async function bootstrap(): Promise<void> {
       input.throttle = 0.85;
       player.flight.throttle = 0.85;
     } else {
-      player.reset(spawnPos, 0, 0, true);
+      player.reset(spawnPos, playerAf.spawnYaw, 0, true);
       gearDown = true;
       flapsStage = 0;
       input.throttle = 0.0;
       player.flight.throttle = 0.0;
     }
+    input.resetBrakes();
+    bellyScrapeVfxTimer = 0;
+    bellyScrapeSfxTimer = 0;
     instructor.syncToNose(player.flight);
     cameraRig.resetToFlight(player.flight);
+    player.setCockpitView(mode !== 'title' && cameraRig.mode === 'hood');
     respawnDelayTimer = 0;
   };
 
@@ -385,6 +406,7 @@ async function bootstrap(): Promise<void> {
 
   applySettings(settings);
 
+  let lastHitToastTime = -1;
   const processDamageNotifications = (evs: DamageEvent[], isPlayerTarget: boolean) => {
     for (const ev of evs) {
       if (ev.reason !== 'overheat' && (ev.wasDetached || ev.severity !== 'hit' || Math.random() < 0.35)) {
@@ -396,17 +418,17 @@ async function bootstrap(): Promise<void> {
           sound.playKillConfirm();
           cameraRig.addShake(0.85);
           if (ev.partId === 'pilot') {
-            hud.showToast('PILOT KNOCKED OUT', 3.0);
+            hud.showToast('PILOT KNOCKED OUT', 3.0, 'danger');
           }
         } else if (ev.wasDetached) {
           sound.playWingRip();
           cameraRig.addShake(0.75);
-          hud.showToast(`Detached: ${spec.parts[ev.partId].labelRu}`);
+          hud.showToast(`Detached: ${spec.parts[ev.partId].labelRu}`, 2.6, 'danger');
         } else if (ev.severity === 'critical') {
           sound.playCriticalHit();
           cameraRig.addShake(0.38);
-          if (ev.partId === 'fuel_tank') hud.showToast('FUEL TANK LEAKING!', 2.4);
-          else if (ev.partId === 'engine') hud.showToast('ENGINE / OIL DAMAGED!', 2.4);
+          if (ev.partId === 'fuel_tank') hud.showToast('FUEL TANK LEAKING!', 2.4, 'danger');
+          else if (ev.partId === 'engine') hud.showToast('ENGINE / OIL DAMAGED!', 2.4, 'danger');
         } else if (ev.reason === 'ballistic') {
           sound.playHitConfirm();
           cameraRig.addShake(0.10);
@@ -416,13 +438,24 @@ async function bootstrap(): Promise<void> {
         if (ev.severity === 'fatal') {
           playerKills++;
           sound.playKillConfirm();
-          const note = ev.partId === 'pilot' ? 'PILOT KNOCKED OUT' : spec.nameRu;
-          hud.showToast(`AIRCRAFT DESTROYED · ${note}`, 3.2);
+          const note =
+            ev.partId === 'pilot'
+              ? 'PILOT KNOCKED OUT'
+              : ev.partId === 'wing_l' || ev.partId === 'wing_r'
+                ? 'WING SEVERED'
+                : ev.partId === 'tail_v' || ev.partId === 'tail_h_l' || ev.partId === 'tail_h_r'
+                  ? 'TAIL SEVERED'
+                  : spec.nameRu;
+          hud.showToast(`AIRCRAFT DESTROYED · ${note}`, 3.2, 'kill');
         } else if (ev.severity === 'critical') {
           sound.playCriticalHit();
-          hud.showToast(`CRITICAL HIT: ${spec.parts[ev.partId].labelRu}`, 2.4);
+          hud.showToast(`CRITICAL HIT: ${spec.parts[ev.partId].labelRu}`, 2.5, 'crit');
         } else {
           sound.playHitConfirm();
+          if (elapsedTime - lastHitToastTime >= 0.45) {
+            lastHitToastTime = elapsedTime;
+            hud.showToast('HIT', 1.0, 'hit');
+          }
         }
         if (ev.wasDetached && ev.severity !== 'fatal') {
           sound.playWingRip();
@@ -464,10 +497,17 @@ async function bootstrap(): Promise<void> {
       applySettings(settings);
       menus.syncSettings(settings);
     },
-    setCameraMode: (m: CameraMode) => {
-      cameraRig.mode = m;
+    setCameraMode: (m: CameraMode | 'cockpit') => {
+      cameraRig.mode = m === 'cockpit' ? 'hood' : m;
+      player.setCockpitView(mode !== 'title' && cameraRig.mode === 'hood');
     },
     getCameraDebug: () => cameraRig.getDebugState(),
+    setOverviewCamera: (x: number | null, y = 680, z = 0, noFog = false) => {
+      overviewCam = x === null ? null : { x, y, z, noFog };
+      if (!overviewCam) {
+        sceneMgr.camera.up.set(0, 1, 0);
+      }
+    },
     setScoresForTest: (blue: number, red: number) => {
       aiFleet.setScoresForTest(blue, red);
     },
@@ -521,6 +561,18 @@ async function bootstrap(): Promise<void> {
       flapsDamaged: player.flight.flapsDamaged,
       gearOverspeedWarn: player.flight.gearOverspeedWarn,
       flapsOverspeedWarn: player.flight.flapsOverspeedWarn,
+      flapsStress: Number(player.flight.flapsStress.toFixed(3)),
+      gearStress: Number(player.flight.gearStress.toFixed(3)),
+      gearLDetached: player.damage.parts.gear_l.detached,
+      gearRDetached: player.damage.parts.gear_r.detached,
+      gLoad: Number(player.flight.gLoad.toFixed(2)),
+      gBlackout: Number(player.flight.gBlackout.toFixed(3)),
+      gLocActive: player.flight.gLocActive,
+      bellyScraping: player.flight.bellyScraping,
+      brake: Number(player.flight.brake.toFixed(2)),
+      fuselageHp: Math.round(player.damage.parts.fuselage.hp),
+      fuselageMaxHp: player.damage.parts.fuselage.maxHp,
+      cloudImmersion: Number(sky.cloudImmersion.toFixed(3)),
       engineTempC: Math.round(player.flight.engineTempC),
       oilTempC: Math.round(player.flight.oilTempC),
       fuelSec: Math.round(player.flight.fuelSec),
@@ -568,7 +620,7 @@ async function bootstrap(): Promise<void> {
     elapsedTime += frameDt;
     smoothedFps = lerp(smoothedFps, 1 / frameDt, 0.08);
 
-    const actions = input.sample(frameDt);
+    const actions = input.sample(frameDt, mode === 'flight' && player.flight.isOnGround);
 
     if (mode === 'flight' && actions.pausePressed) {
       mode = 'paused';
@@ -580,6 +632,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (mode === 'title') {
+      player.setCockpitView(false);
       // Idling propeller on sunlit apron + background AI flights
       player.flight.rpm = 0.22;
       player.flight.propAngle = (player.flight.propAngle + 18 * frameDt) % (Math.PI * 2);
@@ -610,13 +663,17 @@ async function bootstrap(): Promise<void> {
       sound.updateFlightAudio(0.22, 0, true, false);
     } else if (mode === 'flight') {
       if (actions.toggleGearPressed) {
-        gearDown = !gearDown;
-        sound.playGearOrFlaps();
-        hud.showToast(gearDown ? 'Landing Gear: Down' : 'Landing Gear: Up', 1.6);
+        if (player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached) {
+          hud.showToast('Landing Gear Ripped · Return to Runway', 2.0, 'danger');
+        } else {
+          gearDown = !gearDown;
+          sound.playGearOrFlaps();
+          hud.showToast(gearDown ? 'Landing Gear: Down' : 'Landing Gear: Up', 1.6);
+        }
       }
       if (actions.cycleFlapsPressed) {
         if (player.flight.flapsDamaged) {
-          hud.showToast('Flaps Ripped · Return to Runway', 1.8);
+          hud.showToast('Flaps Ripped · Return to Runway', 1.8, 'danger');
         } else {
           flapsStage = ((flapsStage + 1) % 3) as FlapsStage;
           sound.playGearOrFlaps();
@@ -681,11 +738,18 @@ async function bootstrap(): Promise<void> {
           queryTerrainForPhysics,
           turbulence,
         );
+        if (player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached) {
+          gearDown = false;
+        }
+        const surfStress = Math.max(player.flight.flapsStress, player.flight.gearStress);
+        if (surfStress > 0.15) {
+          cameraRig.addShake(surfStress * 0.09);
+        }
         if (player.flight.flapsJustRipped) {
           flapsStage = 0;
           sound.playWingRip();
           cameraRig.addShake(0.45);
-          hud.showToast('Flaps Ripped by Airflow!');
+          hud.showToast('Flaps Ripped by Airflow!', 2.6, 'danger');
         }
         player.handleDamageEvents(pEvs, debris);
         processDamageNotifications(pEvs, true);
@@ -866,7 +930,7 @@ async function bootstrap(): Promise<void> {
         }
       }
 
-      // Runway dust / water splash for player
+      // Runway dust / water splash & War Thunder belly-landing sparks/rumble for player
       if (player.flight.isOnGround && player.flight.iasKmh > 35 && Math.random() < 0.35) {
         if (getVisualTerrainHeight(player.flight.pos.x, player.flight.pos.z) <= 0.2) {
           vfx.spawnWaterSplash(player.flight.pos.x, player.flight.pos.z);
@@ -876,6 +940,21 @@ async function bootstrap(): Promise<void> {
             y: player.flight.pos.y - 0.85,
             z: player.flight.pos.z + 1.0,
           });
+        }
+      }
+      if (player.flight.bellyScraping && player.flight.bellyScrapeIntensity > 0.05 && !player.damage.destroyed) {
+        cameraRig.addShake(player.flight.bellyScrapeIntensity * 0.14);
+        bellyScrapeVfxTimer -= frameDt;
+        if (bellyScrapeVfxTimer <= 0) {
+          bellyScrapeVfxTimer = 0.045;
+          const bellyPos = v3Add(player.flight.pos, qRotateVec(player.flight.quat, { x: 0, y: -0.74, z: -0.35 }));
+          vfx.spawnImpactSparks(bellyPos);
+          vfx.spawnRunwayDust(bellyPos);
+        }
+        bellyScrapeSfxTimer -= frameDt;
+        if (bellyScrapeSfxTimer <= 0) {
+          bellyScrapeSfxTimer = 0.28;
+          sound.playHitConfirm();
         }
       }
 
@@ -913,7 +992,7 @@ async function bootstrap(): Promise<void> {
       // Runway emergency repair & rearm when stopped on Allied runway!
       const onFriendlyBase =
         isOnAlliedRunway(player.flight.pos.x, player.flight.pos.z) ||
-        (isOnApron(player.flight.pos.x, player.flight.pos.z) && player.flight.pos.z > 0);
+        isOnAlliedApron(player.flight.pos.x, player.flight.pos.z);
       if (
         onFriendlyBase &&
         player.flight.isOnGround &&
@@ -921,6 +1000,9 @@ async function bootstrap(): Promise<void> {
         !player.damage.destroyed &&
         (player.damage.parts.wing_l.detached ||
           player.damage.parts.wing_r.detached ||
+          player.damage.parts.gear_l.detached ||
+          player.damage.parts.gear_r.detached ||
+          player.damage.parts.propeller.detached ||
           player.flight.flapsDamaged ||
           getTotalAmmo(player.guns) < 3100 ||
           player.flight.fuelSec < player.flight.maxFuelSec * 0.95 ||
@@ -933,6 +1015,13 @@ async function bootstrap(): Promise<void> {
         if (runwayRepairTimer > 2.0) {
           player.repairAndReload();
           player.flight.flapsDamaged = false;
+          gearDown = true;
+          player.flight.gearDown = true;
+          player.flight.gearPos = 1;
+          player.flight.pos.y = Math.max(
+            player.flight.pos.y,
+            getVisualTerrainHeight(player.flight.pos.x, player.flight.pos.z) + 1.48,
+          );
           sound.playReloadClick();
           runwayRepairTimer = 0;
           hud.showToast('Runway Repair & Rearm Complete!');
@@ -951,6 +1040,7 @@ async function bootstrap(): Promise<void> {
               ? 'Pilot Knocked Out · Returning to Allied Runway…'
               : 'Aircraft Destroyed · Returning to Allied Runway…',
             2.8,
+            'danger',
           );
         }
         respawnDelayTimer += frameDt;
@@ -960,6 +1050,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const interpAlpha = clamp(physAccum / fixedDt, 0, 1);
+      player.setCockpitView(cameraRig.mode === 'hood');
       player.updateMuzzleFlashes(frameDt);
       player.syncVisuals(interpAlpha);
       aiFleet.step({
@@ -1048,22 +1139,60 @@ async function bootstrap(): Promise<void> {
         interpAlpha,
         teamCounts,
       );
-      mobileControls.sync(input.isTouchDevice(), input.throttle, gearDown, flapsStage);
+      const gearBothRipped = player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached;
+      mobileControls.sync(input.isTouchDevice(), input.throttle, gearDown && !gearBothRipped, flapsStage);
     }
 
     // Always animate living world, weather, debris, clouds, water, shafts & shadows
     weather.update(frameDt, sceneMgr.camera.position);
     debris.update(frameDt, getVisualTerrainHeight, (x, z) => vfx.spawnWaterSplash(x, z), colliders);
     vfx.update(frameDt, ballistics.projectiles);
-    sky.update(frameDt, sceneMgr.camera.position, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
+    planePosTmp.set(player.flight.pos.x, player.flight.pos.y, player.flight.pos.z);
+    sky.update(
+      frameDt,
+      sceneMgr.camera.position,
+      sceneMgr.sunLight,
+      sceneMgr.hemiLight,
+      sceneMgr.scene,
+      weather.state,
+      planePosTmp,
+    );
+    updateGlobalLightingUniforms(
+      sky.currentTheme,
+      weather.state.overcast,
+      settings.quality === 'ultra',
+      weather.state.rainIntensity,
+    );
+    if (cloudMistEl) {
+      const imm = overviewCam ? 0 : sky.cloudImmersion;
+      cloudMistEl.style.opacity = imm > 0.01 ? String(Math.min(0.96, imm)) : '0';
+      cloudMistEl.classList.toggle('night', sky.currentTheme.nightFactor > 0.55);
+      if (imm > 0.01) {
+        const driftX = (Math.sin(elapsedTime * 1.4) * 14).toFixed(1);
+        const driftY = (Math.cos(elapsedTime * 1.1) * 10).toFixed(1);
+        cloudMistEl.style.backgroundPosition = `${driftX}px ${driftY}px`;
+      }
+    }
     water.update(frameDt, sky.currentTheme, sky.currentTheme.nightFactor, weather.state);
     airfieldRt.update(frameDt, sky.currentTheme.nightFactor);
     townRt.update(frameDt, sky.currentTheme.nightFactor);
     livingPropsRt.update(frameDt, sky.currentTheme.nightFactor);
-    shadowTargetTmp.set(player.flight.pos.x, 0, player.flight.pos.z);
+    volumetric.update(frameDt, sceneMgr.camera, sky.currentTheme, weather.state.overcast);
+    shadowTargetTmp.set(overviewCam ? overviewCam.x : player.flight.pos.x, 0, overviewCam ? overviewCam.z : player.flight.pos.z);
     sceneMgr.updateShadowCenter(shadowTargetTmp, frameDt);
     sceneMgr.updateAtmospherePostFx(sky.currentTheme, weather.state.overcast, weather.state.lightningFlash);
-    sceneMgr.render();
+    if (overviewCam) {
+      sceneMgr.camera.position.set(overviewCam.x, overviewCam.y, overviewCam.z);
+      sceneMgr.camera.up.set(0, 0, -1);
+      sceneMgr.camera.lookAt(overviewCam.x, 0, overviewCam.z);
+      sceneMgr.camera.updateMatrixWorld();
+      const prevFog = sceneMgr.scene.fog;
+      if (overviewCam.noFog) sceneMgr.scene.fog = null;
+      sceneMgr.render(water);
+      if (overviewCam.noFog) sceneMgr.scene.fog = prevFog;
+    } else {
+      sceneMgr.render(water);
+    }
   };
 
   requestAnimationFrame(tick);

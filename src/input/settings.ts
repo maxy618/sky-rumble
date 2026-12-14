@@ -1,6 +1,6 @@
 export type TimeOfDay = 'cycle' | 'dawn' | 'day' | 'sunset' | 'night';
 export type WeatherMode = 'auto' | 'clear' | 'cloudy' | 'rain' | 'storm';
-export type QualityPreset = 'low' | 'medium' | 'high';
+export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
 export type TouchMode = 'auto' | 'on' | 'off';
 
 export interface Keybinds {
@@ -123,9 +123,15 @@ export function loadSettings(): GameSettings {
       mergedKeybinds.respawn = 'KeyJ';
     }
 
+    const validQuality: QualityPreset =
+      parsed.quality === 'low' || parsed.quality === 'medium' || parsed.quality === 'high' || parsed.quality === 'ultra'
+        ? parsed.quality
+        : defaults.quality;
+
     return {
       ...defaults,
       ...parsed,
+      quality: validQuality,
       timeOfDay: tod,
       keybinds: mergedKeybinds,
     };

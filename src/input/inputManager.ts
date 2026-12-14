@@ -42,6 +42,8 @@ export class InputManager {
   public pointerLocked = false;
   public isFlightActive = false;
   public altCursorMode = false;
+  private wheelBrake = 0;
+  private lastOnGround = true;
 
   private aimDeltaX = 0;
   private aimDeltaY = 0;
@@ -139,6 +141,10 @@ export class InputManager {
 
   public queueCameraCycle(): void {
     this.cycleCameraQueued = true;
+  }
+
+  public resetBrakes(): void {
+    this.wheelBrake = 0;
   }
 
   public queueRespawn(): void {
@@ -279,7 +285,7 @@ export class InputManager {
       }
     });
 
-    // Crisp ~10% mouse wheel throttle control (0% -> 100% -> WEP)
+    // Crisp ~10% mouse wheel throttle control (0% -> 100% -> WEP), plus wheel brake past 0% on ground
     this.canvas.addEventListener(
       'wheel',
       (e) => {
@@ -287,21 +293,43 @@ export class InputManager {
         if (!this.isFlightActive) return;
         e.preventDefault();
         const dir = e.deltaY < 0 ? 1 : -1;
-        const nextPct = Math.round(this.throttle * 10) * 10 + dir * 10;
-        this.throttle = clamp(nextPct / 100, 0, 1.1);
+        if (dir < 0) {
+          if (this.throttle > 0.001) {
+            const nextPct = Math.round(this.throttle * 10) * 10 - 10;
+            this.throttle = clamp(nextPct / 100, 0, 1.1);
+          } else if (this.lastOnGround) {
+            this.wheelBrake = 1;
+          }
+        } else {
+          if (this.wheelBrake > 0) {
+            this.wheelBrake = 0;
+          } else {
+            const nextPct = Math.round(this.throttle * 10) * 10 + 10;
+            this.throttle = clamp(nextPct / 100, 0, 1.1);
+          }
+        }
       },
       { passive: false },
     );
   }
 
-  public sample(dt: number): InputActions {
+  public sample(dt: number, isOnGround = false): InputActions {
     const kb = this.settings.keybinds;
+    this.lastOnGround = isOnGround;
+    if (!isOnGround) {
+      this.wheelBrake = 0;
+    }
 
     if (this.keys.has(kb.throttleUp)) {
+      this.wheelBrake = 0;
       this.throttle = clamp(this.throttle + 0.55 * dt, 0, 1.1);
     }
+    let holdBrake = 0;
     if (this.keys.has(kb.throttleDown)) {
       this.throttle = clamp(this.throttle - 0.55 * dt, 0, 1.1);
+      if (isOnGround && this.throttle <= 0.001) {
+        holdBrake = 1;
+      }
     }
 
     const rollKey = (this.keys.has(kb.rollRight) ? 1 : 0) - (this.keys.has(kb.rollLeft) ? 1 : 0);
@@ -330,7 +358,7 @@ export class InputManager {
       cursorNdcY: this.cursorNdcY,
       hasCursorPos: this.hasCursorPos,
       altCursorMode: this.altCursorMode,
-      brake: this.keys.has(kb.brake) ? 1 : 0,
+      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake) : 0), 0, 1),
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,
       cycleCameraPressed: this.cycleCameraQueued,

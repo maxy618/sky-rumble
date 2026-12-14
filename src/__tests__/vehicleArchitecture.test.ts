@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { getAircraftSpec, getGroundVehicleSpec, getVehicleSpec, listVehiclesByClass } from '../data/vehicleRegistry';
+import { DEFAULT_MISSION_ID, getMissionSpec, listMissions } from '../data/missions';
 import {
   GroundVehicleEntity,
   createGroundVehicleState,
   stepGroundVehiclePhysics,
 } from '../entities/groundVehicleEntity';
 import {
+  AIRFIELDS,
   GROUND_CAPTURE_ZONES,
   GROUND_SPAWN_BASES,
+  WORLD_LANDMARKS,
   queryDrivableSurfaceHeight,
 } from '../world/islandTerrain';
 
@@ -55,5 +58,15 @@ describe('Extensible Vehicle Architecture & Combined-Arms Drivable Map', () => {
     expect(state.pos.z).toBeLessThan(-1290);
     expect(state.pos.y).toBeGreaterThan(10.0);
     expect(state.turretYawRelRad).toBeCloseTo(0.4, 1);
+  });
+
+  it('exposes mission registry and canonical WORLD_LANDMARKS with valid spawn airfields', () => {
+    const defMission = getMissionSpec(DEFAULT_MISSION_ID);
+    expect(defMission).toBeDefined();
+    expect(defMission!.winScore).toBe(20);
+    expect(listMissions().length).toBeGreaterThanOrEqual(2);
+    expect(AIRFIELDS.some((af) => af.id === defMission!.playerAirfieldId)).toBe(true);
+    expect(WORLD_LANDMARKS.grandSpire.x).toBe(-60);
+    expect(WORLD_LANDMARKS.lighthouse.x).toBe(3180);
   });
 });

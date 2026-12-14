@@ -42,29 +42,39 @@ function fbm(x: number, z: number): number {
   return v;
 }
 
-export const TERRAIN_SIZE = 8400;
-export const TERRAIN_SEGS = 152;
+export const TERRAIN_SIZE = 14400;
+export const TERRAIN_SEGS = 192;
 
 export const RUNWAY_SURFACE_Y = 10.175;
 export const APRON_SURFACE_Y = 10.15;
 
-// Allied Southern Airfield (Main Base — 1,400 m runway)
-export const RUNWAY_BOUNDS = {
-  minX: -28,
-  maxX: 28,
-  minZ: 1060,
-  maxZ: 2460,
-  elevation: 10.0,
-};
+export interface AirfieldSpec {
+  readonly id: string;
+  readonly cx: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly elevation: number;
+  /** Apron rectangle (east of runway when apronMinX > cx, west when apronMaxX < cx) */
+  readonly apronMinX: number;
+  readonly apronMaxX: number;
+  readonly apronMinZ: number;
+  readonly apronMaxZ: number;
+  readonly team: 'blue' | 'red';
+  /** Spawn heading: 0 = facing north (-Z), Math.PI = facing south (+Z) */
+  readonly spawnYaw: number;
+}
 
-// Enemy Northern Airfield (Opposing Frontline Base — 1,350 m runway)
-export const ENEMY_RUNWAY_BOUNDS = {
-  minX: -28,
-  maxX: 28,
-  minZ: -2750,
-  maxZ: -1400,
-  elevation: 10.0,
-};
+// Four airfields: two Allied (south + west forward), two Enemy (north + east forward)
+export const AIRFIELDS: readonly AirfieldSpec[] = [
+  { id: 'allied_main', cx: 0, minZ: 2150, maxZ: 3550, elevation: 10.0, apronMinX: 38, apronMaxX: 200, apronMinZ: 2550, apronMaxZ: 3150, team: 'blue', spawnYaw: 0 },
+  { id: 'allied_west', cx: -2650, minZ: 1050, maxZ: 2200, elevation: 12.0, apronMinX: -2612, apronMaxX: -2460, apronMinZ: 1380, apronMaxZ: 1870, team: 'blue', spawnYaw: 0 },
+  { id: 'enemy_main', cx: 0, minZ: -3650, maxZ: -2300, elevation: 10.0, apronMinX: 38, apronMaxX: 200, apronMinZ: -3275, apronMaxZ: -2675, team: 'red', spawnYaw: Math.PI },
+  { id: 'enemy_east', cx: 2550, minZ: -2550, maxZ: -1400, elevation: 12.0, apronMinX: 2360, apronMaxX: 2512, apronMinZ: -2220, apronMaxZ: -1730, team: 'red', spawnYaw: Math.PI },
+];
+
+// Backwards-compatible aliases for the two main bases (existing consumers/tests)
+export const RUNWAY_BOUNDS = { minX: -28, maxX: 28, minZ: 2150, maxZ: 3550, elevation: 10.0 };
+export const ENEMY_RUNWAY_BOUNDS = { minX: -28, maxX: 28, minZ: -3650, maxZ: -2300, elevation: 10.0 };
 
 export interface GroundCaptureZone {
   readonly id: 'A' | 'B' | 'C';
@@ -79,13 +89,40 @@ export interface GroundCaptureZone {
 export const GROUND_CAPTURE_ZONES: readonly GroundCaptureZone[] = [
   { id: 'A', label: 'A · Harbor Port', x: -1050, z: -220, radiusM: 85, elevationM: 14.0, accentHex: 0x3b9eff },
   { id: 'B', label: 'B · Factory Square', x: 140, z: -110, radiusM: 95, elevationM: 14.0, accentHex: 0xf4b41a },
-  { id: 'C', label: 'C · Eastern Crossroads', x: 780, z: 180, radiusM: 85, elevationM: 22.0, accentHex: 0x32c48d },
+  { id: 'C', label: 'C · Eastern Crossroads', x: 1120, z: 260, radiusM: 85, elevationM: 22.0, accentHex: 0x32c48d },
 ];
 
 export const GROUND_SPAWN_BASES = {
-  blue: { id: 'blue_motor_pool', label: 'Allied Motor Pool', team: 'blue' as const, x: -380, z: 1240, elevationM: 14.0 },
-  red: { id: 'red_armored_depot', label: 'Enemy Armored Depot', team: 'red' as const, x: 360, z: -1520, elevationM: 14.0 },
+  blue: { id: 'blue_motor_pool', label: 'Allied Motor Pool', team: 'blue' as const, x: -520, z: 1480, elevationM: 14.0 },
+  red: { id: 'red_armored_depot', label: 'Enemy Armored Depot', team: 'red' as const, x: 460, z: -1620, elevationM: 14.0 },
 };
+
+/**
+ * Single source of truth for canonical map landmark coordinates across cityBuilder,
+ * townAndHarbor, livingProps, volumetricLighting and automated tests.
+ */
+export const WORLD_LANDMARKS = {
+  downtown: { x: -40, z: -190 },
+  grandSpire: { x: -60, z: -180 },
+  industrial: { x: 140, z: -110 },
+  refinery: { x: 440, z: 140 },
+  harbor: { x: -1050, z: -220 },
+  northern: { x: -710, z: -1850 },
+  southHamlet: { x: -180, z: 1180 },
+  westValley: { x: -1820, z: 720 },
+  nwVillage: { x: -1250, z: -3100 },
+  eastBayVillage: { x: 2750, z: -400 },
+  crossroads: { x: 1120, z: 260 },
+  alpineChalets: { x: 1020, z: 1780 },
+  windmills: { x: -2300, z: 1500 },
+  castle: { x: 1480, z: 2380 },
+  observatory: { x: 920, z: 2860 },
+  lighthouse: { x: 3180, z: -1720 },
+  canyonViaduct: { x: 1650, z: -180 },
+  hydroDam: { x: 1650, z: 320 },
+  reservoir: { x: 1650, z: 510 },
+  carrier: { x: -2450, z: -1120 },
+} as const;
 
 export interface BridgeDeckSpec {
   readonly id: string;
@@ -101,6 +138,7 @@ export interface BridgeDeckSpec {
 export const BRIDGE_DECKS: readonly BridgeDeckSpec[] = [
   { id: 'harbor_bridge', cx: -240, cz: -1080, halfW: 11, halfLen: 180, deckY: 24.4, rampLen: 85, approachElevY: 12.0 },
   { id: 'rail_bridge', cx: 460, cz: -1080, halfW: 11, halfLen: 180, deckY: 20.4, rampLen: 85, approachElevY: 12.0 },
+  { id: 'west_bay_bridge', cx: -1120, cz: -1080, halfW: 11, halfLen: 180, deckY: 24.4, rampLen: 85, approachElevY: 12.0 },
 ];
 
 export interface TankRoadSegment {
@@ -115,57 +153,77 @@ export interface TankRoadSegment {
 }
 
 export const TANK_ROAD_SEGMENTS: readonly TankRoadSegment[] = [
-  // Main South-to-Center Combined-Arms Highway: Allied Motor Pool -> Factory Square (B)
-  { ax: -380, az: 1240, ay: 14.0, bx: -180, bz: 520, by: 16.0, halfWidth: 16, surface: 'asphalt' },
-  { ax: -180, az: 520, ay: 16.0, bx: 140, bz: -110, by: 14.0, halfWidth: 16, surface: 'asphalt' },
-  // Allied Airfield connector -> Highway
-  { ax: 0, az: 1020, ay: 10.5, bx: -180, bz: 520, by: 16.0, halfWidth: 13, surface: 'asphalt' },
-  // West Frontline Highway: Factory Square (B) -> Harbor Port (A) & Quay
+  // Allied Alpha (0,2150) -> South Suburbs (-180,1180) -> Downtown/Industrial (140,-110)
+  { ax: 0, az: 2150, ay: 10.5, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
+  { ax: -180, az: 1180, ay: 16.0, bx: 140, bz: -110, by: 14.0, halfWidth: 16, surface: 'asphalt' },
+  // Allied Motor Pool (-520,1480) -> Downtown
+  { ax: -520, az: 1480, ay: 14.0, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
+  // Downtown/Industrial (B) -> Harbor Port (A) & Quay
   { ax: 140, az: -110, ay: 14.0, bx: -520, bz: -165, by: 16.0, halfWidth: 15, surface: 'asphalt' },
   { ax: -520, az: -165, ay: 16.0, bx: -1050, bz: -220, by: 14.0, halfWidth: 15, surface: 'asphalt' },
   { ax: -1050, az: -220, ay: 14.0, bx: -1020, bz: -685, by: 5.8, halfWidth: 14, surface: 'asphalt' },
-  // East Frontline Road: Factory Square (B) -> Eastern Crossroads (C)
-  { ax: 140, az: -110, ay: 14.0, bx: 780, bz: 180, by: 22.0, halfWidth: 14, surface: 'dirt' },
-  { ax: 780, az: 180, ay: 22.0, bx: 1135, bz: -180, by: 66.0, halfWidth: 12, surface: 'dirt' },
-  // Strait West Crossing: A / B -> Harbor Bridge (-240) -> North Shore -> Northern Town & Enemy Depot
+  // East Frontline: Industrial (B) -> Crossroads (C) -> Canyon Viaduct rim
+  { ax: 140, az: -110, ay: 14.0, bx: 1120, bz: 260, by: 22.0, halfWidth: 14, surface: 'dirt' },
+  { ax: 1120, az: 260, ay: 22.0, bx: 1480, bz: -180, by: 66.0, halfWidth: 12, surface: 'dirt' },
+  // Strait crossings: Harbor Bridge (-240) -> Northern City -> Enemy Depot -> Enemy Alpha
   { ax: -520, az: -165, ay: 16.0, bx: -240, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
   { ax: -240, az: -1340, ay: 12.0, bx: -710, bz: -1850, by: 14.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: -710, az: -1850, ay: 14.0, bx: 360, bz: -1520, by: 14.0, halfWidth: 14, surface: 'asphalt' },
-  // Strait East Crossing: B / C -> Rail/Road Bridge (460) -> North Shore -> Enemy Depot
+  { ax: -710, az: -1850, ay: 14.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
+  { ax: 460, az: -1620, ay: 14.0, bx: 0, bz: -2300, by: 10.5, halfWidth: 14, surface: 'asphalt' },
+  // Strait east crossing: Rail Bridge (460) -> Enemy Depot
   { ax: 140, az: -110, ay: 14.0, bx: 460, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: 460, az: -1340, ay: 12.0, bx: 360, bz: -1520, by: 14.0, halfWidth: 15, surface: 'asphalt' },
-  // Scenic SW Agricultural & Windmill Ridge Dirt Roads (also connects to Motor Pool)
-  { ax: -380, az: 1240, ay: 14.0, bx: -820, bz: 880, by: 22.0, halfWidth: 12, surface: 'dirt' },
-  { ax: -820, az: 880, ay: 22.0, bx: -260, bz: 200, by: 15.0, halfWidth: 12, surface: 'dirt' },
-  { ax: -820, az: 880, ay: 22.0, bx: -1180, bz: 1280, by: 112.0, halfWidth: 11, surface: 'dirt' },
+  { ax: 460, az: -1340, ay: 12.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
+  // West Bay crossing: Harbor (A) -> West Bay Bridge (-1120) -> Northern City
+  { ax: -1050, az: -220, ay: 14.0, bx: -1120, bz: -820, by: 12.0, halfWidth: 14, surface: 'asphalt' },
+  { ax: -1120, az: -1340, ay: 12.0, bx: -710, bz: -1850, by: 14.0, halfWidth: 14, surface: 'asphalt' },
+  // Enemy Bravo (2550,-1400) -> Depot / Eastern farms
+  { ax: 2550, az: -1400, ay: 12.5, bx: 1200, bz: -1700, by: 16.0, halfWidth: 13, surface: 'asphalt' },
+  { ax: 1200, az: -1700, ay: 16.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 13, surface: 'asphalt' },
+  // Allied Bravo (-2650,1050) -> West Valley Hamlet (-1820,720) -> Harbor
+  { ax: -2650, az: 1050, ay: 12.5, bx: -1820, bz: 720, by: 16.0, halfWidth: 13, surface: 'asphalt' },
+  { ax: -1820, az: 720, ay: 16.0, bx: -1050, bz: -220, by: 14.0, halfWidth: 14, surface: 'asphalt' },
+  // SW Agricultural & Windmill Ridge dirt roads
+  { ax: -520, az: 1480, ay: 14.0, bx: -1500, bz: 1100, by: 22.0, halfWidth: 12, surface: 'dirt' },
+  { ax: -1500, az: 1100, ay: 22.0, bx: -260, bz: 200, by: 15.0, halfWidth: 12, surface: 'dirt' },
+  { ax: -1500, az: 1100, ay: 22.0, bx: -2300, bz: 1500, by: 112.0, halfWidth: 11, surface: 'dirt' },
+  // Alpine approach: Crossroads -> Castle saddle
+  { ax: 1120, az: 260, ay: 22.0, bx: 1020, bz: 1780, by: 108.0, halfWidth: 11, surface: 'dirt' },
 ];
 
+export function getAirfieldAt(x: number, z: number): AirfieldSpec | null {
+  for (const af of AIRFIELDS) {
+    if (x >= af.cx - 28 && x <= af.cx + 28 && z >= af.minZ && z <= af.maxZ) return af;
+  }
+  return null;
+}
+
 export function isOnAlliedRunway(x: number, z: number): boolean {
-  return (
-    x >= RUNWAY_BOUNDS.minX &&
-    x <= RUNWAY_BOUNDS.maxX &&
-    z >= RUNWAY_BOUNDS.minZ &&
-    z <= RUNWAY_BOUNDS.maxZ
+  return AIRFIELDS.some(
+    (af) => af.team === 'blue' && x >= af.cx - 28 && x <= af.cx + 28 && z >= af.minZ && z <= af.maxZ,
   );
 }
 
 export function isOnEnemyRunway(x: number, z: number): boolean {
-  return (
-    x >= ENEMY_RUNWAY_BOUNDS.minX &&
-    x <= ENEMY_RUNWAY_BOUNDS.maxX &&
-    z >= ENEMY_RUNWAY_BOUNDS.minZ &&
-    z <= ENEMY_RUNWAY_BOUNDS.maxZ
+  return AIRFIELDS.some(
+    (af) => af.team === 'red' && x >= af.cx - 28 && x <= af.cx + 28 && z >= af.minZ && z <= af.maxZ,
   );
 }
 
 export function isOnRunway(x: number, z: number): boolean {
-  return isOnAlliedRunway(x, z) || isOnEnemyRunway(x, z);
+  return getAirfieldAt(x, z) !== null;
 }
 
 export function isOnApron(x: number, z: number): boolean {
-  const onAlliedApron = x >= 38 && x <= 200 && z >= 1450 && z <= 2050;
-  const onEnemyApron = x >= 38 && x <= 200 && z >= -2350 && z <= -1750;
-  return onAlliedApron || onEnemyApron;
+  return AIRFIELDS.some(
+    (af) => x >= af.apronMinX && x <= af.apronMaxX && z >= af.apronMinZ && z <= af.apronMaxZ,
+  );
+}
+
+export function isOnAlliedApron(x: number, z: number): boolean {
+  return AIRFIELDS.some(
+    (af) =>
+      af.team === 'blue' && x >= af.apronMinX && x <= af.apronMaxX && z >= af.apronMinZ && z <= af.apronMaxZ,
+  );
 }
 
 function projectToSegment(
@@ -223,12 +281,23 @@ export function computeTankRoadMask(x: number, z: number): number {
  */
 export function getForestDensity(x: number, z: number): number {
   const zones: Array<{ cx: number; cz: number; sx: number; sz: number; strength: number }> = [
-    { cx: -920, cz: 540, sx: 440, sz: 340, strength: 1.0 },
-    { cx: 740, cz: 1320, sx: 460, sz: 290, strength: 1.0 },
-    { cx: 980, cz: 320, sx: 260, sz: 540, strength: 0.92 },
-    { cx: -460, cz: -380, sx: 180, sz: 200, strength: 0.72 },
-    { cx: -1160, cz: -2100, sx: 360, sz: 460, strength: 1.0 },
-    { cx: 560, cz: -2320, sx: 320, sz: 290, strength: 0.92 },
+    { cx: -1500, cz: 900, sx: 620, sz: 480, strength: 1.0 },
+    { cx: 1100, cz: 1900, sx: 640, sz: 420, strength: 1.0 },
+    { cx: 1500, cz: 420, sx: 380, sz: 760, strength: 0.92 },
+    { cx: -700, cz: -600, sx: 260, sz: 280, strength: 0.72 },
+    { cx: -1750, cz: -2450, sx: 580, sz: 680, strength: 1.0 },
+    { cx: -1100, cz: -3450, sx: 650, sz: 540, strength: 0.92 },
+    { cx: 950, cz: -3300, sx: 580, sz: 520, strength: 0.95 },
+    { cx: 1850, cz: -2850, sx: 540, sz: 480, strength: 0.88 },
+    { cx: -3050, cz: -350, sx: 580, sz: 620, strength: 0.92 },
+    { cx: -3050, cz: 2600, sx: 640, sz: 620, strength: 0.90 },
+    { cx: -1150, cz: 3150, sx: 780, sz: 620, strength: 0.92 },
+    { cx: 2850, cz: 900, sx: 640, sz: 680, strength: 0.92 },
+    { cx: 2600, cz: 2300, sx: 640, sz: 580, strength: 0.88 },
+    { cx: 2700, cz: -100, sx: 540, sz: 540, strength: 0.85 },
+    { cx: -1850, cz: -1750, sx: 560, sz: 520, strength: 0.86 },
+    { cx: -3050, cz: 950, sx: 520, sz: 640, strength: 0.86 },
+    { cx: 1750, cz: 1750, sx: 560, sz: 520, strength: 0.86 },
   ];
 
   let d = 0;
@@ -238,87 +307,108 @@ export function getForestDensity(x: number, z: number): number {
     if (patch > d) d = patch;
   }
 
-  if (Math.abs(x - 65) < 270 && ((z > 940 && z < 2580) || (z > -2880 && z < -1260))) return 0;
-  if (Math.abs(x - 140) < 440 && Math.abs(z + 130) < 420) return 0;
-  if (Math.abs(x + 1050) < 410 && Math.abs(z + 220) < 380) return 0;
-  if (Math.abs(x + 710) < 280 && Math.abs(z + 1850) < 330) return 0;
-  if (Math.hypot(x - 780, z - 180) < 175) return 0; // Zone C crossroads clearing
-  if (Math.hypot(x + 380, z - 1240) < 150) return 0; // Blue tank spawn clearing
-  if (Math.hypot(x - 360, z + 1520) < 150) return 0; // Red tank spawn clearing
+  for (const af of AIRFIELDS) {
+    const cz = (af.minZ + af.maxZ) / 2;
+    if (Math.abs(x - af.cx) < 320 && Math.abs(z - cz) < (af.maxZ - af.minZ) / 2 + 220) return 0;
+    if (Math.abs(x - (af.apronMinX + af.apronMaxX) / 2) < 240 && Math.abs(z - (af.apronMinZ + af.apronMaxZ) / 2) < 420) return 0;
+  }
+  if (Math.abs(x + 40) < 700 && Math.abs(z + 160) < 640) return 0; // Downtown + Industrial
+  if (Math.abs(x + 1050) < 470 && Math.abs(z + 220) < 430) return 0; // Harbor metropolis
+  if (Math.abs(x + 710) < 330 && Math.abs(z + 1850) < 380) return 0; // Northern city
+  if (Math.hypot(x + 180, z - 1180) < 330) return 0; // South suburbs / hamlet
+  if (Math.hypot(x - 1120, z - 260) < 200) return 0; // Zone C crossroads clearing
+  if (Math.hypot(x + 520, z - 1480) < 170) return 0; // Blue tank spawn clearing
+  if (Math.hypot(x - 460, z + 1620) < 170) return 0; // Red tank spawn clearing
   if (computeTankRoadMask(x, z) > 0.15) return 0;
 
   return d * (0.65 + 0.35 * fbm(x * 0.004 + 2.1, z * 0.004 + 5.7));
 }
 
 export function isAgriculturalZone(x: number, z: number): boolean {
-  const swFarm = x >= -1560 && x <= -420 && z >= 760 && z <= 1860;
-  const neFarm = x >= 440 && x <= 1180 && z >= -2440 && z <= -1660;
-  return swFarm || neFarm;
+  const swFarm = x >= -2400 && x <= -700 && z >= 700 && z <= 2100;
+  const neFarm = x >= 800 && x <= 2100 && z >= -2900 && z <= -1900;
+  const seFarm = x >= 900 && x <= 2300 && z >= 500 && z <= 1500;
+  const nwFarm = x >= -1600 && x <= -600 && z >= -3100 && z <= -2150;
+  const sFarm = x >= -1550 && x <= -450 && z >= 2250 && z <= 3450;
+  return swFarm || neFarm || seFarm || nwFarm || sFarm;
 }
 
 /**
- * Deterministic 8.4km x 8.4km Twin-Frontline Combined-Arms Archipelago heightfield
+ * Deterministic 14.4km x 14.4km Twin-Frontline Combined-Arms Archipelago heightfield
  * shared identically across flight physics, ground-vehicle roads, buildings, bridges & mesh.
+ * Layout: South Mainland (downtown/suburbs/rural) | Strait z=-1080 | North Mainland (city/farms).
  */
 export function getTerrainHeight(x: number, z: number): number {
-  const distSouth = Math.hypot(x * 0.64, (z - 780) * 0.68);
-  const southMask = 1 - smoothstep(1050, 2050, distSouth);
+  // South Mainland: broad ellipse x -3300..2600, z -900..3900
+  const distSouth = Math.hypot((x + 350) * 0.62, (z - 1500) * 0.66);
+  const southMask = 1 - smoothstep(1750, 2750, distSouth);
 
-  const distNorth = Math.hypot((x + 120) * 0.72, (z + 2140) * 0.90);
-  const northMask = (1 - smoothstep(820, 1420, distNorth)) * 0.96;
+  // North Mainland: x -2400..3200, z -4000..-1250
+  const distNorth = Math.hypot((x - 400) * 0.66, (z + 2625) * 0.78);
+  const northMask = (1 - smoothstep(1450, 2200, distNorth)) * 0.98;
 
-  const distLight = Math.hypot((x - 1720) * 1.15, (z + 1480) * 1.15);
-  const lightMask = (1 - smoothstep(125, 295, distLight)) * 0.98;
-  const neckDist = Math.hypot((x - 1510) * 0.72, (z + 1220) * 1.15);
-  const neckMask = (1 - smoothstep(160, 340, neckDist)) * 0.62;
+  // Lighthouse islet (3180,-1720) + neck
+  const distLight = Math.hypot((x - 3180) * 1.1, (z + 1720) * 1.1);
+  const lightMask = (1 - smoothstep(180, 420, distLight)) * 0.98;
+  const neckDist = Math.hypot((x - 2850) * 0.7, (z + 1650) * 1.1);
+  const neckMask = (1 - smoothstep(220, 460, neckDist)) * 0.62;
 
-  const distEast = Math.hypot((x - 1340) * 0.82, (z - 120) * 0.62);
-  const eastMask = (1 - smoothstep(540, 1080, distEast)) * 0.95;
+  // Eastern Canyon plateau
+  const distEast = Math.hypot((x - 1850) * 0.8, (z - 120) * 0.6);
+  const eastMask = (1 - smoothstep(750, 1450, distEast)) * 0.95;
 
-  const distWest = Math.hypot((x + 1260) * 0.78, (z - 380) * 0.56);
-  const westMask = (1 - smoothstep(560, 1180, distWest)) * 0.94;
+  // Western highlands / Allied Bravo plateau
+  const distWest = Math.hypot((x + 2300) * 0.74, (z - 500) * 0.54);
+  const westMask = (1 - smoothstep(850, 1600, distWest)) * 0.96;
 
   const baseHeight = Math.max(southMask, northMask, lightMask, neckMask, eastMask, westMask);
   if (baseHeight <= 0.01) return -5.5;
 
   const n = fbm(x * 0.0012 + 3.1, z * 0.0012 + 7.4);
-  let h = -4.2 + baseHeight * 26.0 + (n - 0.35) * 32.0 * smoothstep(0.25, 0.85, baseHeight);
+  const rollHills =
+    (fbm(x * 0.0028 + 5.2, z * 0.0028 + 1.9) - 0.45) * 16.0 +
+    (fbm(x * 0.0072 + 8.4, z * 0.0072 + 3.1) - 0.5) * 5.5;
+  let h =
+    -4.2 +
+    baseHeight * 26.0 +
+    (n - 0.35) * 32.0 * smoothstep(0.25, 0.85, baseHeight) +
+    rollHills * smoothstep(0.35, 0.9, baseHeight);
 
-  // Western Windmill Highlands (-1180, 1280)
-  h += (1 - smoothstep(120, 620, Math.hypot((x + 1180) * 0.85, (z - 1280) * 0.80))) * 108.0;
+  // Western Windmill Highlands (-2300, 1500)
+  h += (1 - smoothstep(150, 800, Math.hypot((x + 2300) * 0.85, (z - 1500) * 0.80))) * 108.0;
 
-  // Southeast Alpine Mountains: Castle (960, 1780), Observatory (440, 2120), Chalet Saddle (720, 1520)
-  h += (1 - smoothstep(60, 520, Math.hypot(x - 960, z - 1780))) * 144.0;
-  h += (1 - smoothstep(65, 580, Math.hypot(x - 440, z - 2120))) * 188.0;
-  h += (1 - smoothstep(70, 540, Math.hypot(x - 1350, z - 1720))) * 178.0;
+  // Southeast Alpine Mountains: Castle (1480, 2380), Observatory (920, 2860), Chalet Saddle (1020, 1780)
+  h += (1 - smoothstep(70, 640, Math.hypot(x - 1480, z - 2380))) * 144.0;
+  h += (1 - smoothstep(75, 700, Math.hypot(x - 920, z - 2860))) * 188.0;
+  h += (1 - smoothstep(80, 660, Math.hypot(x - 1950, z - 2300))) * 178.0;
 
-  // Northwest Enemy Forest Ridge (-1180, -2120)
-  h += (1 - smoothstep(90, 520, Math.hypot(x + 1180, z + 2120))) * 88.0;
+  // Northwest Enemy Forest Ridge (-1750, -2450)
+  h += (1 - smoothstep(110, 640, Math.hypot(x + 1750, z + 2450))) * 88.0;
 
-  // Eastern Canyon Twin Walls & Reservoir Basin
-  const canyonWestWall = 1 - smoothstep(75, 420, Math.hypot((x - 1090) * 1.15, (z - 140) * 0.58));
-  const canyonEastWall = 1 - smoothstep(75, 420, Math.hypot((x - 1560) * 1.15, (z - 140) * 0.58));
+  // Eastern Canyon Twin Walls & Reservoir Basin (channel x=1650)
+  const canyonWestWall = 1 - smoothstep(85, 500, Math.hypot((x - 1480) * 1.15, (z - 140) * 0.58));
+  const canyonEastWall = 1 - smoothstep(85, 500, Math.hypot((x - 1820) * 1.15, (z - 140) * 0.58));
   h += Math.max(canyonWestWall, canyonEastWall) * 92.0;
 
-  const chanX = Math.abs(x - 1320);
+  const chanX = Math.abs(x - 1650);
   const chanZ = (1 - smoothstep(235, 300, z)) * smoothstep(-920, -640, z);
-  const channelCarve = (1 - smoothstep(75, 170, chanX)) * chanZ;
+  const channelCarve = (1 - smoothstep(80, 180, chanX)) * chanZ;
   h = h * (1 - channelCarve) + -6.0 * channelCarve;
 
-  const resDx = Math.max(0, Math.abs(x - 1320) - 90);
-  const resDz = Math.max(0, Math.abs(z - 510) - 215);
-  const resBed = 1 - smoothstep(0, 75, Math.hypot(resDx, resDz));
+  const resDx = Math.max(0, Math.abs(x - 1650) - 135);
+  const resDz = Math.max(0, Math.abs(z - 580) - 275);
+  const resBed = 1 - smoothstep(0, 95, Math.hypot(resDx, resDz));
   h = h * (1 - resBed) + 30.0 * resBed;
 
-  // Northern Strait (z = -1080)
-  const straitSpanX = 1 - smoothstep(1050, 1620, Math.abs(x + 150));
+  // Northern Strait (z = -1080): spans the full gap between both mainlands
+  const straitSpanX = 1 - smoothstep(2600, 3400, Math.abs(x - 200));
   const straitCarve = (1 - smoothstep(115, 185, Math.abs(z + 1080))) * straitSpanX;
   h = h * (1 - straitCarve) + -6.0 * straitCarve;
 
-  // Harbor Cove & Offshore Carrier Bay
-  const bayCarve = 1 - smoothstep(125, 240, Math.hypot((x + 1020) * 0.72, z + 860));
+  // Harbor Cove & Offshore Carrier Bay (wider soft curve prevents spiky shoreline triangles)
+  const bayCarve = 1 - smoothstep(180, 380, Math.hypot((x + 1020) * 0.65, z + 880));
   h = h * (1 - bayCarve) + -6.0 * bayCarve;
-  const carrierBay = 1 - smoothstep(220, 460, Math.hypot(x + 1820, z + 1120));
+  const carrierBay = 1 - smoothstep(260, 540, Math.hypot(x + 2450, z + 1120));
   h = h * (1 - carrierBay) + -6.0 * carrierBay;
 
   // Smoothly grade connected Tank Road Corridors BEFORE crisp plaza & bridge anchor stamps
@@ -329,65 +419,80 @@ export function getTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // Bridge Anchors at Strait (-240, -885/-1275) & (460, -885/-1275) -> y = 12.0m
-  const b1S = 1 - smoothstep(45, 110, Math.hypot(x + 240, z + 885));
-  const b1N = 1 - smoothstep(45, 110, Math.hypot(x + 240, z + 1275));
-  const b2S = 1 - smoothstep(45, 110, Math.hypot(x - 460, z + 885));
-  const b2N = 1 - smoothstep(45, 110, Math.hypot(x - 460, z + 1275));
-  const bridgeAnchors = Math.max(b1S, b1N, b2S, b2N);
+  // Bridge Anchors at Strait (-240 / 460 / -1120, -885/-1275) -> y = 12.0m
+  let bridgeAnchors = 0;
+  for (const br of BRIDGE_DECKS) {
+    const bS = 1 - smoothstep(45, 110, Math.hypot(x - br.cx, z + 885));
+    const bN = 1 - smoothstep(45, 110, Math.hypot(x - br.cx, z + 1275));
+    bridgeAnchors = Math.max(bridgeAnchors, bS, bN);
+  }
   h = h * (1 - bridgeAnchors) + 12.0 * bridgeAnchors;
 
-  // Western Harbor Quay (-1020, -710) & Northern Quay (-710, -1370)
-  const wQuay = 1 - smoothstep(0, 42, Math.hypot(Math.max(0, Math.abs(x + 1020) - 140), Math.max(0, Math.abs(z + 710) - 24)));
+  // Western Harbor Quay (-890, -710) & Northern Quay (-710, -1370)
+  const wQuay = 1 - smoothstep(0, 42, Math.hypot(Math.max(0, Math.abs(x + 890) - 165), Math.max(0, Math.abs(z + 710) - 24)));
   const nQuay = 1 - smoothstep(0, 42, Math.hypot(Math.max(0, Math.abs(x + 710) - 120), Math.max(0, Math.abs(z + 1370) - 24)));
   const qFlat = Math.max(wQuay, nQuay);
   h = h * (1 - qFlat) + 3.6 * qFlat;
 
-  // Eastern Canyon Stone Viaduct rims (1135, -180) and (1505, -180) at y = 66.0m
-  const vWest = 1 - smoothstep(48, 125, Math.hypot(x - 1135, z + 180));
-  const vEast = 1 - smoothstep(48, 125, Math.hypot(x - 1505, z + 180));
+  // Eastern Canyon Stone Viaduct rims (1480, -180) and (1820, -180) at y = 66.0m
+  const vWest = 1 - smoothstep(48, 125, Math.hypot(x - 1480, z + 180));
+  const vEast = 1 - smoothstep(48, 125, Math.hypot(x - 1820, z + 180));
   const vRims = Math.max(vWest, vEast);
   h = h * (1 - vRims) + 66.0 * vRims;
 
-  // Allied & Enemy Runways/Airfields -> y = 10.0m
-  const afSouthFlat = 1 - smoothstep(0, 175, Math.hypot(Math.max(0, Math.abs(x - 65) - 195), Math.max(0, Math.abs(z - 1760) - 775)));
-  const afNorthFlat = 1 - smoothstep(0, 175, Math.hypot(Math.max(0, Math.abs(x - 65) - 195), Math.max(0, Math.abs(z + 2075) - 755)));
-  const afFlat = Math.max(afSouthFlat, afNorthFlat);
-  h = h * (1 - afFlat) + RUNWAY_BOUNDS.elevation * afFlat;
+  // All four airfields -> per-airfield elevation (runway + apron + margin)
+  for (const af of AIRFIELDS) {
+    const cz = (af.minZ + af.maxZ) / 2;
+    const halfLen = (af.maxZ - af.minZ) / 2;
+    const apCx = (af.apronMinX + af.apronMaxX) / 2;
+    const apCz = (af.apronMinZ + af.apronMaxZ) / 2;
+    const apHx = (af.apronMaxX - af.apronMinX) / 2;
+    const apHz = (af.apronMaxZ - af.apronMinZ) / 2;
+    const dRun = Math.hypot(Math.max(0, Math.abs(x - af.cx) - 210), Math.max(0, Math.abs(z - cz) - halfLen));
+    const dApr = Math.hypot(Math.max(0, Math.abs(x - apCx) - apHx), Math.max(0, Math.abs(z - apCz) - apHz));
+    const afFlat = 1 - smoothstep(0, 175, Math.min(dRun, dApr));
+    h = h * (1 - afFlat) + af.elevation * afFlat;
+  }
 
-  // Combined-Arms Zone B (Industrial City) & Zone A (Harbor Town) & Northern Town -> y = 14.0m
-  const indFlat = 1 - smoothstep(0, 145, Math.hypot(Math.max(0, Math.abs(x - 140) - 380), Math.max(0, Math.abs(z + 110) - 380)));
+  // Downtown + Industrial core flat -> 14.0m (covers full -580..520 x -760..400 footprint)
+  const indFlat = 1 - smoothstep(0, 160, Math.hypot(Math.max(0, Math.abs(x + 20) - 580), Math.max(0, Math.abs(z + 180) - 580)));
   h = h * (1 - indFlat) + 14.0 * indFlat;
 
-  const wTownFlat = 1 - smoothstep(0, 130, Math.hypot(Math.max(0, Math.abs(x + 1050) - 320), Math.max(0, Math.abs(z + 220) - 290)));
+  // Harbor Metropolis -> 14.0m
+  const wTownFlat = 1 - smoothstep(0, 150, Math.hypot(Math.max(0, Math.abs(x + 1050) - 430), Math.max(0, Math.abs(z + 220) - 390)));
   h = h * (1 - wTownFlat) + 14.0 * wTownFlat;
 
-  const nTownFlat = 1 - smoothstep(0, 125, Math.hypot(Math.max(0, Math.abs(x + 710) - 200), Math.max(0, Math.abs(z + 1850) - 265)));
+  // Northern City -> 14.0m
+  const nTownFlat = 1 - smoothstep(0, 140, Math.hypot(Math.max(0, Math.abs(x + 710) - 280), Math.max(0, Math.abs(z + 1850) - 340)));
   h = h * (1 - nTownFlat) + 14.0 * nTownFlat;
 
+  // South Suburbs / Hamlet (-180,1180) gentle bench -> 16.0m
+  const subFlat = 1 - smoothstep(40, 180, Math.hypot(x + 180, z - 1180));
+  h = h * (1 - subFlat) + 16.0 * subFlat;
+
   // Ground Vehicle Battle Zones & Tank Spawns:
-  // Allied South Motor Pool (-380, 1240) -> 14.0m
-  const bluePoolFlat = 1 - smoothstep(55, 165, Math.hypot(x + 380, z - 1240));
+  // Allied South Motor Pool (-520, 1480) -> 14.0m
+  const bluePoolFlat = 1 - smoothstep(55, 165, Math.hypot(x + 520, z - 1480));
   h = h * (1 - bluePoolFlat) + GROUND_SPAWN_BASES.blue.elevationM * bluePoolFlat;
 
-  // Enemy North Armored Depot (360, -1520) -> 14.0m
-  const redDepotFlat = 1 - smoothstep(55, 165, Math.hypot(x - 360, z + 1520));
+  // Enemy North Armored Depot (460, -1620) -> 14.0m
+  const redDepotFlat = 1 - smoothstep(55, 165, Math.hypot(x - 460, z + 1620));
   h = h * (1 - redDepotFlat) + GROUND_SPAWN_BASES.red.elevationM * redDepotFlat;
 
-  // Capture Zone C Eastern Valley Crossroads (780, 180) -> 22.0m
-  const zoneCFlat = 1 - smoothstep(55, 155, Math.hypot(x - 780, z - 180));
+  // Capture Zone C Eastern Valley Crossroads (1120, 260) -> 22.0m
+  const zoneCFlat = 1 - smoothstep(55, 155, Math.hypot(x - 1120, z - 260));
   h = h * (1 - zoneCFlat) + 22.0 * zoneCFlat;
 
-  // Alpine Castle Summit (960, 1780) -> 162m, Observatory (440, 2120) -> 205m, Chalet Saddle (720, 1520) -> 108m
-  const csFlat = 1 - smoothstep(45, 130, Math.hypot(x - 960, z - 1780));
+  // Alpine Castle Summit (1480, 2380) -> 162m, Observatory (920, 2860) -> 205m, Chalet Saddle (1020, 1780) -> 108m
+  const csFlat = 1 - smoothstep(45, 130, Math.hypot(x - 1480, z - 2380));
   h = h * (1 - csFlat) + 162.0 * csFlat;
-  const obFlat = 1 - smoothstep(38, 120, Math.hypot(x - 440, z - 2120));
+  const obFlat = 1 - smoothstep(38, 120, Math.hypot(x - 920, z - 2860));
   h = h * (1 - obFlat) + 205.0 * obFlat;
-  const chFlat = 1 - smoothstep(55, 140, Math.hypot(x - 720, z - 1520));
+  const chFlat = 1 - smoothstep(55, 140, Math.hypot(x - 1020, z - 1780));
   h = h * (1 - chFlat) + 108.0 * chFlat;
 
-  // Cliffside Lighthouse Summit (1720, -1480) -> y = 28.0m
-  const lhDist = Math.hypot(x - 1720, z + 1480);
+  // Cliffside Lighthouse Summit (3180, -1720) -> y = 28.0m
+  const lhDist = Math.hypot(x - 3180, z + 1720);
   if (lhDist < 220) {
     const lhPeak = 1 - smoothstep(42, 135, lhDist);
     h = h * (1 - lhPeak) + 28.0 * lhPeak;
@@ -442,11 +547,14 @@ export function getVisualTerrainHeight(x: number, z: number): number {
 }
 
 export function queryTerrainForPhysics(x: number, z: number): { height: number; onRunway: boolean } {
-  if (isOnRunway(x, z)) {
-    return { height: RUNWAY_SURFACE_Y, onRunway: true };
+  const af = getAirfieldAt(x, z);
+  if (af) {
+    return { height: af.elevation + 0.175, onRunway: true };
   }
-  if (isOnApron(x, z)) {
-    return { height: APRON_SURFACE_Y, onRunway: true };
+  for (const a of AIRFIELDS) {
+    if (x >= a.apronMinX && x <= a.apronMaxX && z >= a.apronMinZ && z <= a.apronMaxZ) {
+      return { height: a.elevation + 0.15, onRunway: true };
+    }
   }
   return {
     height: Math.max(0, getVisualTerrainHeight(x, z)),
@@ -483,12 +591,15 @@ export function queryDrivableSurfaceHeight(x: number, z: number): DrivableSurfac
     }
   }
 
-  // 2. Airfield Runways & Aprons
-  if (isOnRunway(x, z)) {
-    return { height: RUNWAY_SURFACE_Y, normal: { x: 0, y: 1, z: 0 }, surface: 'runway', drivable: true };
+  // 2. Airfield Runways & Aprons (per-airfield elevation)
+  const afHere = getAirfieldAt(x, z);
+  if (afHere) {
+    return { height: afHere.elevation + 0.175, normal: { x: 0, y: 1, z: 0 }, surface: 'runway', drivable: true };
   }
-  if (isOnApron(x, z)) {
-    return { height: APRON_SURFACE_Y, normal: { x: 0, y: 1, z: 0 }, surface: 'runway', drivable: true };
+  for (const a of AIRFIELDS) {
+    if (x >= a.apronMinX && x <= a.apronMaxX && z >= a.apronMinZ && z <= a.apronMaxZ) {
+      return { height: a.elevation + 0.15, normal: { x: 0, y: 1, z: 0 }, surface: 'runway', drivable: true };
+    }
   }
 
   // 3. Harbor Quays (-1020, -715) and (-710, -1370)
@@ -539,7 +650,7 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
   const colors = new Float32Array(pos.count * 3);
   const col = new THREE.Color();
 
-  const sandCol = new THREE.Color(0xf0d298);
+  const downtownCol = new THREE.Color(0x7e8894);
   const grassCol = new THREE.Color(0x58b04b);
   const lushCol = new THREE.Color(0x3b8a3f);
   const forestFloorCol = new THREE.Color(0x2e6f38);
@@ -573,44 +684,68 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
       const hU = grid[Math.max(0, iz - 1) * stride + ix];
       const slope = Math.hypot((hR - hL) / (2 * step), (hD - hU) / (2 * step));
 
-      const onAlliedAf = Math.abs(x - 65) < 235 && Math.abs(z - 1760) < 810;
-      const onEnemyAf = Math.abs(x - 65) < 235 && Math.abs(z + 2075) < 790;
-      const onAirfield = onAlliedAf || onEnemyAf;
-      const onIndustrial = Math.abs(x - 140) < 395 && Math.abs(z + 110) < 395;
-      const onWTown = Math.abs(x + 1050) < 340 && Math.abs(z + 220) < 310;
-      const onNTown = Math.abs(x + 710) < 225 && Math.abs(z + 1850) < 285;
-      const onZoneC = Math.hypot(x - 780, z - 180) < 96;
-      const onMotorPool = Math.hypot(x + 380, z - 1240) < 105 || Math.hypot(x - 360, z + 1520) < 105;
-      const onLighthouseCliff = Math.hypot(x - 1720, z + 1480) < 250;
+      let onAirfield = false;
+      for (const af of AIRFIELDS) {
+        const cz = (af.minZ + af.maxZ) / 2;
+        const halfLen = (af.maxZ - af.minZ) / 2;
+        if (Math.abs(x - af.cx) < 235 && Math.abs(z - cz) < halfLen + 40) onAirfield = true;
+        if (x >= af.apronMinX - 20 && x <= af.apronMaxX + 20 && z >= af.apronMinZ - 20 && z <= af.apronMaxZ + 20) onAirfield = true;
+      }
 
-      if (y < 2.2) {
-        col.copy(sandCol);
-      } else if (y < 11.5 && onAirfield) {
+      // Organic noise-warped city & industrial ground footprints (zero hard rectangular stamps!)
+      const warpX = (fbm(x * 0.004 + 1.3, z * 0.004 + 4.7) - 0.5) * 145;
+      const warpZ = (fbm(x * 0.004 + 6.9, z * 0.004 + 2.1) - 0.5) * 145;
+      const indDist = Math.hypot((x + warpX * 0.7 - 165) / 560, (z + warpZ * 0.7 + 95) / 540);
+      const wTownDist = Math.hypot((x + warpX - -1050) / 480, (z + warpZ - -235) / 440);
+      const nTownDist = Math.hypot((x + warpX * 0.85 - -710) / 340, (z + warpZ * 0.85 - -1835) / 375);
+      const onIndustrialBlend = 1 - smoothstep(0.68, 1.05, indDist);
+      const onWTownBlend = 1 - smoothstep(0.65, 1.08, wTownDist);
+      const onNTownBlend = 1 - smoothstep(0.65, 1.06, nTownDist);
+      const onTownBlend = Math.max(onWTownBlend, onNTownBlend);
+      const onZoneC = Math.hypot(x - 1120, z - 260) < 110;
+      const onMotorPool = Math.hypot(x + 520, z - 1480) < 105 || Math.hypot(x - 460, z + 1620) < 105;
+      const onLighthouseCliff = Math.hypot(x - 3180, z + 1720) < 320;
+
+      if (y < 11.5 && onAirfield) {
         col.copy(apronCol);
-      } else if ((y < 15.8 && onIndustrial) || onMotorPool) {
-        col.copy(industrialPadCol);
-      } else if ((y < 15.8 && (onWTown || onNTown)) || onZoneC) {
-        col.copy(townPadCol);
       } else if (onLighthouseCliff) {
         col.copy(cliffRockCol).lerp(lushCol, (1 - smoothstep(0.14, 0.34, slope)) * 0.25);
       } else if (y < 64) {
         col.copy(grassCol).lerp(lushCol, smoothstep(4, 58, y));
 
         if (isAgriculturalZone(x, z) && slope < 0.26) {
-          const wave1 = fbm(x * 0.0022 + 1.1, z * 0.0022 + 3.4);
-          const wave2 = Math.sin((x * 0.75 + z * 0.65) * 0.0065) * 0.5 + 0.5;
-          const farmMix = smoothstep(0.28, 0.72, wave1 * 0.65 + wave2 * 0.35);
-          if (wave1 > 0.56) {
-            blendFarm.copy(wheat).lerp(soil, smoothstep(0.68, 0.85, wave1) * 0.55);
+          // Crisp patchwork agricultural plots oriented along rotated farm axes
+          const u = x * 0.8 + z * 0.6;
+          const v = -x * 0.6 + z * 0.8;
+          const cellCol = hash2(Math.floor(u / 170), Math.floor(v / 140));
+          const rowStripe = 0.5 + 0.5 * Math.sin(u * 0.085 + cellCol * 4.0);
+          if (cellCol > 0.62) {
+            blendFarm.copy(wheat).lerp(soil, rowStripe * 0.22);
+          } else if (cellCol > 0.32) {
+            blendFarm.copy(meadow).lerp(wheat, rowStripe * 0.3);
           } else {
-            blendFarm.copy(meadow);
+            blendFarm.copy(soil).lerp(lushCol, 0.25 + rowStripe * 0.25);
           }
-          col.lerp(blendFarm, farmMix * (1 - smoothstep(0.16, 0.26, slope)) * 0.62);
+          col.lerp(blendFarm, (1 - smoothstep(0.16, 0.26, slope)) * 0.78);
         }
 
         const forestD = getForestDensity(x, z);
         if (forestD > 0.15) {
           col.lerp(forestFloorCol, clamp01(forestD * 0.85));
+        }
+
+        // Downtown core reads as slate urban ground; industrial yards stay concrete-grey
+        const dtDist = Math.hypot((x + warpX * 0.5 - -40) / 620, (z + warpZ * 0.5 + 160) / 600);
+        const onDowntownBlend = 1 - smoothstep(0.62, 1.02, dtDist);
+        if (y < 30 && onDowntownBlend > 0.01) {
+          col.lerp(downtownCol, onDowntownBlend * 0.8);
+        }
+        // Smoothly blend lush parklands into warm urban cobble/industrial yards (never rigid squares!)
+        if (y < 28 && (onIndustrialBlend > 0.01 || onMotorPool)) {
+          col.lerp(industrialPadCol, onMotorPool ? 0.9 : onIndustrialBlend * 0.72);
+        }
+        if (y < 32 && (onTownBlend > 0.01 || onZoneC)) {
+          col.lerp(townPadCol, onZoneC ? 0.78 : onTownBlend * 0.66);
         }
 
         if (slope > 0.28) {
@@ -652,28 +787,106 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
   mat.onBeforeCompile = (shader, renderer) => {
     baseCompile(shader, renderer);
     shader.vertexShader =
-      `varying vec3 vTerrWPos;\n` +
+      `varying vec3 vTerrWPos;\nvarying vec3 vTerrNormal;\n` +
       shader.vertexShader.replace(
         '#include <worldpos_vertex>',
-        `#include <worldpos_vertex>\nvTerrWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+        `#include <worldpos_vertex>
+        vTerrWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vTerrNormal = normalize(mat3(modelMatrix) * objectNormal);`,
       );
     shader.fragmentShader =
-      `varying vec3 vTerrWPos;\n` +
+      `varying vec3 vTerrWPos;\nvarying vec3 vTerrNormal;
+      float tHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float tNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
+          mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float tFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 3; i++) {
+          v += a * tNoise(p);
+          p *= 2.07;
+          a *= 0.5;
+        }
+        return v;
+      }
+      float farmBox(vec2 p, vec2 c, vec2 h) {
+        vec2 d = abs(p - c) - h;
+        return max(d.x, d.y);
+      }\n` +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Multi-scale organic micro-detail (reads crisply both at 500m air altitude and 3m tank height!)
-        float m1 = sin(vTerrWPos.x * 0.26) * cos(vTerrWPos.z * 0.26);
-        float m2 = sin(vTerrWPos.x * 0.075 + vTerrWPos.z * 0.055) * cos(vTerrWPos.z * 0.08 - vTerrWPos.x * 0.04);
-        float grassFleck = clamp(0.5 + 0.32 * m1 + 0.18 * m2, 0.0, 1.0);
-        float lowMask = smoothstep(3.2, 8.0, vTerrWPos.y) * (1.0 - smoothstep(46.0, 68.0, vTerrWPos.y));
-        float cliffBand = smoothstep(46.0, 66.0, vTerrWPos.y) * (0.5 + 0.5 * sin(vTerrWPos.y * 0.72 + vTerrWPos.x * 0.04));
-        diffuseColor.rgb *= mix(1.0, 0.91 + 0.14 * grassFleck, lowMask);
-        diffuseColor.rgb *= mix(1.0, 0.88 + 0.18 * cliffBand, smoothstep(44.0, 64.0, vTerrWPos.y));
+        vec2 wp = vTerrWPos.xz;
+        float nFine = tFbm(wp * 0.055);
+        float nMed = tFbm(wp * 0.011 + vec2(4.2, 1.7));
+        float nDx = tNoise((wp + vec2(3.5, 0.0)) * 0.08) - tNoise((wp - vec2(3.5, 0.0)) * 0.08);
+        float nDz = tNoise((wp + vec2(0.0, 3.5)) * 0.08) - tNoise((wp - vec2(0.0, 3.5)) * 0.08);
+        float bump = dot(normalize(vec3(-nDx * 1.4, 1.0, -nDz * 1.4)), normalize(vec3(0.55, 0.78, 0.35)));
+        float upSlope = clamp(vTerrNormal.y, 0.0, 1.0);
+        float lowGrass = smoothstep(3.6, 7.5, vTerrWPos.y) * (1.0 - smoothstep(46.0, 70.0, vTerrWPos.y));
+        float isNaturalGreen = step(0.025, diffuseColor.g - diffuseColor.b);
+
+        // Organic noise-warped agricultural patchwork fields (zero rectangular GIS box edges!)
+        float dFarm = min(
+          min(farmBox(wp, vec2(-1550.0, 1400.0), vec2(850.0, 700.0)),
+              farmBox(wp, vec2(1450.0, -2400.0), vec2(650.0, 500.0))),
+          min(farmBox(wp, vec2(1600.0, 1000.0), vec2(700.0, 500.0)),
+              min(farmBox(wp, vec2(-1100.0, -2625.0), vec2(520.0, 480.0)),
+                  farmBox(wp, vec2(-1000.0, 2850.0), vec2(560.0, 600.0))))
+        );
+        float farmMask = (1.0 - smoothstep(-90.0, 110.0, dFarm + (nMed - 0.5) * 190.0)) *
+                         smoothstep(0.88, 0.96, upSlope) *
+                         smoothstep(4.0, 7.0, vTerrWPos.y) *
+                         (1.0 - smoothstep(42.0, 52.0, vTerrWPos.y)) *
+                         isNaturalGreen;
+        if (farmMask > 0.01) {
+          vec2 rotUv = vec2(wp.x * 0.8 + wp.y * 0.6, -wp.x * 0.6 + wp.y * 0.8);
+          vec2 plotSize = vec2(155.0, 125.0);
+          vec2 cellId = floor(rotUv / plotSize);
+          vec2 cellF = fract(rotUv / plotSize);
+          float cid = tHash(cellId);
+          float hedge = smoothstep(0.0, 0.045, cellF.x) * smoothstep(1.0, 0.955, cellF.x) *
+                        smoothstep(0.0, 0.045, cellF.y) * smoothstep(1.0, 0.955, cellF.y);
+          float furrow = 0.94 + 0.08 * sin(rotUv.x * 0.42 + cid * 6.0);
+          vec3 plotCol = diffuseColor.rgb;
+          if (cid > 0.66) plotCol = vec3(0.84, 0.72, 0.34) * furrow; // Golden wheat
+          else if (cid > 0.36) plotCol = vec3(0.46, 0.72, 0.31) * furrow; // Lush pasture
+          else plotCol = vec3(0.55, 0.42, 0.27) * furrow; // Rich tilled soil
+          plotCol = mix(vec3(0.20, 0.45, 0.22), plotCol, hedge);
+          diffuseColor.rgb = mix(diffuseColor.rgb, plotCol, 0.76 * farmMask);
+        }
+
+        // Non-plastic natural meadow variation + tactile micro-bump shading
+        vec3 meadowTint = mix(vec3(0.92, 0.96, 0.86), vec3(1.08, 1.03, 0.85), nMed);
+        diffuseColor.rgb *= mix(1.0, (0.86 + 0.24 * nFine) * meadowTint.r, lowGrass * isNaturalGreen * 0.65);
+        diffuseColor.rgb *= mix(0.90, 1.12, clamp(bump * 0.5 + 0.35, 0.0, 1.0));
+
+        // Crisp rock strata on steep cliffs + snow on alpine summits
+        float cliffMask = (1.0 - smoothstep(0.76, 0.91, upSlope)) * smoothstep(14.0, 28.0, vTerrWPos.y);
+        float strata = 0.84 + 0.24 * sin(vTerrWPos.y * 0.68 + nFine * 4.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.49, 0.44, 0.39) * strata, cliffMask * 0.85);
+        float snowMask = smoothstep(138.0, 162.0, vTerrWPos.y + nFine * 10.0) * smoothstep(0.65, 0.90, upSlope);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.98, 1.0), snowMask);
+
+        // Pixel-smooth wet/dry sandy beaches (zero 75m vertex sawtooth!)
+        float dryBeach = 1.0 - smoothstep(0.5, 4.0, vTerrWPos.y + (nFine - 0.5) * 1.1);
+        float wetSand = 1.0 - smoothstep(-0.4, 1.3, vTerrWPos.y);
+        vec3 sandTone = mix(vec3(0.93, 0.82, 0.58), vec3(0.68, 0.57, 0.39), wetSand) * (0.94 + 0.12 * nFine);
+        diffuseColor.rgb = mix(diffuseColor.rgb, sandTone, dryBeach * 0.95);
         `,
       );
   };
-  mat.customProgramCacheKey = () => 'toy-toon-terrain-micro-v3';
+  mat.customProgramCacheKey = () => 'toy-toon-terrain-micro-v6';
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

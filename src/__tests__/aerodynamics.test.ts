@@ -242,10 +242,14 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
     }
     expect(mtnDmg.destroyed).toBe(true);
 
-    // 3. Gear & Flaps overspeed structural rip
-    const overGear = createFlightState('gear_rip', { x: 0, y: 500, z: 0 }, 0, 102, true);
+    // 3. Gear & Flaps overspeed structural rip: sustained ~460 km/h IAS (velocity pinned
+    // each step to isolate the stress mechanic from drag decay) tears both off in seconds.
+    const overGear = createFlightState('gear_rip', { x: 0, y: 500, z: 0 }, 0, 128, true);
     const overGearDmg = createDamageState(spec);
-    for (let i = 0; i < 120 * 2.0; i++) {
+    for (let i = 0; i < 120 * 6.0; i++) {
+      const fwd = qRotateVec(overGear.quat, { x: 0, y: 0, z: -1 });
+      const spd = 460 / 3.6;
+      overGear.vel = { x: fwd.x * spd, y: fwd.y * spd, z: fwd.z * spd };
       stepFlightPhysics(
         overGear,
         spec,
@@ -254,9 +258,59 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
         1 / 120,
         openSky,
       );
+      if (overGearDmg.parts.gear_l.detached && overGear.flapsDamaged) break;
     }
     expect(overGearDmg.parts.gear_l.detached).toBe(true);
     expect(overGear.flapsDamaged).toBe(true);
+  });
+
+  it('loads flaps progressively: survives brief 300 km/h landing-flap overspeed, rips at extreme speed', () => {
+    // ~308 km/h (86 m/s) with Stage-2 flaps at low altitude: as flaps extend over ~1.6s,
+    // dynamic-pressure fatigue builds up over seconds but a brief excursion + retraction survives.
+    const mild = createFlightState('flap_mild', { x: 0, y: 60, z: 0 }, 0, 86, false);
+    const mildDmg = createDamageState(spec);
+    for (let i = 0; i < 120 * 2.2; i++) {
+      const thr = mild.iasKmh < 308 ? 1.0 : 0.35;
+      stepFlightPhysics(mild, spec, mildDmg, { roll: 0, pitch: 0, yaw: 0, throttle: thr, gearDown: false, flapsStage: 2, brake: 0 }, 1 / 120, openSky);
+    }
+    expect(mild.flapsDamaged).toBe(false);
+    expect(mild.flapsStress).toBeGreaterThan(0);
+    for (let i = 0; i < 120 * 2.0; i++) {
+      stepFlightPhysics(mild, spec, mildDmg, { roll: 0, pitch: 0, yaw: 0, throttle: 0.4, gearDown: true, flapsStage: 0, brake: 0 }, 1 / 120, openSky);
+    }
+    expect(mild.flapsStress).toBe(0);
+    expect(mild.flapsDamaged).toBe(false);
+
+    // Extreme overspeed (600 km/h, Stage-2 flaps): tears off in well under a second of load.
+    // Throttle pumped to hold speed against the huge flap drag at that velocity.
+    // Real-game scenario: player presses F (Stage-2 flaps) at ~600 km/h in level flight.
+    // Flaps take ~1s to travel out; the load then tears them off quickly at that speed.
+    const wild = createFlightState('flap_wild', { x: 0, y: 500, z: 0 }, 0, 167, true);
+    const wildDmg = createDamageState(spec);
+    for (let i = 0; i < 120 * 4; i++) {
+      stepFlightPhysics(wild, spec, wildDmg, { roll: 0, pitch: 0, yaw: 0, throttle: 1.0, gearDown: false, flapsStage: 2, brake: 0 }, 1 / 120, openSky);
+      if (wild.flapsDamaged) break;
+    }
+    // At 600 km/h the load tears the flaps off during the deployment itself (within the
+    // 4s window) — extreme overspeed must NOT be survivable, unlike the mild case above.
+    expect(wild.flapsDamaged).toBe(true);
+    // Sustained overspeed pins the load: hold ~430 km/h IAS by resetting velocity each
+    // step (isolates the stress mechanic from drag decay). Flaps must tear off within
+    // seconds of sustained load at that speed (limit 285 km/h).
+    const pinned = createFlightState('flap_pinned', { x: 0, y: 500, z: 0 }, 0, 111, true);
+    const pinnedDmg = createDamageState(spec);
+    pinned.flapsPos = 1;
+    let ripTime2 = -1;
+    for (let i = 0; i < 120 * 6; i++) {
+      const fwd = qRotateVec(pinned.quat, { x: 0, y: 0, z: -1 });
+      const spd = 430 / 3.6;
+      pinned.vel = { x: fwd.x * spd, y: fwd.y * spd, z: fwd.z * spd };
+      stepFlightPhysics(pinned, spec, pinnedDmg, { roll: 0, pitch: 0, yaw: 0, throttle: 0.6, gearDown: false, flapsStage: 2, brake: 0 }, 1 / 120, openSky);
+      if (pinned.flapsDamaged) { ripTime2 = i / 120; break; }
+    }
+    expect(pinned.flapsDamaged).toBe(true);
+    expect(ripTime2).toBeGreaterThan(0);
+    expect(ripTime2).toBeLessThan(6.0);
   });
 
   it('burns fuel, heats oil under WEP, and tumbles destroyed fuselage realistically on high-speed impact', () => {
@@ -322,5 +376,82 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
     expect(combat.gLoad).toBeGreaterThan(raised.gLoad);
     expect(landing.gLoad).toBeGreaterThan(combat.gLoad);
     expect(landing.iasKmh).toBeLessThan(raised.iasKmh); // Flaps clearly add aerodynamic drag
+  });
+
+  it('decelerates and scrapes fuselage non-lethally on smooth runway belly landing, syncs ripped gear, and triggers G-LOC', () => {
+    // 1. Controlled gear-up runway belly landing at ~165 km/h (46 m/s)
+    const belly = createFlightState('belly', { x: 0, y: RUNWAY_SURFACE_Y + 0.80, z: 0 }, 0, 46, false);
+    const bellyDmg = createDamageState(spec);
+    const initFuseHp = bellyDmg.parts.fuselage.hp;
+    let sawScrape = false;
+    for (let i = 0; i < 120 * 3.0; i++) {
+      stepFlightPhysics(
+        belly,
+        spec,
+        bellyDmg,
+        { roll: 0, pitch: 0.05, yaw: 0, throttle: 0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        runwayGround,
+      );
+      if (belly.bellyScraping) sawScrape = true;
+    }
+    const finalSpd = Math.hypot(belly.vel.x, belly.vel.z);
+    expect(sawScrape).toBe(true);
+    expect(finalSpd).toBeLessThan(26); // Decelerated > 20 m/s in 3s!
+    expect(bellyDmg.parts.fuselage.hp).toBeLessThan(initFuseHp);
+    expect(bellyDmg.destroyed).toBe(false);
+
+    // 2. Detached landing gear forces gearDown=false and gearPos=0
+    const noGear = createFlightState('nogear', { x: 0, y: 400, z: 0 }, 0, 50, true);
+    const noGearDmg = createDamageState(spec);
+    noGearDmg.parts.gear_l.detached = true;
+    noGearDmg.parts.gear_r.detached = true;
+    stepFlightPhysics(
+      noGear,
+      spec,
+      noGearDmg,
+      { roll: 0, pitch: 0, yaw: 0, throttle: 0.6, gearDown: true, flapsStage: 0, brake: 0 },
+      1 / 120,
+      openSky,
+    );
+    expect(noGear.gearPos).toBe(0);
+    expect(noGear.gearDown).toBe(false);
+
+    // 3. Cumulative G-LOC blackout triggers above 5.2G and recovers at 1G
+    const gloc = createFlightState('gloc', { x: 0, y: 1200, z: 0 }, 0, 145, false);
+    const glocDmg = createDamageState(spec);
+    for (let i = 0; i < 120 * 3.0; i++) {
+      const spd = Math.hypot(gloc.vel.x, gloc.vel.y, gloc.vel.z) || 145;
+      gloc.vel = {
+        x: (gloc.vel.x / spd) * 145,
+        y: (gloc.vel.y / spd) * 145,
+        z: (gloc.vel.z / spd) * 145,
+      };
+      stepFlightPhysics(
+        gloc,
+        spec,
+        glocDmg,
+        { roll: 0, pitch: 0.65, yaw: 0, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+      if (gloc.gLocActive) break;
+    }
+    expect(gloc.gLocActive).toBe(true);
+    expect(gloc.gBlackout).toBeGreaterThanOrEqual(0.95);
+
+    gloc.angVel = { x: 0, y: 0, z: 0 };
+    for (let i = 0; i < 120 * 3.0; i++) {
+      stepFlightPhysics(
+        gloc,
+        spec,
+        glocDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0.8, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(gloc.gLocActive).toBe(false);
+    expect(gloc.gBlackout).toBeLessThan(0.45);
   });
 });

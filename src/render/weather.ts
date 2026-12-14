@@ -10,7 +10,7 @@ export interface WeatherState {
   overcast: number;       // 0..1 cloud cover & sky dimming
   rainIntensity: number;  // 0..1 rain density
   waveChop: number;       // 1.0 calm .. 2.3 stormy waves
-  fogMultiplier: number;  // 1.0 .. 2.4
+  fogMultiplier: number;  // 1.0 (clear, ~10km+) .. 7.5 (storm, ~1.2km)
   turbulence: number;     // 0..0.75 wind gust intensity
   lightningFlash: number; // 0..1 momentary storm lightning brightness
 }
@@ -28,9 +28,9 @@ export const WEATHER_PRESETS: Record<
   { overcast: number; rainIntensity: number; waveChop: number; fogMultiplier: number; turbulence: number }
 > = {
   clear: { overcast: 0.0, rainIntensity: 0.0, waveChop: 1.0, fogMultiplier: 1.0, turbulence: 0.0 },
-  cloudy: { overcast: 0.56, rainIntensity: 0.0, waveChop: 1.32, fogMultiplier: 1.28, turbulence: 0.12 },
-  rain: { overcast: 0.84, rainIntensity: 0.65, waveChop: 1.72, fogMultiplier: 1.85, turbulence: 0.36 },
-  storm: { overcast: 1.0, rainIntensity: 1.0, waveChop: 2.30, fogMultiplier: 2.35, turbulence: 0.72 },
+  cloudy: { overcast: 0.56, rainIntensity: 0.0, waveChop: 1.32, fogMultiplier: 2.1, turbulence: 0.12 },
+  rain: { overcast: 0.84, rainIntensity: 0.65, waveChop: 1.72, fogMultiplier: 4.2, turbulence: 0.36 },
+  storm: { overcast: 1.0, rainIntensity: 1.0, waveChop: 2.30, fogMultiplier: 7.5, turbulence: 0.72 },
 };
 
 const AUTO_SEQUENCE: readonly WeatherCondition[] = ['clear', 'cloudy', 'rain', 'storm', 'cloudy'];

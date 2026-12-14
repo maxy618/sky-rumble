@@ -43,6 +43,8 @@ export class WarThunderInstructor {
   public aimUp: Vec3;
   private pitchTrimI = 0.02;
   private yawTrimI = 0;
+  private smoothPosLimScale = 1;
+  private smoothNegLimScale = 1;
 
   constructor(initialDir: Vec3 = { x: 0, y: 0, z: -1 }) {
     this.aimDir = v3Norm(initialDir);
@@ -77,6 +79,8 @@ export class WarThunderInstructor {
     }
     this.pitchTrimI = 0.02;
     this.yawTrimI = 0;
+    this.smoothPosLimScale = 1;
+    this.smoothNegLimScale = 1;
     this.reorthogonalizeUp();
   }
 
@@ -151,13 +155,17 @@ export class WarThunderInstructor {
           : -Math.max(0.5, Math.abs(pitchErr));
     }
 
-    // On ground: keep wings strictly level against tarmac, steer crisply toward mouse aim circle, rotate when pulled up
+    // On ground: keep wings strictly level against tarmac during roll-out, steer crisply toward
+    // mouse aim circle, rotate when pulled up, and flex ailerons with mouse while parked (< 20 km/h).
     if (state.isOnGround) {
       const upLocal = qInvRotateVec(state.quat, { x: 0, y: 1, z: 0 });
       const levelRollErr = Math.atan2(upLocal.x, Math.max(0.1, upLocal.y));
+      const parkedAileron = state.iasKmh < 20 ? clamp(targetLocal.x * 1.4, -0.6, 0.6) : 0;
       const rollGround = manualRollActive
         ? manual.roll
-        : clamp(levelRollErr * 2.4 + state.angVel.z * 0.45, -0.65, 0.65);
+        : state.iasKmh < 20
+          ? lerp(clamp(levelRollErr * 2.4 + state.angVel.z * 0.45, -0.65, 0.65), parkedAileron, 0.75)
+          : clamp(levelRollErr * 2.4 + state.angVel.z * 0.45, -0.65, 0.65);
       const yawGround = manualYawActive
         ? manual.yaw
         : clamp(yawErr * 2.4 + state.angVel.y * 0.75, -1.0, 1.0);
@@ -173,6 +181,18 @@ export class WarThunderInstructor {
       };
     }
 
+    if (state.gLocActive) {
+      this.pitchTrimI *= Math.exp(-3.5 * dt);
+      this.yawTrimI *= Math.exp(-3.5 * dt);
+      this.smoothPosLimScale = 1;
+      this.smoothNegLimScale = 1;
+      return {
+        roll: clamp(state.angVel.z * 0.25, -0.2, 0.2),
+        pitch: clamp(-state.angVel.x * 0.35, -0.2, 0.2),
+        yaw: 0,
+      };
+    }
+
     const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
 
     // 1. Roll Alignment First (zero deadzone bank-to-turn, holds plane locked during manual W/S/Q/E)
@@ -181,8 +201,18 @@ export class WarThunderInstructor {
     if (manualRollActive) {
       rollCmd = manual.roll;
     } else if (manualPitchActive || manualYawActive) {
-      // Lock roll wings-level in current bank plane so holding S pulls dead-straight loops!
-      rollCmd = clamp(state.angVel.z * 0.90, -0.75, 0.75);
+      // Smoothly blend wings-level lock (straight loops when mouse centered) with mouse-aim roll
+      // steering when Q/W/E/S is held and the aim circle is deflected laterally.
+      const lockRollCmd = clamp(state.angVel.z * 0.90, -0.75, 0.75);
+      const mouseSteerWeight = smoothstep(0.06, 0.24, Math.abs(targetLocal.x));
+      if (mouseSteerWeight > 0) {
+        const lateralAngle = Math.atan2(targetLocal.x, Math.max(0.20, Math.abs(targetLocal.z) + 0.10));
+        const desiredRollRate = clamp(-lateralAngle * 3.8, -3.2, 3.2);
+        const mouseRollCmd = clamp((state.angVel.z - desiredRollRate) * 0.62, -1, 1);
+        rollCmd = lerp(lockRollCmd, mouseRollCmd, mouseSteerWeight);
+      } else {
+        rollCmd = lockRollCmd;
+      }
     } else {
       const pureGentleDip =
         targetLocal.y < 0 &&
@@ -218,21 +248,27 @@ export class WarThunderInstructor {
       }
     }
 
-    // 2. AoA-Regulated Pitch-Rate Ceiling (zero porpoising + smooth steady elevator trim!)
+    // 2. Smooth Critically-Damped AoA & G-Load Pitch Ceiling (instant stick response + zero bang-bang chatter!)
+    const aoaPosRoom = effectiveStallDeg - 1.0 - state.aoaDeg;
+    const aoaNegRoom = effectiveStallDeg - 1.8 + state.aoaDeg;
+    const gPosRoom = spec.maxGLimit * 0.94 - state.gLoad;
+    const gNegRoom = Math.abs(spec.minGLimit) * 0.88 + state.gLoad;
+
+    const rawPosLim = Math.min(smoothstep(-0.6, 4.2, aoaPosRoom), smoothstep(-0.4, 2.0, gPosRoom));
+    const rawNegLim = Math.min(smoothstep(-0.6, 4.2, aoaNegRoom), smoothstep(-0.4, 1.8, gNegRoom));
+    this.smoothPosLimScale = lerp(this.smoothPosLimScale, rawPosLim, 1 - Math.exp(-12 * dt));
+    this.smoothNegLimScale = lerp(this.smoothNegLimScale, rawNegLim, 1 - Math.exp(-12 * dt));
+
+    const maxPosRate = 1.42 * this.smoothPosLimScale;
+    const maxNegRate = 1.28 * this.smoothNegLimScale;
+
     let pitchCmd: number;
     if (manualPitchActive) {
-      if (manual.pitch > 0) {
-        const maxManualPitchRate = clamp(((effectiveStallDeg - 1.2) - state.aoaDeg) * 0.20, 0.05, 1.45);
-        const gCapRate = clamp((spec.maxGLimit * 0.94 - state.gLoad) * 0.45, 0.05, 1.45);
-        const desRate = Math.min(manual.pitch * 1.45, maxManualPitchRate, gCapRate);
-        pitchCmd = clamp((desRate - state.angVel.x) * 1.55 + 0.16 * manual.pitch, -0.15, 1.0);
-      } else {
-        const minManualPitchRate = -clamp(((effectiveStallDeg - 2.0) + state.aoaDeg) * 0.20, 0.05, 1.35);
-        const gNegCapRate = -clamp((Math.abs(spec.minGLimit) * 0.90 + state.gLoad) * 0.45, 0.05, 1.35);
-        const desRate = Math.max(manual.pitch * 1.35, minManualPitchRate, gNegCapRate);
-        pitchCmd = clamp((desRate - state.angVel.x) * 1.55 + 0.16 * manual.pitch, -1.0, 0.15);
-      }
+      const desRate = manual.pitch >= 0 ? manual.pitch * maxPosRate : manual.pitch * maxNegRate;
       this.pitchTrimI *= Math.exp(-2.5 * dt);
+      pitchCmd = clamp((desRate - state.angVel.x) * 1.45 + 0.16 * manual.pitch, -1, 1);
+      if (manual.pitch > 0.1) pitchCmd = Math.max(0, pitchCmd);
+      else if (manual.pitch < -0.1) pitchCmd = Math.min(0, pitchCmd);
     } else {
       const rollAlign = lerp(
         1.0,
@@ -244,18 +280,9 @@ export class WarThunderInstructor {
       } else {
         this.pitchTrimI = clamp(this.pitchTrimI * Math.exp(-0.8 * dt), -0.40, 0.45);
       }
-
-      const aoaMarginPos = effectiveStallDeg - 2.2 - state.aoaDeg;
-      const aoaMarginNeg = effectiveStallDeg - 3.2 + state.aoaDeg;
-      const gMarginPos = spec.maxGLimit * 0.88 - state.gLoad;
-      const gMarginNeg = Math.abs(spec.minGLimit) * 0.82 + state.gLoad;
-
-      const maxPosRate = clamp(Math.min(aoaMarginPos * 0.19, gMarginPos * 0.42), -0.15, 1.35);
-      const maxNegRate = clamp(Math.min(aoaMarginNeg * 0.19, gMarginNeg * 0.42), -0.15, 1.25);
       const pitchGain = lerp(3.3, 5.4, smoothstep(0.20, 0.04, angleOff));
-      const unclampedRate = pitchErr * pitchGain * rollAlign;
-      const desiredPitchRate = clamp(unclampedRate, -maxNegRate, maxPosRate);
-      pitchCmd = clamp((desiredPitchRate - state.angVel.x) * 1.52 + this.pitchTrimI, -1, 1);
+      const desiredPitchRate = clamp(pitchErr * pitchGain * rollAlign, -maxNegRate, maxPosRate);
+      pitchCmd = clamp((desiredPitchRate - state.angVel.x) * 1.48 + this.pitchTrimI, -1, 1);
     }
 
     // 3. Fine-Aim Gated Rudder (eliminates 180° yaw thrashing + damps sideslip in clean vertical/banked turns)

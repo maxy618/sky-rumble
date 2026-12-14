@@ -27,12 +27,13 @@ describe('One-Wing Structural Damage & Asymmetric Flight', () => {
     );
 
     expect(evs.some((e) => e.partId === 'wing_l' && e.wasDetached)).toBe(true);
+    expect(evs.some((e) => e.partId === 'wing_l' && e.severity === 'fatal')).toBe(true);
     expect(damage.parts.wing_l.detached).toBe(true);
     expect(damage.parts.gear_l.detached).toBe(true);
-    expect(damage.destroyed).toBe(false); // One wing still intact -> flyable!
+    expect(damage.destroyed).toBe(true); // Wing loss is fatal in War Thunder style
     expect(computeCurrentMassKg(spec, damage)).toBeLessThan(fullMass);
 
-    // Step with neutral controls: right wing lifts, so aircraft must roll left (angVel.z > 0)!
+    // Step with neutral controls while wing_r is intact: right wing lifts, so aircraft must roll left (angVel.z > 0)!
     for (let i = 0; i < 60; i++) {
       stepFlightPhysics(
         flight,
@@ -44,6 +45,26 @@ describe('One-Wing Structural Damage & Asymmetric Flight', () => {
       );
     }
     expect(flight.angVel.z).toBeGreaterThan(0.3);
+
+    // Ripping remaining wing after already destroyed does not emit a duplicate fatal event
+    const secondEvs = applyPartDamage(
+      'crippled',
+      spec,
+      damage,
+      'wing_r',
+      200,
+      flight.pos,
+      flight.quat,
+      flight.vel,
+      'ballistic',
+    );
+    expect(secondEvs.some((e) => e.severity === 'fatal')).toBe(false);
+
+    // Tail vertical stabilizer detachment is also fatal once
+    const tailDmg = createDamageState(spec);
+    const tailEvs = applyPartDamage('tail_kill', spec, tailDmg, 'tail_v', 200, flight.pos, flight.quat, flight.vel, 'ballistic');
+    expect(tailDmg.destroyed).toBe(true);
+    expect(tailEvs.some((e) => e.partId === 'tail_v' && e.severity === 'fatal')).toBe(true);
 
     // Check wing_l gun won't fire once wing_l is detached
     const guns = createGunRuntimes(spec);

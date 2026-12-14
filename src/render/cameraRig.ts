@@ -7,7 +7,7 @@ export type CameraMode = 'chase' | 'tight' | 'hood';
 export const CAMERA_LABELS_RU: Record<CameraMode, string> = {
   chase: 'CHASE',
   tight: 'TIGHT',
-  hood: 'HOOD',
+  hood: 'COCKPIT',
 };
 
 /**
@@ -88,8 +88,8 @@ export class CameraRig {
     this.hoodHeadYaw = 0;
     this.hoodHeadPitch = 0;
 
-    const back = this.camDir.clone().multiplyScalar(-11.2);
-    this.smoothPos.set(flight.pos.x + back.x, flight.pos.y + 2.8 + back.y, flight.pos.z + back.z);
+    const back = this.camDir.clone().multiplyScalar(-12.1);
+    this.smoothPos.set(flight.pos.x + back.x, flight.pos.y + 2.9 + back.y, flight.pos.z + back.z);
     this.smoothLook.set(flight.pos.x + fwd.x * 36, flight.pos.y + 0.9 + fwd.y * 36, flight.pos.z + fwd.z * 36);
     this.initialized = true;
   }
@@ -155,14 +155,15 @@ export class CameraRig {
       } else {
         this.tmpDesiredLook.copy(aimVec).applyQuaternion(this.tmpQInv);
         const targetYaw = clamp(Math.atan2(this.tmpDesiredLook.x, Math.max(0.18, -this.tmpDesiredLook.z)), -1.08, 1.08);
-        const targetPitch = clamp(Math.asin(clamp(this.tmpDesiredLook.y, -0.94, 0.94)), -0.58, 0.68);
+        const pitchBias = -0.08 * (1 - this.zoomBlend);
+        const targetPitch = clamp(Math.asin(clamp(this.tmpDesiredLook.y, -0.94, 0.94)), -0.36, 0.42) + pitchBias;
         const headAlpha = 1 - Math.exp(-12 * dt);
         this.hoodHeadYaw = lerp(this.hoodHeadYaw, targetYaw, headAlpha);
         this.hoodHeadPitch = lerp(this.hoodHeadPitch, targetPitch, headAlpha);
       }
 
       const cosP = Math.cos(this.hoodHeadPitch);
-      this.tmpDesiredPos.set(0, 1.14, -0.25).applyQuaternion(q).add(planePos);
+      this.tmpDesiredPos.set(0, 1.015, 0.22).applyQuaternion(q).add(planePos);
       // Forward view in aircraft local frame (-Z forward, +X right)
       this.tmpRight
         .set(
@@ -175,19 +176,19 @@ export class CameraRig {
 
       this.tmpDesiredLook.copy(this.tmpDesiredPos).addScaledVector(this.tmpRight, 50);
 
-      // Keep comfortable world-horizon bias in hood view while still feeling bank angles
+      // Keep comfortable world-horizon bias in cockpit view while still feeling bank angles
       this.camUp.set(0, 1, 0).applyQuaternion(q);
       if (Math.abs(this.tmpRight.y) < 0.85) {
         this.camUp.y += 0.35;
       }
       this.camUp.addScaledVector(this.tmpRight, -this.camUp.dot(this.tmpRight)).normalize();
 
-      const baseFov = 66 + clamp(flight.iasKmh / 500, 0, 1) * 8;
-      targetFov = lerp(baseFov, 28, this.zoomBlend);
+      const baseFov = 76 + clamp(flight.iasKmh / 500, 0, 1) * 5;
+      targetFov = lerp(baseFov, 30, this.zoomBlend);
       this.camDir.copy(this.tmpRight);
     } else {
-      const baseDist = this.mode === 'tight' ? 8.4 : 11.2;
-      const baseHeight = this.mode === 'tight' ? 2.15 : 2.7;
+      const baseDist = this.mode === 'tight' ? 8.4 : 12.1;
+      const baseHeight = this.mode === 'tight' ? 2.15 : 2.85;
       const dist = lerp(baseDist, 8.2, this.zoomBlend);
       const height = lerp(baseHeight, 2.75, this.zoomBlend);
       const lookHeight = lerp(0.65, 1.35, this.zoomBlend);
@@ -309,6 +310,10 @@ export class CameraRig {
 
     camera.up.copy(this.camUp);
     camera.lookAt(this.smoothLook);
+    const targetNear = this.mode === 'hood' ? 0.08 : 0.45;
+    if (Math.abs(camera.near - targetNear) > 1e-3) {
+      camera.near = targetNear;
+    }
     camera.fov = lerp(camera.fov, targetFov, 1 - Math.exp(-10 * dt));
     camera.updateProjectionMatrix();
   }

@@ -28,6 +28,10 @@ A cross-platform 3D toy-aviation combat flight simulator (inspired by *Merge Pla
 - **Left Throttle Slider** — `0% – 100% – WEP`
 - Compact roll, gear, flaps, and camera icon buttons
 
+## Architecture & Modding Guide
+
+See [ARCHITECTURE.md](./ARCHITECTURE.md) for copy-paste recipes to add new **aircraft**, **ground vehicles**, **missions**, **airfields**, and **landmarks** in the exact game style while staying within the 144 FPS draw-call budget.
+
 ## Development & Tests
 
 ```bash

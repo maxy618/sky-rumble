@@ -91,6 +91,7 @@ export function applyPartDamage(
 
   p.hp = Math.max(0, p.hp - amount);
 
+  const wasDestroyed = damage.destroyed;
   const wasEngineDead = damage.engineDead;
   const wasPilotDead = damage.pilotDead;
   const prevFuelLeak = damage.fuelLeakRate;
@@ -146,13 +147,18 @@ export function applyPartDamage(
           damage.parts[otherKey].hp = 0;
         }
       }
-      // Fatal condition check: losing both wings or fuselage kill
-      if (damage.parts.wing_l.detached && damage.parts.wing_r.detached) {
+      // Fatal condition check: losing either wing, vertical fin, both elevators, or fuselage kill
+      if (
+        damage.parts.wing_l.detached ||
+        damage.parts.wing_r.detached ||
+        damage.parts.tail_v.detached ||
+        (damage.parts.tail_h_l.detached && damage.parts.tail_h_r.detached)
+      ) {
         damage.destroyed = true;
       }
     }
 
-    const becameFatal = damage.destroyed && (!wasPilotDead || partId !== 'pilot' || p.hp <= 0);
+    const becameFatal = !wasDestroyed && damage.destroyed;
     const shouldEmitZeroHp =
       wasDetached ||
       partId === 'fuselage' ||

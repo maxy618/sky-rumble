@@ -45,6 +45,24 @@ body,
   height: 100%;
 }
 
+/* Cloud immersion whiteout: soft radial mist above the 3D view, below HUD/menus */
+#cloud-mist {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 68% 60% at 32% 38%, rgba(246, 249, 252, 0.72) 0%, transparent 72%),
+    radial-gradient(ellipse 70% 62% at 70% 64%, rgba(235, 241, 248, 0.72) 0%, transparent 72%),
+    radial-gradient(ellipse at center, rgba(232, 237, 242, 0.52) 0%, rgba(232, 237, 242, 0.88) 58%, rgba(242, 246, 250, 0.98) 100%);
+  transition: opacity 0.08s linear;
+}
+
+#cloud-mist.night {
+  background: radial-gradient(ellipse at center, rgba(57, 70, 94, 0.55) 0%, rgba(57, 70, 94, 0.85) 55%, rgba(44, 56, 76, 0.97) 100%);
+}
+
 .hidden {
   display: none !important;
 }
@@ -137,17 +155,25 @@ body,
   font-weight: 700;
 }
 
-.wt-center-warnings {
+.wt-top-center-stack {
   position: fixed;
-  top: 56px;
+  top: 54px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   pointer-events: none;
   z-index: 6;
+}
+
+.wt-center-warnings {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
 }
 
 .team-score-bar {
@@ -225,11 +251,11 @@ body,
 }
 
 .center-warn {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.10em;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.11em;
   text-transform: uppercase;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(0, 0, 0, 0.75);
 }
 
 .warn-amber {
@@ -502,20 +528,51 @@ body.mobile-active .quick-icons {
 }
 
 .hud-toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
+  position: static;
+  transform: none;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #eaf4ff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.96), 0 0 12px rgba(0, 0, 0, 0.78);
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 2px 4px;
+  backdrop-filter: none;
+  white-space: nowrap;
+}
+
+.hud-toast.toast-hit {
+  font-size: 16px;
   color: #ffffff;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
-  background: rgba(14, 24, 38, 0.52);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  padding: 6px 14px;
-  border-radius: 999px;
-  backdrop-filter: blur(6px);
+}
+
+.hud-toast.toast-crit {
+  font-size: 20px;
+  font-weight: 900;
+  color: #ffd24c;
+  text-shadow: 0 2px 7px rgba(0, 0, 0, 0.98), 0 0 14px rgba(255, 196, 40, 0.52);
+}
+
+.hud-toast.toast-kill {
+  font-size: 23px;
+  font-weight: 900;
+  color: #ff5a3c;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.98), 0 0 18px rgba(255, 120, 48, 0.65);
+}
+
+.hud-toast.toast-danger {
+  font-size: 20px;
+  font-weight: 900;
+  color: #ff4e42;
+  text-shadow: 0 2px 7px rgba(0, 0, 0, 0.98), 0 0 14px rgba(255, 64, 48, 0.55);
+}
+
+.hud-toast.toast-info {
+  font-size: 16px;
+  color: #eaf4ff;
 }
 
 /* Mobile Touch Controls (icon-only, toy aesthetic) */
@@ -799,10 +856,22 @@ body.mobile-active .quick-icons {
   font-size: 10px;
 }
 
+.mobile-active .wt-top-center-stack {
+  top: 46px;
+  gap: 4px;
+}
+
+.mobile-active .center-warn {
+  font-size: 14px;
+}
+
 .mobile-active .hud-toast {
-  bottom: max(58px, calc(env(safe-area-inset-bottom) + 56px));
-  font-size: 11px;
-  padding: 4px 10px;
+  font-size: 15px;
+  padding: 1px 4px;
+}
+
+.mobile-active .hud-toast.toast-kill {
+  font-size: 17px;
 }
 
 /* Title Menu (Live 3D Airfield) */

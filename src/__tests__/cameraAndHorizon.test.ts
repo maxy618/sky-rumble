@@ -86,5 +86,14 @@ describe('Camera Horizon Recovery, Free-Look (C) & Hood View', () => {
 
     const camLook = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
     expect(camLook.x).toBeGreaterThan(0.45);
+    expect(camera.near).toBeLessThan(0.15);
+
+    // Chase camera sits +8% further behind (~12.1 m + height offset)
+    rig.mode = 'chase';
+    rig.resetToFlight(flight);
+    rig.updateFlight(camera, flight, { x: 0, y: 0, z: -1 }, aimUp, false, 0, 0, false, 1, dt);
+    const chaseDist = camera.position.distanceTo(new THREE.Vector3(flight.pos.x, flight.pos.y, flight.pos.z));
+    expect(chaseDist).toBeGreaterThan(12.0);
+    expect(camera.near).toBeGreaterThan(0.35);
   });
 });

@@ -10,21 +10,25 @@ import {
   buildObservatory,
   buildRefinery,
   buildToyHouse,
-  createGableRoofGeometry,
-  getRoofShingleTex,
   getStoneWallTex,
 } from './architecture';
 import { ColliderWorld } from './colliderWorld';
+import { buildOrganicCities } from './cityBuilder';
+import { buildRoadNetwork } from './roadNetwork';
 import { mergeStaticGroup } from './geometryBatcher';
 import {
   BRIDGE_DECKS,
   GROUND_CAPTURE_ZONES,
   GROUND_SPAWN_BASES,
+  WORLD_LANDMARKS,
   getVisualTerrainHeight,
 } from './islandTerrain';
 
 export interface TownAndHarborRuntime {
   update: (dt: number, nightFactor: number) => void;
+  streetLampPositions: Array<{ x: number; y: number; z: number }>;
+  cityGlowCenters: Array<{ x: number; y: number; z: number; radius: number }>;
+  skylineEmissiveMats: THREE.MeshStandardMaterial[];
 }
 
 export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld): TownAndHarborRuntime {
@@ -41,11 +45,16 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   const wallPalette = [0xf7ede0, 0xf6c9b8, 0xc9e4f2, 0xd8f0c8, 0xf7df9c, 0xe8d5f2];
   const roofPalette = [0xd9483b, 0x2b7de9, 0xe08d28, 0x35966a, 0x455a6e];
 
-  // 1. Central Industrial Factory City (140, -110) + Refinery Depot (440, 120)
-  const indY = getVisualTerrainHeight(140, -110);
-  rawGroup.add(buildIndustrialCity(140, indY, -110, winMat, colliders));
-  const refY = getVisualTerrainHeight(440, 140);
-  rawGroup.add(buildRefinery(440, refY, 140, winMat, colliders));
+  // 1. Central Industrial Factory City + Refinery Depot
+  const indY = getVisualTerrainHeight(WORLD_LANDMARKS.industrial.x, WORLD_LANDMARKS.industrial.z);
+  rawGroup.add(buildIndustrialCity(WORLD_LANDMARKS.industrial.x, indY, WORLD_LANDMARKS.industrial.z, winMat, colliders));
+  const refY = getVisualTerrainHeight(WORLD_LANDMARKS.refinery.x, WORLD_LANDMARKS.refinery.z);
+  rawGroup.add(buildRefinery(WORLD_LANDMARKS.refinery.x, refY, WORLD_LANDMARKS.refinery.z, winMat, colliders));
+
+  // Connected road network + organic metropolis (downtown skyline, suburbs, villages).
+  // Built BEFORE smoke plumes so cooling-tower stacks join the animated plume system.
+  const roadNet = buildRoadNetwork(rawGroup, winMat);
+  const cityBuild = buildOrganicCities(rawGroup, winMat, colliders);
 
   // Animated Smoke Plumes drifting cleanly above the 3 Industrial Smokestacks (1 InstancedMesh = 1 draw call!)
   const plumeMat = createToyMaterial({
@@ -66,14 +75,17 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       plumeEntries.push({ baseX: sx, baseY: indY + 67, baseZ: sz, phase: idx * 2.1 + p * 2.2 });
     }
   });
+  for (const st of cityBuild.extraSmokeStacks) {
+    plumeEntries.push({ baseX: st.x, baseY: st.y, baseZ: st.z, phase: plumeEntries.length * 1.7 });
+  }
   const plumeInst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.8, 0), plumeMat, plumeEntries.length);
   plumeInst.userData.dynamic = true;
   const plumeDummy = new THREE.Object3D();
   rawGroup.add(plumeInst);
 
-  // 2. Western Coastal Harbor Town (-1050, -220) + Plaza + Clock Tower
-  const townCx = -1050;
-  const townCz = -220;
+  // 2. Western Coastal Harbor Town + Plaza + Clock Tower
+  const townCx = WORLD_LANDMARKS.harbor.x;
+  const townCz = WORLD_LANDMARKS.harbor.z;
   const townGroundY = getVisualTerrainHeight(townCx, townCz);
 
   const plazaMat = createToyMaterial({ color: 0xc2b9a7, roughness: 0.88, map: getStoneWallTex() });
@@ -96,143 +108,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   fountainWater.position.set(townCx, townGroundY + 1.35, townCz);
   rawGroup.add(fountainWater);
 
-  // Instanced neighborhoods across both Western Harbor Town & Northern Fortified Town
-  const houseCount = 156;
-  const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-  const roofGeo = createGableRoofGeometry(1, 1, 0.44, 0.08);
-  const plinthGeo = new THREE.BoxGeometry(1.04, 1, 1.04);
-
-  const wallMat = createToyMaterial({ color: 0xffffff, roughness: 0.65 });
-  const roofMat = createToyMaterial({ color: 0xffffff, roughness: 0.52, map: getRoofShingleTex() });
-  const plinthMat = createToyMaterial({ color: 0x878079, roughness: 0.85 });
-
-  const walls = new THREE.InstancedMesh(wallGeo, wallMat, houseCount);
-  const roofs = new THREE.InstancedMesh(roofGeo, roofMat, houseCount);
-  const windows = new THREE.InstancedMesh(new THREE.BoxGeometry(1.02, 1, 0.68), winMat, houseCount);
-  const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, houseCount);
-  walls.castShadow = true;
-  walls.receiveShadow = true;
-  roofs.castShadow = true;
-  roofs.receiveShadow = true;
-
-  const dummy = new THREE.Object3D();
-  const c = new THREE.Color();
-  let idx = 0;
-
-  // Western Coastal Town grid (centered at -1050, -220 — wide central Capture Zone A plaza!)
-  for (let gx = 0; gx < 13 && idx < houseCount; gx++) {
-    for (let gz = 0; gz < 9 && idx < houseCount; gz++) {
-      if (gx >= 4 && gx <= 8 && gz >= 2 && gz <= 6) continue;
-      const hx = -1320 + gx * 45 + Math.sin(gx * 3.1 + gz) * 4;
-      const hz = -435 + gz * 52 + Math.cos(gz * 2.7 + gx) * 4;
-      const hy = getVisualTerrainHeight(hx, hz);
-      if (hy < 6.5) continue;
-
-      const w = 15 + ((gx * 7 + gz * 13) % 7);
-      const d = 14 + ((gx * 11 + gz * 5) % 6);
-      const h = 11 + ((gx * 3 + gz * 9) % 14);
-      const rotY = ((gx + gz) % 4) * (Math.PI / 2);
-
-      dummy.position.set(hx, hy - 1.5, hz);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, 4.0, d);
-      dummy.updateMatrix();
-      plinths.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(hx, hy + h * 0.5, hz);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      walls.setMatrixAt(idx, dummy.matrix);
-      walls.setColorAt(idx, c.setHex(wallPalette[(gx + gz) % wallPalette.length]));
-
-      dummy.position.set(hx, hy + h - 0.08, hz);
-      dummy.scale.set(w, w, d);
-      dummy.updateMatrix();
-      roofs.setMatrixAt(idx, dummy.matrix);
-      roofs.setColorAt(idx, c.setHex(roofPalette[(gx * 2 + gz) % roofPalette.length]));
-
-      dummy.position.set(hx, hy + h * 0.58, hz);
-      dummy.scale.set(w, h * 0.55, d);
-      dummy.updateMatrix();
-      windows.setMatrixAt(idx, dummy.matrix);
-
-      const halfSpan = Math.max(w, d) * 0.52;
-      colliders.addBox({
-        id: `whouse_${idx}`,
-        minX: hx - halfSpan,
-        maxX: hx + halfSpan,
-        minY: hy - 2,
-        maxY: hy + h + w * 0.45,
-        minZ: hz - halfSpan,
-        maxZ: hz + halfSpan,
-        kind: 'building',
-      });
-      idx++;
-    }
-  }
-
-  // Northern Fortified Coastal Town grid (centered at -710, -1850)
-  for (let gx = 0; gx < 7 && idx < houseCount; gx++) {
-    for (let gz = 0; gz < 7 && idx < houseCount; gz++) {
-      const hx = -860 + gx * 48;
-      const hz = -2020 + gz * 54;
-      const hy = getVisualTerrainHeight(hx, hz);
-      if (hy < 6.5) continue;
-
-      const w = 16 + ((gx * 5 + gz * 7) % 6);
-      const d = 15 + ((gx * 9 + gz * 3) % 6);
-      const h = 12 + ((gx * 7 + gz * 11) % 12);
-      const rotY = ((gx + gz) % 4) * (Math.PI / 2);
-
-      dummy.position.set(hx, hy - 1.5, hz);
-      dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, 4.0, d);
-      dummy.updateMatrix();
-      plinths.setMatrixAt(idx, dummy.matrix);
-
-      dummy.position.set(hx, hy + h * 0.5, hz);
-      dummy.scale.set(w, h, d);
-      dummy.updateMatrix();
-      walls.setMatrixAt(idx, dummy.matrix);
-      walls.setColorAt(idx, c.setHex(wallPalette[(gx + gz + 2) % wallPalette.length]));
-
-      dummy.position.set(hx, hy + h - 0.08, hz);
-      dummy.scale.set(w, w, d);
-      dummy.updateMatrix();
-      roofs.setMatrixAt(idx, dummy.matrix);
-      roofs.setColorAt(idx, c.setHex(roofPalette[(gx + gz * 2) % roofPalette.length]));
-
-      dummy.position.set(hx, hy + h * 0.58, hz);
-      dummy.scale.set(w, h * 0.55, d);
-      dummy.updateMatrix();
-      windows.setMatrixAt(idx, dummy.matrix);
-
-      const halfSpan = Math.max(w, d) * 0.52;
-      colliders.addBox({
-        id: `nhouse_${idx}`,
-        minX: hx - halfSpan,
-        maxX: hx + halfSpan,
-        minY: hy - 2,
-        maxY: hy + h + w * 0.45,
-        minZ: hz - halfSpan,
-        maxZ: hz + halfSpan,
-        kind: 'building',
-      });
-      idx++;
-    }
-  }
-
-  walls.count = idx;
-  roofs.count = idx;
-  windows.count = idx;
-  plinths.count = idx;
-  walls.instanceMatrix.needsUpdate = true;
-  roofs.instanceMatrix.needsUpdate = true;
-  windows.instanceMatrix.needsUpdate = true;
-  plinths.instanceMatrix.needsUpdate = true;
-  if (walls.instanceColor) walls.instanceColor.needsUpdate = true;
-  if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
-  rawGroup.add(plinths, walls, roofs, windows);
+  // Western Harbor + Northern neighborhoods are now built by the organic city builder
+  // (buildOrganicCities above): ring streets, courtyards and varied blocks replace the
+  // old instanced house grids that read as empty squares on grass.
 
   // Market shops framing north edge of Harbor Capture Plaza
   for (let m = 0; m < 4; m++) {
@@ -257,24 +135,41 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   ctSpire.castShadow = true;
   rawGroup.add(ctSpire);
   colliders.addBox({
-    id: 'clock_tower',
-    minX: ctX - 8,
-    maxX: ctX + 8,
+    id: 'clock_tower_body',
+    minX: ctX - 7.5,
+    maxX: ctX + 7.5,
     minY: ctY - 2,
-    maxY: ctY + 62,
-    minZ: ctZ - 8,
-    maxZ: ctZ + 8,
+    maxY: ctY + 44,
+    minZ: ctZ - 7.5,
+    maxZ: ctZ + 7.5,
+    kind: 'building',
+  });
+  colliders.addBox({
+    id: 'clock_tower_spire',
+    minX: ctX - 4.5,
+    maxX: ctX + 4.5,
+    minY: ctY + 44,
+    maxY: ctY + 60,
+    minZ: ctZ - 4.5,
+    maxZ: ctZ + 4.5,
     kind: 'building',
   });
 
-  // 3. Western Harbor Quay (-1020, -710) + Northern Quay (-710, -1370) + Cranes + Containers
+  // 3. Western Harbor Quay (shifted east to -890 so West Bay Bridge -1120 lands clear!) + Breakwater Moles + Northern Quay
   const quayDeckY = 6.2;
   const quayWallMat = createToyMaterial({ color: 0xb2aba0, roughness: 0.86 });
-  const quayW = new THREE.Mesh(new THREE.BoxGeometry(310, 12, 68), quayWallMat);
-  quayW.position.set(-1020, 0.2, -715);
+  const quayW = new THREE.Mesh(new THREE.BoxGeometry(340, 12, 76), quayWallMat);
+  quayW.position.set(-890, 0.2, -715);
   quayW.castShadow = true;
   quayW.receiveShadow = true;
   rawGroup.add(quayW);
+  for (const bx of [-1055, -725]) {
+    const mole = new THREE.Mesh(new THREE.BoxGeometry(26, 11, 145), quayWallMat);
+    mole.position.set(bx, -0.2, -790);
+    mole.castShadow = true;
+    mole.receiveShadow = true;
+    rawGroup.add(mole);
+  }
 
   const quayN = new THREE.Mesh(new THREE.BoxGeometry(250, 12, 62), quayWallMat);
   quayN.position.set(-710, 0.2, -1370);
@@ -284,7 +179,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
 
   const pierMat = createToyMaterial({ color: 0x8f6b4a, roughness: 0.78 });
   const pilingMat = createToyMaterial({ color: 0x59422e, roughness: 0.85 });
-  for (const px of [-1115, -1020, -925]) {
+  for (const px of [-985, -890, -795]) {
     const pier = new THREE.Mesh(new THREE.BoxGeometry(24, 2.2, 130), pierMat);
     pier.position.set(px, quayDeckY - 1.1, -805);
     pier.castShadow = true;
@@ -301,7 +196,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
 
   const contColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x1ca898];
   for (let k = 0; k < 10; k++) {
-    const cx = -1120 + (k % 5) * 48;
+    const cx = -990 + (k % 5) * 48;
     const cz = -700 - Math.floor(k / 5) * 28;
     const cont = new THREE.Mesh(
       new THREE.BoxGeometry(15, 7.0, 7.2),
@@ -323,7 +218,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   }
 
   const craneMat = createToyMaterial({ color: 0xf4b41a });
-  for (const crX of [-1070, -965]) {
+  for (const crX of [-945, -835]) {
     const crZ = -730;
     const craneTower = new THREE.Mesh(new THREE.BoxGeometry(5.5, 38, 5.5), craneMat);
     craneTower.position.set(crX, quayDeckY + 19, crZ);
@@ -368,9 +263,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     sailboats.push(sg);
   }
 
-  // 4. Cliffside Striped Lighthouse + Coastal Sea-Stack Boulders at (1720, -1480, summit y = 28m!)
-  const lhX = 1720;
-  const lhZ = -1480;
+  // 4. Cliffside Striped Lighthouse + Coastal Sea-Stack Boulders
+  const lhX = WORLD_LANDMARKS.lighthouse.x;
+  const lhZ = WORLD_LANDMARKS.lighthouse.z;
   const lhY = getVisualTerrainHeight(lhX, lhZ);
   for (let s = 0; s < 5; s++) {
     const stripe = new THREE.Mesh(
@@ -440,16 +335,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   beamPivot.add(beamCone);
   rawGroup.add(beamPivot);
 
-  colliders.addBox({
-    id: 'lighthouse',
-    minX: lhX - 8,
-    maxX: lhX + 8,
-    minY: lhY - 2,
-    maxY: lhY + 68,
-    minZ: lhZ - 8,
-    maxZ: lhZ + 8,
-    kind: 'building',
-  });
+  colliders.addCylinder('lighthouse', lhX, lhZ, 6.2, lhY - 2, lhY + 64, 'building');
 
   const keeperX = lhX - 24;
   const keeperZ = lhZ + 18;
@@ -497,8 +383,22 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       winMat,
     ),
   );
-  // (c) Eastern Canyon Multi-Arch Stone Viaduct (1320, -180)
-  rawGroup.add(buildCanyonViaduct('canyon_viaduct', 1320, -180, 380, 66, colliders));
+  // (c) Eastern Canyon Multi-Arch Stone Viaduct spanning the carved canyon
+  rawGroup.add(buildCanyonViaduct('canyon_viaduct', WORLD_LANDMARKS.canyonViaduct.x, WORLD_LANDMARKS.canyonViaduct.z, 380, 66, colliders));
+  // (d) Western Bay Arch Bridge (-1120, -1080) linking West Valley to the Northern shore
+  rawGroup.add(
+    buildGroundedArchBridge(
+      'west_bay_bridge',
+      -1120,
+      -1080,
+      360,
+      24,
+      Math.PI / 2,
+      getVisualTerrainHeight,
+      colliders,
+      winMat,
+    ),
+  );
 
   // 5b. Smooth Sloped Stone Approach Ramps for Tank Bridges across Northern Strait
   const bridgeRampMat = createToyMaterial({ color: 0x6f7680, roughness: 0.86 });
@@ -557,27 +457,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     }
   }
 
-  // Crossroads toy village framing Zone C (780, 180)
-  for (let vh = 0; vh < 5; vh++) {
-    const ang = (vh / 5) * Math.PI * 2 + 0.2;
-    const vx = 780 + Math.cos(ang) * 112;
-    const vz = 180 + Math.sin(ang) * 112;
-    const vy = getVisualTerrainHeight(vx, vz);
-    const ch = buildToyHouse(14, 10, 15, wallPalette[vh % wallPalette.length], roofPalette[vh % roofPalette.length], winMat, false, true);
-    ch.position.set(vx, vy, vz);
-    ch.rotation.y = -ang;
-    rawGroup.add(ch);
-    colliders.addBox({
-      id: `crossroads_house_${vh}`,
-      minX: vx - 7.5,
-      maxX: vx + 7.5,
-      minY: vy - 2,
-      maxY: vy + 16,
-      minZ: vz - 8,
-      maxZ: vz + 8,
-      kind: 'building',
-    });
-  }
+  // Crossroads village at Zone C (1120, 260) is built by buildOrganicCities.
 
   // 5d. Allied South Motor Pool & Enemy North Armored Depot Staging Pads
   const spawnBases = [GROUND_SPAWN_BASES.blue, GROUND_SPAWN_BASES.red];
@@ -618,53 +498,33 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     }
   }
 
-  // 6. Hydroelectric Dam & Mountain Reservoir (1320, 260)
-  rawGroup.add(buildHydroDam(1320, 260, colliders));
+  // 6. Hydroelectric Dam & Mountain Reservoir
+  rawGroup.add(buildHydroDam(WORLD_LANDMARKS.hydroDam.x, WORLD_LANDMARKS.hydroDam.z, colliders));
 
-  // 7. Southern Alpine Landmarks: Castle (960, 1780), Snowy Observatory (440, 2120), 6 Chalets (720, 1520)
-  const castleY = getVisualTerrainHeight(960, 1780);
-  rawGroup.add(buildCastleLandmark(960, castleY, 1780, colliders));
+  // 7. Southern Alpine Landmarks: Castle & Snowy Observatory (Chalets built in buildOrganicCities)
+  const castleY = getVisualTerrainHeight(WORLD_LANDMARKS.castle.x, WORLD_LANDMARKS.castle.z);
+  rawGroup.add(buildCastleLandmark(WORLD_LANDMARKS.castle.x, castleY, WORLD_LANDMARKS.castle.z, colliders));
 
-  const obsY = getVisualTerrainHeight(440, 2120);
-  const observatory = buildObservatory(440, obsY, 2120, colliders);
+  const obsY = getVisualTerrainHeight(WORLD_LANDMARKS.observatory.x, WORLD_LANDMARKS.observatory.z);
+  const observatory = buildObservatory(WORLD_LANDMARKS.observatory.x, obsY, WORLD_LANDMARKS.observatory.z, colliders);
   observatory.dome.userData.dynamic = true;
   rawGroup.add(observatory.group);
 
-  for (let ch = 0; ch < 6; ch++) {
-    const chX = 685 + (ch % 3) * 35;
-    const chZ = 1495 + Math.floor(ch / 3) * 42;
-    const chY = getVisualTerrainHeight(chX, chZ);
-    const chalet = buildToyHouse(13, 9, 14, 0xf2dec0, 0x2f6b4b, winMat, false, true);
-    chalet.position.set(chX, chY, chZ);
-    chalet.rotation.y = ch % 2 === 0 ? 0.15 : -0.2;
-    rawGroup.add(chalet);
-    colliders.addBox({
-      id: `alpine_chalet_${ch}`,
-      minX: chX - 7,
-      maxX: chX + 7,
-      minY: chY - 2,
-      maxY: chY + 15,
-      minZ: chZ - 7.5,
-      maxZ: chZ + 7.5,
-      kind: 'building',
-    });
-  }
-
-  // 8. Offshore Toy Aircraft Carrier & Escorts (-1820, -1120)
-  const carrier = buildAircraftCarrier(-1820, -1120, colliders);
+  // 8. Offshore Toy Aircraft Carrier & Escorts
+  const carrier = buildAircraftCarrier(WORLD_LANDMARKS.carrier.x, WORLD_LANDMARKS.carrier.z, colliders);
   carrier.radar.userData.dynamic = true;
   rawGroup.add(carrier.group);
 
-  // 9. 7 Spinning Hilltop Windmills on Southwest Ridge (-1180, 1280)
+  // 9. 7 Spinning Hilltop Windmills on Southwest Ridge (-2300, 1500)
   const windmillBlades: THREE.Group[] = [];
   const wmCoords: Array<[number, number]> = [
-    [-1180, 1280],
-    [-1050, 1170],
-    [-1290, 1370],
-    [-1120, 1420],
-    [-980, 1290],
-    [-1340, 1200],
-    [-1200, 1120],
+    [-2300, 1500],
+    [-2170, 1390],
+    [-2410, 1590],
+    [-2240, 1640],
+    [-2100, 1510],
+    [-2460, 1420],
+    [-2320, 1340],
   ];
   const wmTowerMat = createToyMaterial({ color: 0xf9f6ee });
   const wmRoofMat = createToyMaterial({ color: 0xd9483b });
@@ -703,16 +563,7 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     rawGroup.add(blades);
     windmillBlades.push(blades);
 
-    colliders.addBox({
-      id: `windmill_${wmIdx}`,
-      minX: wx - 5.8,
-      maxX: wx + 5.8,
-      minY: wy - 2.0,
-      maxY: wy + 33.0,
-      minZ: wz - 5.8,
-      maxZ: wz + 5.8,
-      kind: 'building',
-    });
+    colliders.addCylinder(`windmill_${wmIdx}`, wx, wz, 4.6, wy - 2, wy + 31, 'building');
   });
 
   // Merge ALL static town, factory, bridge, carrier, dam, castle & windmill meshes into ~20 draw calls!
@@ -725,6 +576,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
 
   let elapsed = 0;
   return {
+    streetLampPositions: [...cityBuild.streetLampPositions, ...roadNet.roadsideLampPositions],
+    cityGlowCenters: cityBuild.cityGlowCenters,
+    skylineEmissiveMats: cityBuild.skylineEmissiveMats,
     update(dt: number, nightFactor: number) {
       elapsed += dt;
       beamPivot.rotation.y += dt * 0.85;
@@ -732,6 +586,9 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       carrier.radar.rotation.y += dt * 1.4;
       beamMat.uniforms.uOpacity.value = 0.1 + nightFactor * 0.36;
       winMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
+      for (const m of cityBuild.skylineEmissiveMats) {
+        m.emissiveIntensity = 0.05 + nightFactor * 1.65;
+      }
       for (const bl of finalBlades) {
         bl.rotation.z += dt * 1.1;
       }

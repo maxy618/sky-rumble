@@ -3,7 +3,7 @@ import { createToyMaterial } from '../render/toonPbrMaterial';
 import { buildToyHouse, getRunwayAsphaltTex } from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
-import { ENEMY_RUNWAY_BOUNDS, RUNWAY_BOUNDS } from './islandTerrain';
+import { AIRFIELDS, AirfieldSpec } from './islandTerrain';
 
 export interface AirfieldRuntime {
   update: (dt: number, nightFactor: number) => void;
@@ -11,7 +11,8 @@ export interface AirfieldRuntime {
 
 export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): AirfieldRuntime {
   const rawGroup = new THREE.Group();
-  const y = RUNWAY_BOUNDS.elevation + 0.05;
+  // Per-base ground height (set inside buildBase); marks/lights use the active base's y
+  let y = AIRFIELDS[0].elevation + 0.05;
 
   const rwyMat = createToyMaterial({
     color: 0xffffff,
@@ -66,69 +67,72 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
 
   const lightGeo = new THREE.SphereGeometry(0.55, 7, 5);
   const markDummy = new THREE.Object3D();
-  const markMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), paintMat, 160);
+  const markMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), paintMat, 360);
   markMesh.receiveShadow = true;
   let mIdx = 0;
   const addMark = (mx: number, mz: number, mw: number, md: number) => {
-    if (mIdx >= 160) return;
+    if (mIdx >= 360) return;
     markDummy.position.set(mx, y + 0.14, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     markMesh.setMatrixAt(mIdx++, markDummy.matrix);
   };
 
-  const edgeMesh = new THREE.InstancedMesh(lightGeo, edgeLightMat, 140);
+  const edgeMesh = new THREE.InstancedMesh(lightGeo, edgeLightMat, 280);
   let lIdx = 0;
 
-  const buildBase = (
-    prefix: string,
-    bounds: typeof RUNWAY_BOUNDS,
-    isEnemy: boolean,
-  ): void => {
-    const minZ = bounds.minZ;
-    const maxZ = bounds.maxZ;
+  const buildBase = (af: AirfieldSpec): void => {
+    const prefix = af.id;
+    const isEnemy = af.team === 'red';
+    const minZ = af.minZ;
+    const maxZ = af.maxZ;
     const centerZ = (minZ + maxZ) * 0.5;
     const len = maxZ - minZ;
+    const cx = af.cx;
+    // Apron side: +1 = apron east of runway, -1 = west (mirrors all local X)
+    const side = af.apronMinX > cx ? 1 : -1;
+    const L = (lx: number) => cx + side * lx; // local -> world X
+    y = af.elevation + 0.05;
     const accentMat = isEnemy ? roofRedMat : roofBlueMat;
 
     // Concrete Runway + Apron + Parallel Taxiway
     const rwy = new THREE.Mesh(new THREE.BoxGeometry(56, 0.25, len), rwyMat);
-    rwy.position.set(0, y, centerZ);
+    rwy.position.set(cx, y, centerZ);
     rwy.receiveShadow = true;
     rawGroup.add(rwy);
 
     const apron = new THREE.Mesh(new THREE.BoxGeometry(162, 0.22, 560), apronMat);
-    apron.position.set(119, y - 0.01, centerZ);
+    apron.position.set(L(119), y - 0.01, centerZ);
     apron.receiveShadow = true;
     rawGroup.add(apron);
 
     const taxiway = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, len - 110), apronMat);
-    taxiway.position.set(54, y - 0.01, centerZ);
+    taxiway.position.set(L(54), y - 0.01, centerZ);
     taxiway.receiveShadow = true;
     rawGroup.add(taxiway);
 
     for (const cz of [minZ + 90, centerZ, maxZ - 90]) {
       const conn = new THREE.Mesh(new THREE.BoxGeometry(44, 0.22, 18), apronMat);
-      conn.position.set(34, y - 0.01, cz);
+      conn.position.set(L(34), y - 0.01, cz);
       conn.receiveShadow = true;
       rawGroup.add(conn);
     }
 
     // Markings
-    for (let z = minZ + 70; z <= maxZ - 70; z += 44) addMark(0, z, 1.8, 22);
-    for (const side of [-25.5, 25.5]) addMark(side, centerZ, 0.9, len - 40);
+    for (let z = minZ + 70; z <= maxZ - 70; z += 44) addMark(cx, z, 1.8, 22);
+    for (const s of [-25.5, 25.5]) addMark(cx + s, centerZ, 0.9, len - 40);
     for (const tz of [minZ + 120, maxZ - 120]) {
-      for (const sx of [-13, 13]) addMark(sx, tz, 4.5, 34);
+      for (const sx of [-13, 13]) addMark(cx + sx, tz, 4.5, 34);
     }
     for (const tz of [minZ + 22, maxZ - 22]) {
-      for (let x = -22; x <= 22; x += 6.2) addMark(x, tz, 3.0, 26);
+      for (let x = -22; x <= 22; x += 6.2) addMark(cx + x, tz, 3.0, 26);
     }
 
     // Edge Lights & Threshold Strobes
-    for (let z = minZ + 20; z <= maxZ - 20 && lIdx < 140; z += 56) {
-      for (const side of [-29.5, 29.5]) {
-        if (lIdx < 140) {
-          markDummy.position.set(side, y + 0.45, z);
+    for (let z = minZ + 20; z <= maxZ - 20 && lIdx < 280; z += 56) {
+      for (const s of [-29.5, 29.5]) {
+        if (lIdx < 280) {
+          markDummy.position.set(cx + s, y + 0.45, z);
           markDummy.scale.set(1, 1, 1);
           markDummy.updateMatrix();
           edgeMesh.setMatrixAt(lIdx++, markDummy.matrix);
@@ -138,7 +142,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     for (const tz of [minZ - 2, maxZ + 2]) {
       for (let x = -24; x <= 24; x += 8) {
         const st = new THREE.Mesh(lightGeo, strobeMat);
-        st.position.set(x, y + 0.45, tz);
+        st.position.set(cx + x, y + 0.45, tz);
         rawGroup.add(st);
       }
     }
@@ -146,7 +150,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     // 4 Quonset Hangars
     for (let i = 0; i < 4; i++) {
       const hz = centerZ - 165 + i * 108;
-      const hx = 216;
+      const hx = L(216);
       const arch = new THREE.Mesh(
         new THREE.CylinderGeometry(18, 18, 38, 14, 1, false, 0, Math.PI),
         i % 2 === 1 ? accentMat : hangarMat,
@@ -161,14 +165,14 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
 
       for (const rx of [-14, -4, 4, 14]) {
         const rib = new THREE.Mesh(new THREE.TorusGeometry(18.1, 0.45, 5, 14, Math.PI), hangarRibMat);
-        rib.position.set(hx + rx, y, hz);
+        rib.position.set(hx + side * rx, y, hz);
         rib.rotation.y = Math.PI / 2;
         rib.scale.set(1, 0.8, 1);
         rawGroup.add(rib);
       }
 
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 11.2, 26), hangarDoorMat);
-      door.position.set(hx - 18.8, y + 5.6, hz);
+      door.position.set(hx - side * 18.8, y + 5.6, hz);
       rawGroup.add(door);
 
       colliders.addBox({
@@ -184,7 +188,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     }
 
     // Control Tower + Dynamic Rotating Radar Dish
-    const towerX = 160;
+    const towerX = L(160);
     const towerZ = centerZ - 265;
     const towerBase = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 8.2, 23, 12), towerMat);
     towerBase.position.set(towerX, y + 11.5, towerZ);
@@ -224,7 +228,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     // Fuel Depot & Barracks (plus fortified bunkers at Enemy Base)
     for (let f = 0; f < 3; f++) {
       const fz = centerZ + 220 + f * 12;
-      const fx = 178;
+      const fx = L(178);
       const cyl = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 3.4, 15, 12), f === 1 ? accentMat : tankMat);
       cyl.rotation.z = Math.PI / 2;
       cyl.position.set(fx, y + 4.2, fz);
@@ -233,17 +237,17 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
       const cr = new THREE.Mesh(new THREE.BoxGeometry(11, 2.2, 5.2), cradleMat);
       cr.position.set(fx, y + 1.1, fz);
       rawGroup.add(cr);
+      colliders.addBox({
+        id: `${prefix}_fuel_tank_${f}`,
+        minX: fx - 7.6,
+        maxX: fx + 7.6,
+        minY: y,
+        maxY: y + 7.6,
+        minZ: fz - 3.5,
+        maxZ: fz + 3.5,
+        kind: 'building',
+      });
     }
-    colliders.addBox({
-      id: `${prefix}_fuel_depot`,
-      minX: 169,
-      maxX: 187,
-      minY: y,
-      maxY: y + 8.0,
-      minZ: centerZ + 215,
-      maxZ: centerZ + 249,
-      kind: 'building',
-    });
 
     const barracks = buildToyHouse(
       14,
@@ -255,12 +259,12 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
       false,
       true,
     );
-    barracks.position.set(162, y, centerZ + 285);
+    barracks.position.set(L(162), y, centerZ + 285);
     rawGroup.add(barracks);
     colliders.addBox({
       id: `${prefix}_barracks`,
-      minX: 154.5,
-      maxX: 169.5,
+      minX: Math.min(L(154.5), L(169.5)),
+      maxX: Math.max(L(154.5), L(169.5)),
       minY: y,
       maxY: y + 13.5,
       minZ: centerZ + 273.5,
@@ -271,7 +275,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     // Concrete AA Revetments flanking opposite edge of runway
     for (let b = 0; b < 3; b++) {
       const bz = centerZ - 320 + b * 320;
-      const bx = -58;
+      const bx = L(-58);
       const wall = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11, 4.2, 8, 1, true), bunkerMat);
       wall.position.set(bx, y + 2.0, bz);
       rawGroup.add(wall);
@@ -280,13 +284,13 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     // Animated Windsock (Blue/White for Allied South, Red/White for Enemy North)
     const sockZ = isEnemy ? maxZ - 260 : minZ + 260;
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 10, 7), poleMat);
-    pole.position.set(-40, y + 5, sockZ);
+    pole.position.set(L(-40), y + 5, sockZ);
     rawGroup.add(pole);
 
     const sockGroup = new THREE.Group();
     sockGroup.name = `${prefix}_windsock`;
     sockGroup.userData.dynamic = true;
-    sockGroup.position.set(-40, y + 9.6, sockZ);
+    sockGroup.position.set(L(-40), y + 9.6, sockZ);
     for (let s = 0; s < 4; s++) {
       const seg = new THREE.Mesh(
         new THREE.CylinderGeometry(0.55 - s * 0.08, 0.63 - s * 0.08, 0.95, 8),
@@ -303,18 +307,18 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     for (let t = 0; t < 3; t++) {
       const tz = centerZ - 110 + t * 88;
       const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 7.6), truckMat);
-      body.position.set(86, y + 1.4, tz);
+      body.position.set(L(86), y + 1.4, tz);
       body.castShadow = true;
       rawGroup.add(body);
       const cab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.0, 2.6), accentMat);
-      cab.position.set(86, y + 1.3, tz - 4.4);
+      cab.position.set(L(86), y + 1.3, tz - 4.4);
       cab.castShadow = true;
       rawGroup.add(cab);
 
       colliders.addBox({
         id: `${prefix}_truck_${t}`,
-        minX: 83.7,
-        maxX: 88.3,
+        minX: Math.min(L(83.7), L(88.3)),
+        maxX: Math.max(L(83.7), L(88.3)),
         minY: y,
         maxY: y + 2.8,
         minZ: tz - 5.8,
@@ -323,14 +327,13 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
       });
 
       const crate = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.6, 2.4), crateMat);
-      crate.position.set(95, y + 0.8, tz + 6);
+      crate.position.set(L(95), y + 0.8, tz + 6);
       crate.castShadow = true;
       rawGroup.add(crate);
     }
   };
 
-  buildBase('allied', RUNWAY_BOUNDS, false);
-  buildBase('enemy', ENEMY_RUNWAY_BOUNDS, true);
+  for (const af of AIRFIELDS) buildBase(af);
 
   markMesh.count = mIdx;
   markMesh.instanceMatrix.needsUpdate = true;

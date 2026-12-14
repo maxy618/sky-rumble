@@ -18,14 +18,14 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
     const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
     const indexAttr = mesh.geometry.getIndex()!;
 
-    // Verify triangle vertex positions at steep canyon, ridge, mountain & valley test coordinates
+    // Verify triangle vertex positions at steep canyon, ridge, mountain & plateau test coordinates
     const testCoords: Array<[number, number]> = [
-      [-1180, 1280], // Western windmill ridge
-      [-840, 960],   // Western valley slope
-      [1320, -180],  // Canyon channel bottom
-      [1135, -180],  // West canyon bridge rim
-      [960, 1780],   // Southern castle summit
-      [1720, -1480], // Cliffside lighthouse summit
+      [-2300, 1500], // Western windmill ridge
+      [1650, -180],  // Canyon channel bottom
+      [1480, -180],  // West canyon bridge rim
+      [1480, 2380],  // Southern castle summit
+      [3180, -1720], // Cliffside lighthouse summit
+      [2550, -1975], // Enemy Bravo forward strip
     ];
 
     const raycaster = new THREE.Raycaster();
@@ -42,10 +42,12 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
 
     expect(posAttr.count).toBe((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
     expect(indexAttr.count).toBe(TERRAIN_SEGS * TERRAIN_SEGS * 6);
-    expect(TERRAIN_SIZE).toBe(8400);
-    expect(queryTerrainForPhysics(0, 1800).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(0, -2000).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(85, 1750).height).toBe(APRON_SURFACE_Y);
+    expect(TERRAIN_SIZE).toBe(14400);
+    expect(queryTerrainForPhysics(0, 2850).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(0, -2975).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(85, 2850).height).toBe(APRON_SURFACE_Y);
+    expect(queryTerrainForPhysics(-2650, 1625).height).toBeCloseTo(12.175, 3);
+    expect(queryTerrainForPhysics(2550, -1975).height).toBeCloseTo(12.175, 3);
   });
 
   it('pushes intersecting hull probes strictly outside BoxCollider AABBs on nearest face', () => {
@@ -81,5 +83,17 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
     };
     expect(resolvedTop.y).toBeGreaterThan(28 + 1.0);
     expect(cw.queryPointCollisionDetailed(resolvedTop, 1.0)).toBeNull();
+  });
+
+  it('uses tight circular footprints for cylindrical tanks and misses outer bounding corners', () => {
+    const cw = new ColliderWorld();
+    cw.addCylinder('refinery_tank_test', 200, -100, 12.0, 0, 20, 'building');
+    // Inside radius (dx=8, dz=8 -> d=11.31 < 12 + 0.5) -> hit!
+    expect(cw.queryPointCollisionDetailed({ x: 208, y: 10, z: -92 }, 0.5)).not.toBeNull();
+    // Outside cylinder at bounding-box corner (dx=10.5, dz=10.5 -> d=14.85 > 12 + 0.5) -> clear!
+    expect(cw.queryPointCollisionDetailed({ x: 210.5, y: 10, z: -89.5 }, 0.5)).toBeNull();
+    // Bullet ray through corner -> clear; through cylinder -> hit!
+    expect(cw.querySegmentHit({ x: 210.5, y: 10, z: -91 }, { x: 210.5, y: 10, z: -89 }, () => 0)).toBeNull();
+    expect(cw.querySegmentHit({ x: 200, y: 10, z: -102 }, { x: 200, y: 10, z: -98 }, () => 0)).not.toBeNull();
   });
 });

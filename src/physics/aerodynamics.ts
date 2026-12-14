@@ -63,17 +63,20 @@ export interface FlightState {
   fuelSec: number;
   maxFuelSec: number;
   gBlackout: number; // -1 redout .. 0 clear .. +1 blackout
+  gLocActive: boolean;
   gearPos: number; // 0=up, 1=down
   flapsPos: number; // 0..1
   flapsStage: FlapsStage;
   flapsDamaged: boolean;
   flapsJustRipped: boolean;
   gearOverspeedWarn: boolean;
-  gearOverspeedTimer: number;
+  gearStress: number; // 0..1 progressive structural load (1 = ripped off)
   flapsOverspeedWarn: boolean;
-  flapsOverspeedTimer: number;
+  flapsStress: number; // 0..1 progressive structural load (1 = ripped off)
   gearDown: boolean;
   brake: number;
+  bellyScraping: boolean;
+  bellyScrapeIntensity: number;
   aileronDeflect: number;
   elevatorDeflect: number;
   rudderDeflect: number;
@@ -120,17 +123,20 @@ export function createFlightState(
     fuelSec: 1200,
     maxFuelSec: 1200,
     gBlackout: 0,
+    gLocActive: false,
     gearPos: gearDown ? 1 : 0,
     flapsPos: 0,
     flapsStage: 0,
     flapsDamaged: false,
     flapsJustRipped: false,
     gearOverspeedWarn: false,
-    gearOverspeedTimer: 0,
+    gearStress: 0,
     flapsOverspeedWarn: false,
-    flapsOverspeedTimer: 0,
+    flapsStress: 0,
     gearDown,
     brake: 0,
+    bellyScraping: false,
+    bellyScrapeIntensity: 0,
     aileronDeflect: 0,
     elevatorDeflect: 0,
     rudderDeflect: 0,
@@ -302,16 +308,24 @@ export function stepFlightPhysics(
   state.prevPos = { ...state.pos };
   state.prevQuat = { ...state.quat };
   state.flapsJustRipped = false;
+  state.bellyScraping = false;
+  state.bellyScrapeIntensity = 0;
 
   // Smooth actuator rates
+  const gearBothRipped = damage.parts.gear_l.detached && damage.parts.gear_r.detached;
   state.throttle = clamp(input.throttle, 0, 1.1);
-  state.gearDown = input.gearDown;
+  state.gearDown = gearBothRipped ? false : input.gearDown;
   state.flapsStage = state.flapsDamaged ? 0 : input.flapsStage;
-  state.brake = clamp(input.brake, 0, 1);
+  const rawBrake = clamp(input.brake, 0, 1);
+  state.brake = state.isOnGround ? rawBrake : 0;
 
   const gearTarget = state.gearDown ? 1 : 0;
   const gearRate = 1 / 2.6;
-  if (Math.abs(state.gearPos - gearTarget) < gearRate * dt) {
+  if (gearBothRipped) {
+    state.gearPos = 0;
+    state.gearOverspeedWarn = false;
+    state.gearStress = 0;
+  } else if (Math.abs(state.gearPos - gearTarget) < gearRate * dt) {
     state.gearPos = gearTarget;
   } else {
     state.gearPos += Math.sign(gearTarget - state.gearPos) * gearRate * dt;
@@ -319,7 +333,8 @@ export function stepFlightPhysics(
 
   const flapTargets = [0, 0.48, 1.0];
   const flapTarget = state.flapsDamaged ? 0 : flapTargets[state.flapsStage] ?? 0;
-  state.flapsPos = state.flapsDamaged ? 0 : lerp(state.flapsPos, flapTarget, 1 - Math.exp(-5 * dt));
+  // Actuator travel ~1.6s to full deflection (exponential approach, no instant snap)
+  state.flapsPos = state.flapsDamaged ? 0 : lerp(state.flapsPos, flapTarget, 1 - Math.exp(-2.2 * dt));
 
   // Control surface deflections
   const aileronCmd = clamp(input.roll, -1, 1);
@@ -574,18 +589,30 @@ export function stepFlightPhysics(
     }
   }
 
-  // Convert body aero force to world space & compute G-load + G-LOC tunnel vision
+  // Convert body aero force to world space & compute smoothed G-load + War Thunder cumulative G-LOC
   const massKg = computeCurrentMassKg(spec, damage);
   const liftYBody = forceBody.y;
-  state.gLoad = liftYBody / (massKg * 9.81);
-  const targetBlackout =
-    state.gLoad > 6.5
-      ? clamp((state.gLoad - 6.5) / 4.2, 0, 1)
-      : state.gLoad < -3.2
-        ? -clamp((-3.2 - state.gLoad) / 2.8, 0, 1)
-        : 0;
-  const gRate = Math.abs(targetBlackout) > Math.abs(state.gBlackout) ? 0.95 : 1.8;
-  state.gBlackout = lerp(state.gBlackout, targetBlackout, 1 - Math.exp(-gRate * dt));
+  const rawGLoad = liftYBody / (massKg * 9.81);
+  state.gLoad = lerp(state.gLoad, rawGLoad, 1 - Math.exp(-18 * dt));
+  if (state.gLoad > 5.2) {
+    const rate = (state.gLoad - 4.9) * 0.145 + Math.max(0, state.gLoad - 7.5) * 0.12;
+    state.gBlackout = clamp(state.gBlackout + rate * dt, -1, 1);
+  } else if (state.gLoad < -2.4) {
+    const rate = (-2.2 - state.gLoad) * 0.24;
+    state.gBlackout = clamp(state.gBlackout - rate * dt, -1, 1);
+  } else {
+    const recRate = state.gLocActive ? 0.34 : 0.52;
+    if (Math.abs(state.gBlackout) <= recRate * dt) {
+      state.gBlackout = 0;
+    } else {
+      state.gBlackout -= Math.sign(state.gBlackout) * recRate * dt;
+    }
+  }
+  if (Math.abs(state.gBlackout) >= 0.96) {
+    state.gLocActive = true;
+  } else if (Math.abs(state.gBlackout) <= 0.46) {
+    state.gLocActive = false;
+  }
 
   const forceWorld = qRotateVec(state.quat, forceBody);
   // Gravity in world space
@@ -608,18 +635,23 @@ export function stepFlightPhysics(
   const groundGearH = -1.50;
   const tailWheelH = -0.49;
   const contactPoints: Array<{ localPos: Vec3; partId: PartId; springK: number; dampC: number; isWheel: boolean }> = [
-    // Lower & aft belly (critically overdamped so crashes absorb energy instead of bouncing like rubber)
-    { localPos: { x: 0, y: -0.78, z: -0.45 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
-    { localPos: { x: 0, y: -0.42, z: 2.15 }, partId: 'fuselage', springK: 50000, dampC: 30000, isWheel: false },
-    // Nose cowling bottom/top & spinning propeller blade bottom tip
-    { localPos: { x: 0, y: -0.66, z: -2.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
+    // Lower & aft belly (stiff enough to support weight within ~3cm and slide on belly without sinking!)
+    { localPos: { x: 0, y: -0.78, z: -0.45 }, partId: 'fuselage', springK: 220000, dampC: 42000, isWheel: false },
+    { localPos: { x: 0, y: -0.42, z: 2.15 }, partId: 'fuselage', springK: 220000, dampC: 42000, isWheel: false },
+    // Nose cowling bottom/top
+    { localPos: { x: 0, y: -0.66, z: -2.15 }, partId: 'fuselage', springK: 220000, dampC: 42000, isWheel: false },
     { localPos: { x: 0, y: 0.66, z: -2.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
-    { localPos: { x: 0, y: 0, z: -2.65 }, partId: 'propeller', springK: 55000, dampC: 36000, isWheel: false },
-    { localPos: { x: 0, y: -1.18, z: -2.62 }, partId: 'propeller', springK: 50000, dampC: 32000, isWheel: false },
     // Dorsal canopy & upper spine (inverted impact immediately breaks aircraft!)
     { localPos: { x: 0, y: 0.82, z: -0.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
     { localPos: { x: 0, y: 0.58, z: 1.45 }, partId: 'fuselage', springK: 50000, dampC: 32000, isWheel: false },
   ];
+
+  if (!damage.parts.propeller.detached) {
+    contactPoints.push(
+      { localPos: { x: 0, y: 0, z: -2.65 }, partId: 'propeller', springK: 55000, dampC: 36000, isWheel: false },
+      { localPos: { x: 0, y: -1.18, z: -2.62 }, partId: 'propeller', springK: 50000, dampC: 32000, isWheel: false },
+    );
+  }
 
   if (!damage.parts.tail_v.detached) {
     contactPoints.push({ localPos: { x: 0, y: 1.25, z: 2.45 }, partId: 'tail_v', springK: 48000, dampC: 28000, isWheel: false });
@@ -654,6 +686,8 @@ export function stepFlightPhysics(
 
   let fatalCrashImpact = false;
   let offRunwayBellyGrind = false;
+  let bellyTouchSpeed = 0;
+  let bellyOnRunway = false;
 
   for (const cp of contactPoints) {
     const worldOffset = qRotateVec(state.quat, cp.localPos);
@@ -696,12 +730,16 @@ export function stepFlightPhysics(
           }
         } else if (cp.partId === 'fuselage') {
           const invertedHit = cp.localPos.y > 0.45 && (airspeed > 10 || sinkSpeed > 2.2);
-          const mountainHardHit = !tq.onRunway && (airspeed > 32 || (airspeed > 20 && (sinkSpeed > 5.0 || -pointVel.y > 6.2)));
+          const mountainHardHit = !tq.onRunway && (airspeed > 48 || (airspeed > 24 && (sinkSpeed > 5.5 || -pointVel.y > 6.8)));
           const runwayHardHit = tq.onRunway && airspeed > 28 && (sinkSpeed > 7.5 || -pointVel.y > 8.8);
           if ((invertedHit || mountainHardHit || runwayHardHit) && !damage.destroyed) {
             fatalCrashImpact = true;
-          } else if (!tq.onRunway && airspeed > 14) {
-            offRunwayBellyGrind = true;
+          } else if (cp.localPos.y <= 0) {
+            bellyTouchSpeed = Math.max(bellyTouchSpeed, airspeed);
+            if (tq.onRunway) bellyOnRunway = true;
+            if (!tq.onRunway && airspeed > 14) {
+              offRunwayBellyGrind = true;
+            }
           }
         }
       } else if (sinkSpeed > 11.5) {
@@ -726,7 +764,7 @@ export function stepFlightPhysics(
       const vFwd = v3Dot(vTan, fwdTan);
       const vSide = v3Dot(vTan, rightTan);
 
-      const muFwd = damage.destroyed ? 0.72 : cp.isWheel ? 0.022 + state.brake * 0.65 : tq.onRunway ? 0.95 : 1.45;
+      const muFwd = damage.destroyed ? 0.72 : cp.isWheel ? 0.022 + rawBrake * 0.68 : tq.onRunway ? 0.95 : 1.45;
       const muSide =
         !damage.destroyed && cp.isWheel && Math.abs(state.rudderDeflect) > 0.05
           ? 1.15
@@ -750,7 +788,7 @@ export function stepFlightPhysics(
       const localCpForce = qInvRotateVec(state.quat, totalCpForce);
       const leverPos =
         cp.isWheel && !damage.destroyed && cp.localPos.z < 0
-          ? { x: cp.localPos.x, y: cp.localPos.y, z: cp.localPos.z * 0.15 }
+          ? { x: cp.localPos.x, y: cp.localPos.y * 0.32, z: cp.localPos.z * 0.15 }
           : cp.localPos;
       torqueBody = v3Add(torqueBody, v3Cross(leverPos, localCpForce));
 
@@ -760,14 +798,28 @@ export function stepFlightPhysics(
     }
   }
 
-  // Rough off-runway mountain belly-skating destroys the airframe rapidly (zero infinite sledding!)
+  // Rough off-runway high-speed belly-skating destroys airframe rapidly (gentle field/runway scrapes degrade fuselage non-lethally!)
   if (offRunwayBellyGrind && !damage.destroyed) {
-    const grindDmg = Math.max(85, (airspeed - 12) * 55) * dt;
-    events.push(
-      ...applyPartDamage(state.id, spec, damage, 'fuselage', grindDmg, state.pos, state.quat, state.vel, 'collision'),
-    );
+    const roughFloor = airspeed <= 26 ? damage.parts.fuselage.maxHp * 0.12 : 0;
+    const avail = Math.max(0, damage.parts.fuselage.hp - roughFloor);
+    const grindDmg = Math.min(avail, Math.max(85, (airspeed - 12) * 55) * dt);
+    if (grindDmg > 0) {
+      events.push(
+        ...applyPartDamage(state.id, spec, damage, 'fuselage', grindDmg, state.pos, state.quat, state.vel, 'collision'),
+      );
+    }
     if (damage.destroyed) {
       fatalCrashImpact = true;
+    }
+  } else if (bellyTouchSpeed > 2.5 && bellyOnRunway && !damage.destroyed) {
+    // Smooth runway belly landing: War Thunder style progressive fuselage scrape down to red critical (never instant-explodes!)
+    const floorHp = damage.parts.fuselage.maxHp * 0.18;
+    const avail = Math.max(0, damage.parts.fuselage.hp - floorHp);
+    const scrapeDmg = Math.min(avail, (2.8 + bellyTouchSpeed * 0.16) * dt);
+    if (scrapeDmg > 0) {
+      events.push(
+        ...applyPartDamage(state.id, spec, damage, 'fuselage', scrapeDmg, state.pos, state.quat, state.vel, 'collision'),
+      );
     }
   }
 
@@ -815,38 +867,53 @@ export function stepFlightPhysics(
     state.overspeedTimer = Math.max(0, state.overspeedTimer - dt);
   }
 
-  // Retractable landing gear structural speed limit (~320 km/h rip, 265 km/h warning)
+  // Retractable landing gear: original War Thunder limits (320 km/h rip / 265 warn),
+  // adapted from the old fixed 1.2 s timer to a physical fatigue model: aero load grows
+  // with dynamic pressure (IAS^2) and actual gear extension, damage accumulates as a
+  // Miner integral and bleeds off elastically when unloaded. Brief excursions survive;
+  // sustained overspeed tears the gear off; extreme overspeed fails almost instantly.
   const hasIntactGear = !damage.parts.gear_l.detached || !damage.parts.gear_r.detached;
-  state.gearOverspeedWarn = !state.isOnGround && hasIntactGear && state.gearPos > 0.25 && state.iasKmh > 265;
-  if (!state.isOnGround && hasIntactGear && state.gearPos > 0.25 && state.iasKmh > 320) {
-    state.gearOverspeedTimer += dt;
-    if (state.gearOverspeedTimer > 1.2) {
+  const gearDeployed = !state.isOnGround && hasIntactGear && state.gearPos > 0.25;
+  state.gearOverspeedWarn = gearDeployed && state.iasKmh > 265;
+  const gearLoadRatio = Math.pow(state.iasKmh / 320, 2) * (0.25 + 0.75 * state.gearPos);
+  if (gearDeployed && gearLoadRatio > 1) {
+    const over = gearLoadRatio - 1;
+    state.gearStress += dt * (1.1 * Math.pow(over, 1.5) + 0.9 * over);
+    if (state.gearStress >= 1) {
       events.push(
         ...applyPartDamage(state.id, spec, damage, 'gear_l', 200, state.pos, state.quat, state.vel, 'overspeed'),
         ...applyPartDamage(state.id, spec, damage, 'gear_r', 200, state.pos, state.quat, state.vel, 'overspeed'),
       );
-      state.gearOverspeedTimer = 0;
+      state.gearStress = 0;
     }
   } else {
-    state.gearOverspeedTimer = Math.max(0, state.gearOverspeedTimer - dt);
+    state.gearStress = Math.max(0, state.gearStress - dt * 0.22);
   }
 
-  // Flaps structural speed limit (Stage 2 > 285 km/h rip / > 240 warn; Stage 1 > 390 km/h rip / > 340 warn)
+  // Flaps: original limits kept (Stage 2 > 285 km/h rip / > 240 warn; Stage 1 > 390 / > 340),
+  // adapted from the old fixed 1.3 s timer to a physical fatigue model: load scales with
+  // dynamic pressure (IAS^2 vs the stage limit) and actual flap deflection (flapsPos), so
+  // deploying at speed loads the surface progressively as it extends. At 300 km/h on landing
+  // flaps the load builds over ~6 s (retract or slow down to survive); at 600 km/h they tear
+  // during deployment; at 1000 km/h failure is near-instant. No fixed timer anywhere.
   const flapWarnLimit = state.flapsStage === 2 ? 240 : state.flapsStage === 1 ? 340 : 9999;
   const flapRipLimit = state.flapsStage === 2 ? 285 : state.flapsStage === 1 ? 390 : 9999;
-  state.flapsOverspeedWarn = !state.isOnGround && !state.flapsDamaged && state.flapsStage > 0 && state.iasKmh > flapWarnLimit;
-  if (!state.isOnGround && !state.flapsDamaged && state.flapsStage > 0 && state.iasKmh > flapRipLimit) {
-    state.flapsOverspeedTimer += dt;
-    if (state.flapsOverspeedTimer > 1.3) {
+  const flapsDeployed = !state.isOnGround && !state.flapsDamaged && state.flapsStage > 0 && state.flapsPos > 0.08;
+  state.flapsOverspeedWarn = flapsDeployed && state.iasKmh > flapWarnLimit;
+  const flapLoadRatio = Math.pow(state.iasKmh / flapRipLimit, 2) * (0.3 + 0.7 * state.flapsPos);
+  if (flapsDeployed && flapLoadRatio > 1) {
+    const over = flapLoadRatio - 1;
+    state.flapsStress += dt * (0.9 * Math.pow(over, 1.5) + 1.3 * over);
+    if (state.flapsStress >= 1) {
       state.flapsDamaged = true;
       state.flapsJustRipped = true;
       state.flapsStage = 0;
       state.flapsPos = 0;
-      state.flapsOverspeedTimer = 0;
+      state.flapsStress = 0;
       state.flapsOverspeedWarn = false;
     }
   } else {
-    state.flapsOverspeedTimer = Math.max(0, state.flapsOverspeedTimer - dt);
+    state.flapsStress = Math.max(0, state.flapsStress - dt * 0.18);
   }
 
   if (state.gLoad > spec.maxGLimit * 1.18 || state.gLoad < spec.minGLimit * 1.25) {
@@ -890,14 +957,14 @@ export function stepFlightPhysics(
 
   // 7. Post-integration strict non-penetration projection + swept impact detection
   const centerTq = terrainQuery(state.pos.x, state.pos.z);
-  let maxRequiredLift = Math.max(0, centerTq.height + 0.78 - state.pos.y);
+  let maxRequiredLift = Math.max(0, centerTq.height + 0.735 - state.pos.y);
   let touchedNonWheelPart: PartId | null = null;
   for (const cp of contactPoints) {
     const wp = v3Add(state.pos, qRotateVec(state.quat, cp.localPos));
     const tq = terrainQuery(wp.x, wp.z);
     const req = cp.isWheel
       ? Math.max(0, tq.height - (wp.y + 0.055))
-      : Math.max(0, tq.height - (wp.y - 0.04));
+      : Math.max(0, tq.height - (wp.y + 0.045));
     if (req > 0 && !cp.isWheel && touchedNonWheelPart === null) {
       touchedNonWheelPart = cp.partId;
     }
@@ -951,6 +1018,32 @@ export function stepFlightPhysics(
       state.angVel = v3Scale(state.angVel, angDamp);
     }
   }
+
+  // War Thunder belly-landing friction, sparks state & progressive scrape wear (runs every frame belly contacts ground)
+  if (!damage.destroyed && (bellyTouchSpeed > 2.5 || (maxRequiredLift > 0 && touchedNonWheelPart === 'fuselage' && airspeed > 2.5))) {
+    const hSpd = Math.hypot(state.vel.x, state.vel.z);
+    state.bellyScraping = hSpd > 2.2;
+    state.bellyScrapeIntensity = clamp((hSpd - 2.2) / 42, 0, 1);
+    if (hSpd > 0.1) {
+      const scrapeDecel = (centerTq.onRunway || bellyOnRunway) ? 8.2 : 11.5;
+      const nextHSpd = Math.max(0, hSpd - scrapeDecel * dt);
+      const ratio = nextHSpd / hSpd;
+      state.vel.x *= ratio;
+      state.vel.z *= ratio;
+    }
+    if (bellyTouchSpeed <= 2.5 && centerTq.onRunway && airspeed > 2.5) {
+      const floorHp = damage.parts.fuselage.maxHp * 0.18;
+      const avail = Math.max(0, damage.parts.fuselage.hp - floorHp);
+      const scrapeDmg = Math.min(avail, (2.8 + airspeed * 0.16) * dt);
+      if (scrapeDmg > 0) {
+        events.push(
+          ...applyPartDamage(state.id, spec, damage, 'fuselage', scrapeDmg, state.pos, state.quat, state.vel, 'collision'),
+        );
+      }
+    }
+  }
+
+  state.brake = state.isOnGround ? rawBrake : 0;
 
   // Safety orientation helper for ground nose-up attitude
   void qConj;

@@ -11,6 +11,7 @@ import {
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
 import {
+  WORLD_LANDMARKS,
   computeTankRoadMask,
   getForestDensity,
   getVisualTerrainHeight,
@@ -33,21 +34,75 @@ interface ShipState {
 }
 
 interface RoadVehicleState {
-  group: THREE.Group;
   waypoints: Array<[number, number]>;
   wpIndex: number;
   posX: number;
   posZ: number;
+  rotY: number;
   speedMs: number;
+}
+
+interface PatrolBoatState {
+  centerX: number;
+  centerZ: number;
+  rx: number;
+  rz: number;
+  angle: number;
+  speed: number;
 }
 
 interface FallingBasketState {
   active: boolean;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
+  rot: THREE.Vector3;
   angVel: THREE.Vector3;
   grounded: boolean;
   splashTriggered: boolean;
+}
+
+/**
+ * Builds a single hollow open-top wicker hot-air balloon basket with top rim lip
+ * and 4 corner suspension struts up to an overhead burner frame (~90 tris, 1 draw call).
+ */
+function createWickerBasketGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pushBox = (w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, rz = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    if (rx !== 0) g.rotateX(rx);
+    if (rz !== 0) g.rotateZ(rz);
+    g.translate(x, y, z);
+    parts.push(g);
+  };
+
+  // Floor plate (4.2 x 4.2)
+  pushBox(4.2, 0.45, 4.2, 0, -2.0, 0);
+  // 4 separate slightly flared hollow walls (4.4 m tall)
+  const wallH = 4.2;
+  const wallT = 0.45;
+  pushBox(4.8, wallH, wallT, 0, 0.1, 2.25, 0.12, 0);
+  pushBox(4.8, wallH, wallT, 0, 0.1, -2.25, -0.12, 0);
+  pushBox(wallT, wallH, 4.8, 2.25, 0.1, 0, 0, -0.12);
+  pushBox(wallT, wallH, 4.8, -2.25, 0.1, 0, 0, 0.12);
+  // Thick woven top rim lip (open center ~4.1 m!)
+  pushBox(5.5, 0.55, 0.65, 0, 2.35, 2.42);
+  pushBox(5.5, 0.55, 0.65, 0, 2.35, -2.42);
+  pushBox(0.65, 0.55, 4.2, 2.42, 2.35, 0);
+  pushBox(0.65, 0.55, 4.2, -2.42, 2.35, 0);
+  // 4 corner suspension struts rising to overhead burner frame
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      pushBox(0.24, 5.0, 0.24, sx * 1.85, 4.85, sz * 1.85, -sz * 0.22, sx * 0.22);
+    }
+  }
+  // Overhead burner frame ring
+  pushBox(2.6, 0.35, 0.35, 0, 7.1, 1.15);
+  pushBox(2.6, 0.35, 0.35, 0, 7.1, -1.15);
+  pushBox(0.35, 0.35, 2.0, 1.15, 7.1, 0);
+  pushBox(0.35, 0.35, 2.0, -1.15, 7.1, 0);
+
+  return mergeGeometries(parts, false) ?? new THREE.BoxGeometry(4.4, 3.6, 4.4);
 }
 
 interface BalloonState {
@@ -73,19 +128,34 @@ export function buildLivingProps(
   const rawGroup = new THREE.Group();
 
   const isClearZone = (x: number, z: number): boolean => {
-    if (Math.abs(x - 65) < 250 && (Math.abs(z - 1760) < 820 || Math.abs(z + 2075) < 800)) return false;
-    if (Math.abs(x - 140) < 405 && Math.abs(z + 110) < 405) return false;
-    if (Math.abs(x + 1050) < 350 && Math.abs(z + 220) < 320) return false;
-    if (Math.abs(x + 710) < 240 && Math.abs(z + 1850) < 295) return false;
-    if (Math.hypot(x - 1720, z + 1480) < 120) return false;
-    if (Math.hypot(x - 960, z - 1780) < 95) return false;
-    if (Math.hypot(x - 440, z - 2120) < 85) return false;
-    if (Math.hypot(x - 720, z - 1520) < 95) return false;
-    if (Math.hypot(x - 1320, z + 180) < 210) return false;
-    if (Math.abs(x - 1320) < 195 && z > 210 && z < 760) return false;
-    if (Math.hypot(x + 240, z + 1080) < 210 || Math.hypot(x - 460, z + 1080) < 210) return false;
-    if (Math.hypot(x - 780, z - 180) < 155) return false;
-    if (Math.hypot(x + 380, z - 1240) < 140 || Math.hypot(x - 360, z + 1520) < 140) return false;
+    // 4 airfields (runway + apron footprints)
+    if (Math.abs(x) < 250 && z > 2050 && z < 3650) return false; // Allied Alpha
+    if (Math.abs(x + 2650) < 230 && z > 950 && z < 2300) return false; // Allied Bravo
+    if (Math.abs(x) < 250 && z < -2200 && z > -3750) return false; // Enemy Alpha
+    if (Math.abs(x - 2550) < 230 && z < -1300 && z > -2650) return false; // Enemy Bravo
+    // Downtown skyline core + industrial district + refinery
+    if (Math.abs(x + 40) < 700 && Math.abs(z + 160) < 640) return false;
+    if (Math.abs(x - 140) < 460 && Math.abs(z + 110) < 460) return false;
+    if (Math.abs(x - 440) < 220 && Math.abs(z - 140) < 220) return false;
+    // Harbor metropolis, Northern citadel, suburbs & villages
+    if (Math.abs(x + 1050) < 480 && Math.abs(z + 220) < 440) return false;
+    if (Math.abs(x + 710) < 340 && Math.abs(z + 1850) < 395) return false;
+    if (Math.hypot(x + 180, z - 1180) < 330) return false; // South Hamlet suburb
+    if (Math.hypot(x + 1820, z - 720) < 200) return false; // West Valley village
+    if (Math.hypot(x - WORLD_LANDMARKS.nwVillage.x, z - WORLD_LANDMARKS.nwVillage.z) < 200) return false;
+    if (Math.hypot(x - WORLD_LANDMARKS.eastBayVillage.x, z - WORLD_LANDMARKS.eastBayVillage.z) < 200) return false;
+    if (Math.hypot(x + 1520, z + 260) < 210 || Math.hypot(x - 740, z - 320) < 210 || Math.hypot(x + 710, z + 2340) < 210 || Math.hypot(x + 1680, z - 620) < 200) return false;
+    if (Math.hypot(x - 1120, z - 260) < 210) return false; // Crossroads village
+    if (Math.hypot(x - 1020, z - 1780) < 160) return false; // Alpine chalets
+    if (Math.hypot(x + 2300, z - 1500) < 260) return false; // Windmill ridge
+    // Landmarks
+    if (Math.hypot(x - 3180, z + 1720) < 140) return false;
+    if (Math.hypot(x - 1480, z - 2380) < 110) return false;
+    if (Math.hypot(x - 920, z - 2860) < 100) return false;
+    if (Math.hypot(x - 1650, z + 180) < 230) return false; // Canyon viaduct
+    if (Math.abs(x - 1650) < 210 && z > 260 && z < 820) return false; // Dam + reservoir
+    if (Math.hypot(x + 240, z + 1080) < 210 || Math.hypot(x - 460, z + 1080) < 210 || Math.hypot(x + 1120, z + 1080) < 210) return false;
+    if (Math.hypot(x + 520, z - 1480) < 160 || Math.hypot(x - 460, z + 1620) < 160) return false; // ground spawns
     if (computeTankRoadMask(x, z) > 0.18) return false;
     return true;
   };
@@ -98,10 +168,10 @@ export function buildLivingProps(
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
 
-  // 1a. Dense Cohesive Forest Belts (open-ended cylinder trunks cut hidden caps -> -15,000 tris!)
-  const maxBroadleaf = 1200;
-  const trunkGeo = new THREE.CylinderGeometry(0.85, 1.3, 4.6, 5, 1, true);
-  const crownGeo = new THREE.IcosahedronGeometry(3.6, 0); // Crisp 20-tri low-poly toy foliage!
+  // 1a. Dense Cohesive Forest Groves (open-ended cylinder trunks, lush overlapping canopies!)
+  const maxBroadleaf = 5800;
+  const trunkGeo = new THREE.CylinderGeometry(0.95, 1.45, 5.2, 5, 1, true);
+  const crownGeo = new THREE.IcosahedronGeometry(4.8, 0);
   const trunkMat = createToyMaterial({ color: 0x734a2d, roughness: 0.8 });
   const crownMat = createToyMaterial({ color: 0xffffff, roughness: 0.68 });
 
@@ -113,32 +183,63 @@ export function buildLivingProps(
 
   const leafPalette = [0x389e47, 0x4db848, 0x2f8543, 0x67bf45, 0x8cc63f];
   let blIdx = 0;
-  for (let i = 0; i < 6500 && blIdx < maxBroadleaf; i++) {
-    const rx = (hash(i * 3.7 + 1) - 0.5) * 4400;
-    const rz = (hash(i * 5.3 + 2) - 0.5) * 5800;
+  // Reserve ~350 broadleaf slots for countryside agricultural hedgerows along field lines (0 extra draw calls)
+  for (let i = 0; i < 18000 && blIdx < maxBroadleaf - 350; i++) {
+    const rx = (hash(i * 3.7 + 1) - 0.5) * 8800;
+    const rz = (hash(i * 5.3 + 2) - 0.5) * 10400;
     if (!isClearZone(rx, rz)) continue;
     const fDens = getForestDensity(rx, rz);
-    if (fDens < 0.30) continue;
+    if (fDens < 0.24) continue;
     const ty = getVisualTerrainHeight(rx, rz);
-    if (ty < 4.5 || ty > 74) continue;
+    if (ty < 4.5 || ty > 76) continue;
 
-    // Plant tight 2-3 tree mini-clumps for cohesive canopy instead of single isolated dots!
-    const clusterN = 1 + (i % 3);
-    for (let k = 0; k < clusterN && blIdx < maxBroadleaf; k++) {
-      const cx = rx + (k === 0 ? 0 : (hash(i * 11.3 + k * 7) - 0.5) * 14);
-      const cz = rz + (k === 0 ? 0 : (hash(i * 13.7 + k * 9) - 0.5) * 14);
+    // Plant tight 4-6 tree overlapping groves for lush forest canopy
+    const clusterN = 3 + (i % 4);
+    for (let k = 0; k < clusterN && blIdx < maxBroadleaf - 350; k++) {
+      const cx = rx + (k === 0 ? 0 : (hash(i * 11.3 + k * 7) - 0.5) * 19);
+      const cz = rz + (k === 0 ? 0 : (hash(i * 13.7 + k * 9) - 0.5) * 19);
       const cty = k === 0 ? ty : getVisualTerrainHeight(cx, cz);
-      if (cty < 4.5 || cty > 76) continue;
-      const sc = 0.95 + hash(i * 7.1 + k) * 0.9;
+      if (cty < 4.5 || cty > 78) continue;
+      const sc = 1.0 + hash(i * 7.1 + k) * 0.95;
 
-      dummy.position.set(cx, cty + 2.0 * sc, cz);
+      dummy.position.set(cx, cty + 2.3 * sc, cz);
       dummy.rotation.set(0, hash(i * 4.2 + k) * Math.PI * 2, 0);
       dummy.scale.set(sc, sc, sc);
       dummy.updateMatrix();
       blTrunks.setMatrixAt(blIdx, dummy.matrix);
 
-      dummy.position.set(cx, cty + 5.9 * sc, cz);
-      dummy.scale.set(sc * 1.15, sc * 1.25, sc * 1.15);
+      dummy.position.set(cx, cty + 6.8 * sc, cz);
+      dummy.scale.set(sc * 1.2, sc * 1.25, sc * 1.2);
+      dummy.updateMatrix();
+      blCrowns.setMatrixAt(blIdx, dummy.matrix);
+      blCrowns.setColorAt(blIdx, c.setHex(leafPalette[blIdx % leafPalette.length]));
+      blIdx++;
+    }
+  }
+  // Countryside hedgerows framing SW and SE agricultural plots (folded into same blTrunks/blCrowns InstancedMesh!)
+  const hedgerowLines: Array<[number, number, number, number, number]> = [
+    [-2100, 950, -1350, 950, 22],
+    [-1950, 1450, -1100, 1450, 24],
+    [-1800, 1850, -1050, 1850, 20],
+    [1150, 750, 2050, 750, 24],
+    [1150, 1250, 2100, 1250, 24],
+  ];
+  for (const [ax, az, bx, bz, steps] of hedgerowLines) {
+    for (let s = 0; s < steps && blIdx < maxBroadleaf; s++) {
+      const u = s / Math.max(1, steps - 1);
+      const hx = ax + (bx - ax) * u + (hash(blIdx * 3.1) - 0.5) * 8;
+      const hz = az + (bz - az) * u + (hash(blIdx * 4.7) - 0.5) * 8;
+      if (!isClearZone(hx, hz)) continue;
+      const hy = getVisualTerrainHeight(hx, hz);
+      if (hy < 4.5 || hy > 65) continue;
+      const sc = 0.8 + hash(blIdx * 2.9) * 0.5;
+      dummy.position.set(hx, hy + 1.8 * sc, hz);
+      dummy.rotation.set(0, hash(blIdx * 6.3) * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      blTrunks.setMatrixAt(blIdx, dummy.matrix);
+      dummy.position.set(hx, hy + 5.2 * sc, hz);
+      dummy.scale.set(sc * 1.15, sc * 1.2, sc * 1.15);
       dummy.updateMatrix();
       blCrowns.setMatrixAt(blIdx, dummy.matrix);
       blCrowns.setColorAt(blIdx, c.setHex(leafPalette[blIdx % leafPalette.length]));
@@ -152,11 +253,11 @@ export function buildLivingProps(
   if (blCrowns.instanceColor) blCrowns.instanceColor.needsUpdate = true;
   rawGroup.add(blTrunks, blCrowns);
 
-  // 1b. Merged 2-tier Alpine Conifers in Highland Taiga & Forest Belts (open-ended cones -> -1 draw call & -5,190 tris!)
-  const maxPines = 1000;
-  const pLowG = new THREE.ConeGeometry(3.5, 6.8, 5, 1, true).toNonIndexed();
-  const pTopG = new THREE.ConeGeometry(2.5, 5.4, 5, 1, true).toNonIndexed();
-  pTopG.translate(0, 3.4, 0);
+  // 1b. Merged 2-tier Alpine Conifers in Highland Taiga & Forest Belts
+  const maxPines = 3400;
+  const pLowG = new THREE.ConeGeometry(4.0, 7.6, 5, 1, true).toNonIndexed();
+  const pTopG = new THREE.ConeGeometry(2.8, 6.0, 5, 1, true).toNonIndexed();
+  pTopG.translate(0, 3.8, 0);
   const pineMergedGeo = mergeGeometries([pLowG, pTopG], false) ?? pLowG;
   pLowG.dispose();
   pTopG.dispose();
@@ -168,30 +269,37 @@ export function buildLivingProps(
   const pinePalette = [0x246b3b, 0x2d7c46, 0x1e5c34, 0x35874c];
 
   let pineIdx = 0;
-  for (let i = 0; i < 6500 && pineIdx < maxPines; i++) {
-    const rx = (hash(i * 9.1 + 11) - 0.5) * 4400;
-    const rz = (hash(i * 11.7 + 13) - 0.5) * 5800;
+  for (let i = 0; i < 14000 && pineIdx < maxPines; i++) {
+    const rx = (hash(i * 9.1 + 11) - 0.5) * 8800;
+    const rz = (hash(i * 11.7 + 13) - 0.5) * 10400;
     if (!isClearZone(rx, rz)) continue;
     const ty = getVisualTerrainHeight(rx, rz);
-    const inAlpineTaiga = ty >= 34 && ty <= 142;
-    const inForestBelt = ty >= 12 && ty <= 142 && getForestDensity(rx, rz) >= 0.42;
+    const inAlpineTaiga = ty >= 32 && ty <= 144;
+    const inForestBelt = ty >= 10 && ty <= 144 && getForestDensity(rx, rz) >= 0.34;
     if (!inAlpineTaiga && !inForestBelt) continue;
 
-    const sc = 1.0 + hash(i * 13.3) * 1.05;
-    dummy.position.set(rx, ty + 2.0 * sc, rz);
-    dummy.rotation.set(0, hash(i * 2.7) * Math.PI * 2, 0);
-    dummy.scale.set(sc * 0.9, sc, sc * 0.9);
-    dummy.updateMatrix();
-    pineTrunks.setMatrixAt(pineIdx, dummy.matrix);
+    const clumps = 2 + (i % 3);
+    for (let k = 0; k < clumps && pineIdx < maxPines; k++) {
+      const cx = rx + (k === 0 ? 0 : (hash(i * 15.1 + k * 5) - 0.5) * 17);
+      const cz = rz + (k === 0 ? 0 : (hash(i * 17.3 + k * 7) - 0.5) * 17);
+      const cty = k === 0 ? ty : getVisualTerrainHeight(cx, cz);
+      if (cty < 8 || cty > 144) continue;
+      const sc = 1.1 + hash(i * 13.3 + k) * 1.0;
+      dummy.position.set(cx, cty + 2.2 * sc, cz);
+      dummy.rotation.set(0, hash(i * 2.7 + k) * Math.PI * 2, 0);
+      dummy.scale.set(sc * 0.9, sc, sc * 0.9);
+      dummy.updateMatrix();
+      pineTrunks.setMatrixAt(pineIdx, dummy.matrix);
 
-    dummy.position.set(rx, ty + 6.0 * sc, rz);
-    dummy.scale.set(sc, sc, sc);
-    dummy.updateMatrix();
-    pineFoliage.setMatrixAt(pineIdx, dummy.matrix);
+      dummy.position.set(cx, cty + 6.4 * sc, cz);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      pineFoliage.setMatrixAt(pineIdx, dummy.matrix);
 
-    const pCol = c.setHex(pinePalette[pineIdx % pinePalette.length]);
-    pineFoliage.setColorAt(pineIdx, pCol);
-    pineIdx++;
+      const pCol = c.setHex(pinePalette[pineIdx % pinePalette.length]);
+      pineFoliage.setColorAt(pineIdx, pCol);
+      pineIdx++;
+    }
   }
   pineTrunks.count = pineIdx;
   pineFoliage.count = pineIdx;
@@ -200,20 +308,20 @@ export function buildLivingProps(
   if (pineFoliage.instanceColor) pineFoliage.instanceColor.needsUpdate = true;
   rawGroup.add(pineTrunks, pineFoliage);
 
-  // 1c. Coastal Palms (220 cohesive shore clusters, open-ended trunk & crown)
-  const maxPalms = 220;
+  // 1c. Coastal Palms (420 cohesive shore clusters)
+  const maxPalms = 420;
   const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.7, 7.2, 5, 1, true), trunkMat, maxPalms);
-  const palmCrowns = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 2.2, 5, 1, true), createToyMaterial({ color: 0x4bc250 }), maxPalms);
+  const palmCrowns = new THREE.InstancedMesh(new THREE.ConeGeometry(3.5, 2.4, 5, 1, true), createToyMaterial({ color: 0x4bc250 }), maxPalms);
   let palmIdx = 0;
-  for (let i = 0; i < 4200 && palmIdx < maxPalms; i++) {
-    const rx = (hash(i * 31.7 + 17) - 0.5) * 4800;
-    const rz = (hash(i * 37.3 + 19) - 0.5) * 5800;
+  for (let i = 0; i < 6500 && palmIdx < maxPalms; i++) {
+    const rx = (hash(i * 31.7 + 17) - 0.5) * 9600;
+    const rz = (hash(i * 37.3 + 19) - 0.5) * 10400;
     if (!isClearZone(rx, rz)) continue;
-    if (Math.hypot(rx - 1720, rz + 1480) < 260) continue; // Keep rocky lighthouse cliffs bare!
+    if (Math.hypot(rx - 3180, rz + 1720) < 280) continue; // Keep rocky lighthouse cliffs bare!
     const ty = getVisualTerrainHeight(rx, rz);
-    if (ty < 0.7 || ty > 4.2) continue;
+    if (ty < 0.7 || ty > 4.6) continue;
 
-    const sc = 0.85 + hash(i * 4.7) * 0.55;
+    const sc = 0.88 + hash(i * 4.7) * 0.6;
     dummy.position.set(rx, ty + 3.4 * sc, rz);
     dummy.rotation.set(0.08 * Math.sin(i), hash(i * 3.1) * Math.PI * 2, 0.08 * Math.cos(i));
     dummy.scale.set(sc, sc, sc);
@@ -232,6 +340,36 @@ export function buildLivingProps(
   palmCrowns.instanceMatrix.needsUpdate = true;
   rawGroup.add(palmTrunks, palmCrowns);
 
+  // 1c-bis. 360 Mossy Hillside & Coastal Boulders / Rock Outcrops (1 InstancedMesh = 1 draw call!)
+  const maxBoulders = 360;
+  const boulders = new THREE.InstancedMesh(
+    new THREE.DodecahedronGeometry(3.2, 0),
+    createToyMaterial({ color: 0x7c7469, roughness: 0.9 }),
+    maxBoulders,
+  );
+  boulders.receiveShadow = true;
+  let bldIdx = 0;
+  for (let i = 0; i < 4500 && bldIdx < maxBoulders; i++) {
+    const rx = (hash(i * 21.3 + 5) - 0.5) * 8600;
+    const rz = (hash(i * 27.9 + 9) - 0.5) * 9800;
+    if (!isClearZone(rx, rz)) continue;
+    const by = getVisualTerrainHeight(rx, rz);
+    if (by < 1.2 || by > 155) continue;
+    // Concentrate boulders near hillsides, shorelines & riverbanks
+    if (by > 5 && by < 22 && hash(i * 41.1) > 0.28) continue;
+    const sx = 0.7 + hash(i * 5.1) * 1.4;
+    const sy = 0.45 + hash(i * 7.3) * 0.75;
+    const sz = 0.7 + hash(i * 9.7) * 1.3;
+    dummy.position.set(rx, by + sy * 0.4, rz);
+    dummy.rotation.set(hash(i * 1.3) * 1.2, hash(i * 2.9) * Math.PI * 2, hash(i * 3.7) * 1.2);
+    dummy.scale.set(sx, sy, sz);
+    dummy.updateMatrix();
+    boulders.setMatrixAt(bldIdx++, dummy.matrix);
+  }
+  boulders.count = bldIdx;
+  boulders.instanceMatrix.needsUpdate = true;
+  rawGroup.add(boulders);
+
   // 1d. 12 Agricultural Farmsteads strictly inside SW Agricultural Valley & NE Farm Basin
   const farmWinMat = createToyMaterial({
     color: 0xffe49e,
@@ -241,18 +379,36 @@ export function buildLivingProps(
     unique: true,
   });
   const barnSpots: Array<[number, number, number]> = [
-    [-580, 920, 0.25],
-    [-860, 1020, -0.4],
-    [-1120, 940, 0.9],
-    [-640, 1280, -0.2],
-    [-880, 1460, 0.45],
-    [-1360, 1520, 0.55],
-    [-560, 1680, -0.7],
-    [-1080, 1740, 0.3],
-    [560, -1760, 1.1],
-    [820, -1840, -0.5],
-    [1040, -2060, 0.75],
-    [680, -2240, -0.35],
+    // SW agricultural valley (x -2400..-700, z 700..2100)
+    [-1500, 1000, 0.25],
+    [-1900, 1200, -0.4],
+    [-1200, 1500, 0.9],
+    [-1700, 1800, -0.2],
+    [-2100, 900, 0.45],
+    [-1000, 1900, 0.55],
+    [-1600, 2050, -0.7],
+    [-2200, 1700, 0.3],
+    // NE farm basin (x 800..2100, z -2900..-1900)
+    [1100, -2200, 1.1],
+    [1500, -2500, -0.5],
+    [1900, -2100, 0.75],
+    [1300, -2700, -0.35],
+    // SE farmland (x 900..2300, z 500..1500)
+    [1200, 800, 0.6],
+    [1700, 1100, -0.9],
+    [2100, 700, 0.15],
+    [1500, 1400, 1.3],
+    // NW farmland & coastal plains
+    [-1250, -2550, 0.4],
+    [-850, -2950, -0.8],
+    [-1500, -2800, 1.0],
+    // Southern plains behind Allied Alpha
+    [-1250, 2650, -0.35],
+    [-850, 3050, 0.55],
+    [-1550, 2900, 1.2],
+    // Far West & East outskirts
+    [-2800, 250, 0.2],
+    [2500, 450, -0.5],
   ];
   const barnColors = [0xd94436, 0xe07e2c, 0xc93b32, 0xd46a2e];
   const barnRoofColors = [0x3d4854, 0x4b5866, 0x2f5a44, 0x4a4e5c];
@@ -282,16 +438,7 @@ export function buildLivingProps(
     const silo = buildToySilo(4.3, 21);
     silo.position.set(sx, sy, sz);
     rawGroup.add(silo);
-    colliders.addBox({
-      id: `farm_silo_${idx}`,
-      minX: sx - 4.6,
-      maxX: sx + 4.6,
-      minY: sy - 2,
-      maxY: sy + 25,
-      minZ: sz - 4.6,
-      maxZ: sz + 4.6,
-      kind: 'building',
-    });
+    colliders.addCylinder(`farm_silo_${idx}`, sx, sz, 4.3, sy - 2, sy + 22, 'building');
 
     const cx = fx - Math.cos(rotY) * 21;
     const cz = fz + Math.sin(rotY) * 17;
@@ -363,22 +510,23 @@ export function buildLivingProps(
   fences.instanceMatrix.needsUpdate = true;
   rawGroup.add(fences);
 
-  // Scenic Railway Loop connecting Industrial City -> Harbor Town -> Strait Rail Bridge -> Northern Island
+  // Scenic Railway Loop routed cleanly around downtown core and crossing the Strait strictly via bridges
   const railCurve = new THREE.CatmullRomCurve3(
     [
-      new THREE.Vector3(460, 0, -520),
-      new THREE.Vector3(-420, 0, -450),
-      new THREE.Vector3(-820, 0, -120),
-      new THREE.Vector3(-560, 0, 560),
-      new THREE.Vector3(240, 0, 520),
-      new THREE.Vector3(620, 0, -280),
-      new THREE.Vector3(460, 0, -885),
-      new THREE.Vector3(460, 0, -1275),
-      new THREE.Vector3(380, 0, -1580),
+      new THREE.Vector3(640, 0, -240),
+      new THREE.Vector3(620, 0, 320),
+      new THREE.Vector3(360, 0, 560),
+      new THREE.Vector3(-420, 0, 580),
+      new THREE.Vector3(-760, 0, 180),
+      new THREE.Vector3(-820, 0, -560),
+      new THREE.Vector3(-1120, 0, -885),
+      new THREE.Vector3(-1120, 0, -1275),
+      new THREE.Vector3(-1240, 0, -1560),
       new THREE.Vector3(-340, 0, -1620),
-      new THREE.Vector3(-240, 0, -1275),
-      new THREE.Vector3(-240, 0, -885),
-      new THREE.Vector3(40, 0, -680),
+      new THREE.Vector3(380, 0, -1580),
+      new THREE.Vector3(460, 0, -1275),
+      new THREE.Vector3(460, 0, -885),
+      new THREE.Vector3(620, 0, -540),
     ],
     true,
   );
@@ -391,10 +539,13 @@ export function buildLivingProps(
   for (let i = 0; i < tiesCount; i++) {
     const p = railCurve.getPointAt(i / tiesCount);
     const tan = railCurve.getTangentAt(i / tiesCount);
-    const ry = Math.max(20.2, getVisualTerrainHeight(p.x, p.z));
-    const trackY = Math.abs(p.z + 1080) < 210 ? (Math.abs(p.x - 460) < 60 ? 22.3 : 26.3) : getVisualTerrainHeight(p.x, p.z) + 0.15;
+    const trackY =
+      Math.abs(p.z + 1080) < 185
+        ? Math.abs(p.x - 460) < 60
+          ? 22.3
+          : 26.3
+        : getVisualTerrainHeight(p.x, p.z) + 0.15;
     dummy.position.set(p.x, Math.max(0.4, trackY), p.z);
-    void ry;
     dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -403,43 +554,39 @@ export function buildLivingProps(
   ties.instanceMatrix.needsUpdate = true;
   rawGroup.add(ties);
 
-  const trainCars: THREE.Group[] = [];
+  // Dual Animated Trains (2 trains x 5 cars = 10 instances -> only 2 draw calls!)
+  const trainBodiesInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(4.0, 3.2, 10.2),
+    createToyMaterial({ color: 0xffffff }),
+    10,
+  );
+  trainBodiesInst.castShadow = true;
+  trainBodiesInst.frustumCulled = false;
+  const locoChimneyGeo = new THREE.CylinderGeometry(0.75, 0.9, 2.8, 7);
+  const trainStacksInst = new THREE.InstancedMesh(
+    locoChimneyGeo,
+    createToyMaterial({ color: 0x2a313a }),
+    2,
+  );
+  trainStacksInst.frustumCulled = false;
   const locoColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x27ae60, 0xd9483b];
-  for (let car = 0; car < 5; car++) {
-    const cg = new THREE.Group();
-    cg.name = `train_car_${car}`;
-    cg.userData.dynamic = true;
-    if (car === 0) {
-      const boiler = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 7.5, 8), createToyMaterial({ color: 0x2a313a }));
-      boiler.rotation.x = Math.PI / 2;
-      boiler.position.set(0, 2.4, -1.2);
-      cg.add(boiler);
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.4, 4.2), createToyMaterial({ color: locoColors[0] }));
-      cab.position.set(0, 3.0, 3.8);
-      cg.add(cab);
-      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.5, 2.6, 7), createToyMaterial({ color: 0xd93829 }));
-      stack.position.set(0, 4.6, -3.5);
-      cg.add(stack);
-    } else {
-      const wagon = new THREE.Mesh(new THREE.BoxGeometry(4.0, 3.2, 10.5), createToyMaterial({ color: locoColors[car] }));
-      wagon.position.y = 2.1;
-      wagon.castShadow = true;
-      cg.add(wagon);
-    }
-    rawGroup.add(cg);
-    trainCars.push(cg);
+  for (let i = 0; i < 10; i++) {
+    trainBodiesInst.setColorAt(i, c.setHex(locoColors[i % 5]));
   }
+  if (trainBodiesInst.instanceColor) trainBodiesInst.instanceColor.needsUpdate = true;
+  rawGroup.add(trainBodiesInst, trainStacksInst);
 
   // 2. 6 Animated Toy Ships cruising open water channels
   const ships: ShipState[] = [];
   const hullColors = [0xd93829, 0x2b7de9, 0x1ca898, 0xe59a24, 0xd9483b, 0x3f8ae2];
   const shipRoutes = [
-    { cx: 110, cz: -1080, rx: 620, rz: 45, ang: 0.0, spd: 0.024 },
-    { cx: 1320, cz: -320, rx: 28, rz: 360, ang: 1.5, spd: 0.030 },
-    { cx: 1850, cz: -620, rx: 220, rz: 520, ang: 2.2, spd: 0.025 },
-    { cx: -2150, cz: 320, rx: 260, rz: 480, ang: 5.1, spd: 0.024 },
-    { cx: 100, cz: 2950, rx: 740, rz: 140, ang: 1.1, spd: 0.020 },
-    { cx: -120, cz: -3250, rx: 820, rz: 160, ang: 3.8, spd: 0.022 },
+    { cx: 110, cz: -1080, rx: 900, rz: 45, ang: 0.0, spd: 0.024 },
+    { cx: 1650, cz: -320, rx: 28, rz: 420, ang: 1.5, spd: 0.030 },
+    { cx: 2600, cz: -900, rx: 300, rz: 600, ang: 2.2, spd: 0.025 },
+    { cx: -3200, cz: 200, rx: 340, rz: 620, ang: 5.1, spd: 0.024 },
+    { cx: 100, cz: 4200, rx: 1100, rz: 160, ang: 1.1, spd: 0.020 },
+    { cx: -120, cz: -4600, rx: 1200, rz: 180, ang: 3.8, spd: 0.022 },
+    { cx: -2450, cz: -1120, rx: 120, rz: 90, ang: 0.7, spd: 0.018 },
   ];
   const wakeMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.42 });
   const whiteShipMat = createToyMaterial({ color: 0xf7f5ef });
@@ -467,30 +614,91 @@ export function buildLivingProps(
     ships.push({ group: sg, centerX: rt.cx, centerZ: rt.cz, rx: rt.rx, rz: rt.rz, angle: rt.ang, speed: rt.spd });
   });
 
-  // 3. 5 Road Cargo Trucks patrolling the connected combined-arms highways & Strait bridges
-  const roadVehicles: RoadVehicleState[] = [];
-  const roadLoops: Array<Array<[number, number]>> = [
-    [[-380, 1240], [-180, 520], [140, -110], [-180, 520]],
-    [[140, -110], [-520, -165], [-1050, -220], [-520, -165]],
-    [[140, -110], [780, 180], [140, -110], [-380, 1240]],
-    [[-240, -820], [-240, -1340], [-710, -1850], [360, -1520], [-710, -1850], [-240, -1340]],
-    [[-380, 1240], [-820, 880], [-1180, 1280], [-820, 880]],
+  // 2b. 12 Animated Coastal Patrol & Fishing Boats (2 InstancedMeshes = 2 draw calls!)
+  const boatRoutes: PatrolBoatState[] = [
+    { centerX: -890, centerZ: -920, rx: 140, rz: 48, angle: 0.2, speed: 0.08 },
+    { centerX: -540, centerZ: -1020, rx: 180, rz: 40, angle: 1.4, speed: 0.06 },
+    { centerX: -1400, centerZ: -1080, rx: 240, rz: 55, angle: 2.8, speed: 0.05 },
+    { centerX: 160, centerZ: -1120, rx: 210, rz: 45, angle: 4.1, speed: 0.07 },
+    { centerX: 820, centerZ: -1050, rx: 280, rz: 60, angle: 0.9, speed: 0.05 },
+    { centerX: 2950, centerZ: -1350, rx: 160, rz: 220, angle: 1.7, speed: 0.06 },
+    { centerX: 2950, centerZ: -450, rx: 140, rz: 190, angle: 3.3, speed: 0.05 },
+    { centerX: -2450, centerZ: -1120, rx: 165, rz: 135, angle: 2.1, speed: 0.07 },
+    { centerX: -2800, centerZ: -1650, rx: 200, rz: 150, angle: 5.2, speed: 0.05 },
+    { centerX: -1250, centerZ: -3500, rx: 320, rz: 110, angle: 0.5, speed: 0.04 },
+    { centerX: 2900, centerZ: 1500, rx: 150, rz: 320, angle: 2.4, speed: 0.05 },
+    { centerX: -2800, centerZ: 3100, rx: 260, rz: 140, angle: 4.5, speed: 0.05 },
   ];
-  const carColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22];
-  roadLoops.forEach((wps, idx) => {
-    const cg = new THREE.Group();
-    cg.name = `road_truck_${idx}`;
-    cg.userData.dynamic = true;
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 6.2), createToyMaterial({ color: carColors[idx] }));
-    chassis.position.y = 1.4;
-    cg.add(chassis);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.3, 3.0), whiteShipMat);
-    roof.position.set(0, 2.8, -0.6);
-    cg.add(roof);
-    rawGroup.add(cg);
-    const [sx, sz] = wps[0];
-    roadVehicles.push({ group: cg, waypoints: wps, wpIndex: 1, posX: sx, posZ: sz, speedMs: 14 + idx * 1.4 });
-  });
+  const pBoatGeo = (() => {
+    const hG = new THREE.BoxGeometry(4.2, 2.2, 12.5).toNonIndexed();
+    hG.translate(0, 1.1, 0);
+    const cG = new THREE.BoxGeometry(3.0, 2.0, 4.6).toNonIndexed();
+    cG.translate(0, 3.0, -1.2);
+    if (hG.attributes.uv) hG.deleteAttribute('uv');
+    if (cG.attributes.uv) cG.deleteAttribute('uv');
+    return mergeGeometries([hG, cG], false) ?? hG;
+  })();
+  const patrolBoatsInst = new THREE.InstancedMesh(pBoatGeo, createToyMaterial({ color: 0xffffff }), boatRoutes.length);
+  const patrolWakesInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(4.0, 11.0), wakeMat, boatRoutes.length);
+  patrolWakesInst.geometry.rotateX(-Math.PI / 2);
+  patrolBoatsInst.frustumCulled = false;
+  patrolWakesInst.frustumCulled = false;
+  const boatPalette = [0xf8f6f0, 0x3b9eff, 0xe86b3a, 0x2ea87e, 0xf4b41a];
+  for (let i = 0; i < boatRoutes.length; i++) {
+    patrolBoatsInst.setColorAt(i, c.setHex(boatPalette[i % boatPalette.length]));
+  }
+  if (patrolBoatsInst.instanceColor) patrolBoatsInst.instanceColor.needsUpdate = true;
+  rawGroup.add(patrolBoatsInst, patrolWakesInst);
+
+  // 3. 36 Instanced Highway & City Vehicles patrolling all islands, bridges & airfields (2 draw calls total!)
+  const roadLoops: Array<Array<[number, number]>> = [
+    [[-180, 1180], [-180, 520], [140, -110], [-180, 520]],
+    [[140, -110], [-520, -165], [-1050, -220], [-520, -165]],
+    [[140, -110], [1120, 260], [140, -110], [-180, 1180]],
+    [[-240, -820], [-240, -1340], [-710, -1850], [360, -1520], [-710, -1850], [-240, -1340]],
+    [[-180, 1180], [-1500, 1000], [-2300, 1500], [-1500, 1000]],
+    [[-1120, -820], [-1120, -1340], [-1820, 720], [-1120, -820]],
+    [[0, -2300], [0, -2975], [2550, -1975], [0, -2300]],
+    [[-460, 160], [420, 160], [420, -580], [-460, -580]],
+    [[460, -820], [460, -1340], [460, -1620], [460, -1340]],
+    [[0, 2150], [1020, 1780], [1480, 2380], [1020, 1780]],
+    [[0, -2300], [-1250, -3100], [-710, -1850], [-1250, -3100]],
+    [[-1050, -220], [-2550, -280], [-2650, 1050], [-2550, -280]],
+  ];
+  const roadVehicles: RoadVehicleState[] = [];
+  const carColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22, 0xe8edf2, 0x7b8896];
+  const vehicleTotal = 36;
+  const vehicleChassis = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(3.2, 1.8, 6.2),
+    createToyMaterial({ color: 0xffffff }),
+    vehicleTotal,
+  );
+  const vehicleCabins = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(2.8, 1.3, 3.0),
+    whiteShipMat,
+    vehicleTotal,
+  );
+  vehicleChassis.frustumCulled = false;
+  vehicleCabins.frustumCulled = false;
+  for (let i = 0; i < vehicleTotal; i++) {
+    const wps = roadLoops[i % roadLoops.length];
+    const startWp = Math.floor(i / roadLoops.length) % wps.length;
+    const nextWp = (startWp + 1) % wps.length;
+    const [ax, az] = wps[startWp];
+    const [bx, bz] = wps[nextWp];
+    const t0 = ((i * 0.37) % 0.85) + 0.05;
+    roadVehicles.push({
+      waypoints: wps,
+      wpIndex: nextWp,
+      posX: ax + (bx - ax) * t0,
+      posZ: az + (bz - az) * t0,
+      rotY: Math.atan2(bx - ax, bz - az),
+      speedMs: 14 + (i % 6) * 2.2,
+    });
+    vehicleChassis.setColorAt(i, c.setHex(carColors[i % carColors.length]));
+  }
+  if (vehicleChassis.instanceColor) vehicleChassis.instanceColor.needsUpdate = true;
+  rawGroup.add(vehicleChassis, vehicleCabins);
 
   // 4. 14 Shootable Hot-Air Balloons with Burst Shreds & Physically Falling Wooden Baskets!
   const balloons: BalloonState[] = [];
@@ -507,24 +715,28 @@ export function buildLivingProps(
     [440, 295, 2020, 0xffc83d],
     [960, 270, 1780, 0xff5a52],
     [-1620, 190, -1060, 0x56d86e],
-    [1620, 185, -1420, 0xff9f3b],
+    [2900, 200, -1500, 0xff9f3b],
     [-680, 220, -1620, 0xff7eb3],
+    [-2600, 230, 900, 0x3ec6ff],
+    [2400, 210, -2400, 0xff5a52],
+    [-180, 260, 2600, 0x56d86e],
+    [900, 240, -900, 0xffc83d],
   ];
 
   const bCount = balloonPositions.length;
   const balloonEnvelopes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(12.0, 18, 12),
+    new THREE.SphereGeometry(12.0, 12, 9),
     createToyMaterial({ color: 0xffffff, roughness: 0.48, rimStrength: 0.35 }),
     bCount,
   );
   const balloonStripes = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(12.2, 18, 6, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
+    new THREE.SphereGeometry(12.2, 12, 5, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.3),
     createToyMaterial({ color: 0xfaf6ec, roughness: 0.48, rimStrength: 0.3 }),
     bCount,
   );
   const balloonBaskets = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(4.4, 3.6, 4.4),
-    createToyMaterial({ color: 0x7c4e2a }),
+    createWickerBasketGeometry(),
+    createToyMaterial({ color: 0x9e6b3b, roughness: 0.85 }),
     bCount,
   );
   balloonEnvelopes.frustumCulled = false;
@@ -549,8 +761,9 @@ export function buildLivingProps(
       respawnTimer: 0,
       fallingBasket: {
         active: false,
-        pos: new THREE.Vector3(bx, by - 18.5, bz),
+        pos: new THREE.Vector3(bx, by - 20.5, bz),
         vel: new THREE.Vector3(),
+        rot: new THREE.Vector3(),
         angVel: new THREE.Vector3(),
         grounded: false,
         splashTriggered: false,
@@ -563,23 +776,72 @@ export function buildLivingProps(
       bState.respawnTimer = 18;
       const burstY = bState.baseY + Math.sin(t * 0.9 + bState.phase) * 7.5;
 
-      // Detach & launch physical falling wooden basket!
+      // Detach & launch physical falling wicker basket (immediate downward drop!)
       const fb = bState.fallingBasket;
       fb.active = true;
       fb.grounded = false;
       fb.splashTriggered = false;
-      fb.pos.set(bx, burstY - 18.5, bz);
-      fb.vel.set((Math.random() - 0.5) * 8, 2.5, (Math.random() - 0.5) * 8);
-      fb.angVel.set((Math.random() - 0.5) * 4.2, (Math.random() - 0.5) * 3.0, (Math.random() - 0.5) * 4.2);
+      fb.pos.set(bx, burstY - 20.5, bz);
+      fb.rot.set(0, bState.rotY, 0);
+      fb.vel.set((Math.random() - 0.5) * 6, -3.5, (Math.random() - 0.5) * 6);
+      fb.angVel.set((Math.random() - 0.5) * 3.8, (Math.random() - 0.5) * 2.6, (Math.random() - 0.5) * 3.8);
 
       onBalloonPop({ x: bx, y: burstY, z: bz }, colHex);
     });
   });
   if (balloonEnvelopes.instanceColor) balloonEnvelopes.instanceColor.needsUpdate = true;
 
-  // 5. 32 Circling Toy Seagulls
+  // 5. High-Voltage Steel Power Pylons from Hydro Dam (1650, 320) to Refinery (440, 140) (1 InstancedMesh = 1 draw call!)
+  {
+    const pParts: THREE.BufferGeometry[] = [];
+    const addBeam = (w: number, h: number, d: number, x: number, y: number, z: number, rz = 0) => {
+      const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      if (g.attributes.uv) g.deleteAttribute('uv');
+      if (rz !== 0) g.rotateZ(rz);
+      g.translate(x, y, z);
+      pParts.push(g);
+    };
+    addBeam(0.9, 28, 0.9, -2.0, 14, 0, -0.09);
+    addBeam(0.9, 28, 0.9, 2.0, 14, 0, 0.09);
+    addBeam(14, 0.7, 0.8, 0, 21.5, 0);
+    addBeam(11, 0.6, 0.8, 0, 26.0, 0);
+    const pylonGeo = mergeGeometries(pParts, false) ?? new THREE.BoxGeometry(2, 26, 2);
+    const pylonSpots: Array<[number, number]> = [];
+    const pylonN = 10;
+    for (let i = 0; i < pylonN; i++) {
+      const u = (i + 0.5) / pylonN;
+      const px = WORLD_LANDMARKS.hydroDam.x * (1 - u) + WORLD_LANDMARKS.refinery.x * u;
+      const pz = (WORLD_LANDMARKS.hydroDam.z - 65) * (1 - u) + (WORLD_LANDMARKS.refinery.z - 90) * u;
+      if (isClearZone(px, pz) && getVisualTerrainHeight(px, pz) > 4.5) {
+        pylonSpots.push([px, pz]);
+      }
+    }
+    if (pylonSpots.length > 0) {
+      const pylons = new THREE.InstancedMesh(
+        pylonGeo,
+        createToyMaterial({ color: 0x62707d, roughness: 0.55, metalness: 0.25 }),
+        pylonSpots.length,
+      );
+      const yaw = Math.atan2(
+        WORLD_LANDMARKS.refinery.x - WORLD_LANDMARKS.hydroDam.x,
+        WORLD_LANDMARKS.refinery.z - WORLD_LANDMARKS.hydroDam.z,
+      );
+      pylonSpots.forEach(([px, pz], i) => {
+        const py = getVisualTerrainHeight(px, pz);
+        dummy.position.set(px, py - 0.5, pz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        pylons.setMatrixAt(i, dummy.matrix);
+      });
+      pylons.instanceMatrix.needsUpdate = true;
+      rawGroup.add(pylons);
+    }
+  }
+
+  // 6. 72 Circling Toy Seagulls across Harbor, Lighthouse, East Bay & Carrier Bay (0 extra draw calls)
   const gullGeo = new THREE.BoxGeometry(2.2, 0.25, 0.6);
-  const gulls = new THREE.InstancedMesh(gullGeo, createToyMaterial({ color: 0xffffff }), 32);
+  const gulls = new THREE.InstancedMesh(gullGeo, createToyMaterial({ color: 0xffffff }), 72);
   gulls.frustumCulled = false;
   rawGroup.add(gulls);
 
@@ -587,27 +849,29 @@ export function buildLivingProps(
   scene.add(batchedProps);
 
   // Re-bind dynamic references to compacted pivots
-  const finalTrainCars = trainCars.map((orig) => batchedProps.getObjectByName(orig.name) ?? orig);
   for (const s of ships) {
     s.group = (batchedProps.getObjectByName(s.group.name) as THREE.Group) ?? s.group;
-  }
-  for (const v of roadVehicles) {
-    v.group = (batchedProps.getObjectByName(v.group.name) as THREE.Group) ?? v.group;
   }
 
   let t = 0;
   let instUploadAccum = 0.05;
   return {
     setQuality(quality: QualityPreset) {
-      const treeScale = quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
+      const isHighOrUltra = quality === 'high' || quality === 'ultra';
+      const treeScale = isHighOrUltra ? 1.0 : quality === 'medium' ? 0.45 : 0.18;
       blTrunks.count = Math.round(blIdx * treeScale);
       blCrowns.count = Math.round(blIdx * treeScale);
       pineTrunks.count = Math.round(pineIdx * treeScale);
       pineFoliage.count = Math.round(pineIdx * treeScale);
       palmTrunks.count = Math.round(palmIdx * treeScale);
       palmCrowns.count = Math.round(palmIdx * treeScale);
+      boulders.visible = quality !== 'low';
+      vehicleChassis.visible = quality !== 'low';
+      vehicleCabins.visible = quality !== 'low';
+      patrolBoatsInst.visible = quality !== 'low';
+      patrolWakesInst.visible = quality !== 'low';
 
-      const showMediumProps = quality === 'high';
+      const showMediumProps = isHighOrUltra;
       bales.visible = showMediumProps;
       fences.visible = showMediumProps;
       gulls.visible = showMediumProps;
@@ -618,15 +882,33 @@ export function buildLivingProps(
       farmWinMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
 
       const baseProg = (t * 0.0065) % 1;
-      for (let cIdx = 0; cIdx < finalTrainCars.length; cIdx++) {
-        const u = (baseProg - cIdx * 0.0024 + 1) % 1;
-        const p = railCurve.getPointAt(u);
-        const tan = railCurve.getTangentAt(u);
-        const trackY = Math.abs(p.z + 1080) < 210 ? (Math.abs(p.x - 460) < 60 ? 22.4 : 26.4) : Math.max(0.4, getVisualTerrainHeight(p.x, p.z)) + 0.35;
-        const carObj = finalTrainCars[cIdx];
-        carObj.position.set(p.x, trackY, p.z);
-        carObj.rotation.y = Math.atan2(tan.x, tan.z) + Math.PI;
+      for (let trainIdx = 0; trainIdx < 2; trainIdx++) {
+        const offsetU = trainIdx * 0.5;
+        for (let cIdx = 0; cIdx < 5; cIdx++) {
+          const u = (baseProg + offsetU - cIdx * 0.0024 + 2) % 1;
+          const p = railCurve.getPointAt(u);
+          const tan = railCurve.getTangentAt(u);
+          const yaw = Math.atan2(tan.x, tan.z) + Math.PI;
+          const trackY =
+            Math.abs(p.z + 1080) < 185
+              ? Math.abs(p.x - 460) < 60
+                ? 22.4
+                : 26.4
+              : Math.max(0.4, getVisualTerrainHeight(p.x, p.z)) + 0.35;
+          dummy.position.set(p.x, trackY + 2.1, p.z);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          trainBodiesInst.setMatrixAt(trainIdx * 5 + cIdx, dummy.matrix);
+          if (cIdx === 0) {
+            dummy.position.set(p.x + Math.sin(yaw) * 3.0, trackY + 4.4, p.z + Math.cos(yaw) * 3.0);
+            dummy.updateMatrix();
+            trainStacksInst.setMatrixAt(trainIdx, dummy.matrix);
+          }
+        }
       }
+      trainBodiesInst.instanceMatrix.needsUpdate = true;
+      trainStacksInst.instanceMatrix.needsUpdate = true;
 
       for (const s of ships) {
         s.angle += s.speed * dt;
@@ -638,21 +920,99 @@ export function buildLivingProps(
         s.group.rotation.y = Math.atan2(dx, dz) + Math.PI;
       }
 
-      for (const v of roadVehicles) {
-        const [tx, tz] = v.waypoints[v.wpIndex];
-        const dx = tx - v.posX;
-        const dz = tz - v.posZ;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 10) {
-          v.wpIndex = (v.wpIndex + 1) % v.waypoints.length;
-        } else {
-          const step = Math.min(dist, v.speedMs * dt);
-          v.posX += (dx / dist) * step;
-          v.posZ += (dz / dist) * step;
-          v.group.rotation.y = Math.atan2(dx, dz);
+      if (patrolBoatsInst.visible) {
+        for (let i = 0; i < boatRoutes.length; i++) {
+          const br = boatRoutes[i];
+          br.angle += br.speed * dt;
+          const bx = br.centerX + Math.cos(br.angle) * br.rx;
+          const bz = br.centerZ + Math.sin(br.angle) * br.rz;
+          const dx = -Math.sin(br.angle) * br.rx;
+          const dz = Math.cos(br.angle) * br.rz;
+          const yaw = Math.atan2(dx, dz) + Math.PI;
+          dummy.position.set(bx, Math.sin(t * 2.1 + i) * 0.18, bz);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          patrolBoatsInst.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(bx - Math.sin(yaw) * 10.5, 0.28, bz - Math.cos(yaw) * 10.5);
+          dummy.updateMatrix();
+          patrolWakesInst.setMatrixAt(i, dummy.matrix);
         }
-        const gy = Math.max(0, queryDrivableSurfaceHeight(v.posX, v.posZ).height);
-        v.group.position.set(v.posX, gy, v.posZ);
+        patrolBoatsInst.instanceMatrix.needsUpdate = true;
+        patrolWakesInst.instanceMatrix.needsUpdate = true;
+      }
+
+      if (vehicleChassis.visible) {
+        for (let i = 0; i < roadVehicles.length; i++) {
+          const v = roadVehicles[i];
+          const [tx, tz] = v.waypoints[v.wpIndex];
+          const dx = tx - v.posX;
+          const dz = tz - v.posZ;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 10) {
+            v.wpIndex = (v.wpIndex + 1) % v.waypoints.length;
+          } else {
+            const step = Math.min(dist, v.speedMs * dt);
+            v.posX += (dx / dist) * step;
+            v.posZ += (dz / dist) * step;
+            v.rotY = Math.atan2(dx, dz);
+          }
+          const gy = Math.max(0, queryDrivableSurfaceHeight(v.posX, v.posZ).height);
+          dummy.position.set(v.posX, gy + 1.4, v.posZ);
+          dummy.rotation.set(0, v.rotY, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          vehicleChassis.setMatrixAt(i, dummy.matrix);
+          dummy.position.set(v.posX - Math.sin(v.rotY) * 0.6, gy + 2.8, v.posZ - Math.cos(v.rotY) * 0.6);
+          dummy.updateMatrix();
+          vehicleCabins.setMatrixAt(i, dummy.matrix);
+        }
+        vehicleChassis.instanceMatrix.needsUpdate = true;
+        vehicleCabins.instanceMatrix.needsUpdate = true;
+      }
+
+      // Integrate actively falling wicker baskets EVERY frame for crisp high-gravity plummet
+      let anyFallingBasket = false;
+      for (let i = 0; i < balloons.length; i++) {
+        const b = balloons[i];
+        const fb = b.fallingBasket;
+        if (!b.alive && fb.active && !fb.grounded) {
+          anyFallingBasket = true;
+          fb.vel.y -= 24.0 * dt;
+          fb.vel.multiplyScalar(Math.max(0, 1 - 0.035 * dt));
+          fb.pos.addScaledVector(fb.vel, dt);
+          fb.rot.x += fb.angVel.x * dt;
+          fb.rot.y += fb.angVel.y * dt;
+          fb.rot.z += fb.angVel.z * dt;
+
+          const groundY = getVisualTerrainHeight(fb.pos.x, fb.pos.z);
+          const floorY = Math.max(0, groundY) + 2.2;
+          if (fb.pos.y <= floorY) {
+            fb.pos.y = floorY;
+            if (groundY <= 0.2 && !fb.splashTriggered) {
+              fb.splashTriggered = true;
+              onWaterSplash?.(fb.pos.x, fb.pos.z);
+            }
+            if (Math.abs(fb.vel.y) > 5.5 && groundY > 0.2) {
+              fb.vel.y = -fb.vel.y * 0.26;
+              fb.vel.x *= 0.5;
+              fb.vel.z *= 0.5;
+              fb.angVel.multiplyScalar(0.5);
+            } else {
+              fb.grounded = true;
+              fb.vel.set(0, 0, 0);
+              fb.rot.set(0.35, b.rotY, 0.22);
+            }
+          }
+          dummy.position.copy(fb.pos);
+          dummy.rotation.set(fb.rot.x, fb.rot.y, fb.rot.z);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          balloonBaskets.setMatrixAt(i, dummy.matrix);
+        }
+      }
+      if (anyFallingBasket) {
+        balloonBaskets.instanceMatrix.needsUpdate = true;
       }
 
       instUploadAccum += dt;
@@ -670,40 +1030,13 @@ export function buildLivingProps(
             balloonEnvelopes.setMatrixAt(i, dummy.matrix);
             balloonStripes.setMatrixAt(i, dummy.matrix);
 
-            if (fb.active && !fb.grounded) {
-              fb.vel.y -= 9.81 * 0.033;
-              fb.vel.multiplyScalar(Math.max(0, 1 - 0.14 * 0.033));
-              fb.pos.addScaledVector(fb.vel, 0.033);
-
-              const groundY = getVisualTerrainHeight(fb.pos.x, fb.pos.z);
-              const floorY = Math.max(0, groundY) + 1.8;
-              if (fb.pos.y <= floorY) {
-                fb.pos.y = floorY;
-                if (groundY <= 0.2 && !fb.splashTriggered) {
-                  fb.splashTriggered = true;
-                  onWaterSplash?.(fb.pos.x, fb.pos.z);
-                }
-                if (Math.abs(fb.vel.y) > 4.5 && groundY > 0.2) {
-                  fb.vel.y = -fb.vel.y * 0.28;
-                  fb.vel.x *= 0.5;
-                  fb.vel.z *= 0.5;
-                  fb.angVel.multiplyScalar(0.5);
-                } else {
-                  fb.grounded = true;
-                  fb.vel.set(0, 0, 0);
-                }
-              }
+            if (!fb.active || fb.grounded) {
+              dummy.position.copy(fb.pos);
+              dummy.rotation.set(fb.rot.x, fb.rot.y, fb.rot.z);
+              dummy.scale.setScalar(1);
+              dummy.updateMatrix();
+              balloonBaskets.setMatrixAt(i, dummy.matrix);
             }
-
-            dummy.position.copy(fb.pos);
-            dummy.rotation.set(
-              fb.grounded ? 0.35 : t * fb.angVel.x,
-              fb.grounded ? b.rotY : t * fb.angVel.y,
-              fb.grounded ? 0.22 : t * fb.angVel.z,
-            );
-            dummy.scale.setScalar(1);
-            dummy.updateMatrix();
-            balloonBaskets.setMatrixAt(i, dummy.matrix);
 
             b.respawnTimer -= 0.033;
             if (b.respawnTimer <= 0) {
@@ -724,7 +1057,7 @@ export function buildLivingProps(
           balloonEnvelopes.setMatrixAt(i, dummy.matrix);
           balloonStripes.setMatrixAt(i, dummy.matrix);
 
-          dummy.position.set(b.baseX, ny - 18.5, b.baseZ);
+          dummy.position.set(b.baseX, ny - 20.5, b.baseZ);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           balloonBaskets.setMatrixAt(i, dummy.matrix);
@@ -737,14 +1070,15 @@ export function buildLivingProps(
         balloonBaskets.instanceMatrix.needsUpdate = true;
 
         if (gulls.visible) {
-          for (let i = 0; i < 32; i++) {
-            const a = t * 0.45 + (i / 32) * Math.PI * 2;
-            const r = 140 + (i % 4) * 75;
-            const cx = i < 20 ? -1020 : 1720;
-            const cz = i < 20 ? -820 : -1480;
+          for (let i = 0; i < 72; i++) {
+            const a = t * 0.45 + (i / 72) * Math.PI * 2;
+            const r = 130 + (i % 4) * 75;
+            const flock = i % 4;
+            const cx = flock === 0 ? -920 : flock === 1 ? WORLD_LANDMARKS.lighthouse.x : flock === 2 ? WORLD_LANDMARKS.eastBayVillage.x : WORLD_LANDMARKS.carrier.x;
+            const cz = flock === 0 ? -820 : flock === 1 ? WORLD_LANDMARKS.lighthouse.z : flock === 2 ? WORLD_LANDMARKS.eastBayVillage.z - 220 : WORLD_LANDMARKS.carrier.z;
             const gx = cx + Math.cos(a) * r;
             const gz = cz + Math.sin(a) * r;
-            const gy = 56 + Math.sin(t * 3 + i) * 4;
+            const gy = 54 + Math.sin(t * 3 + i) * 5;
             dummy.position.set(gx, gy, gz);
             dummy.rotation.set(0, -a, Math.sin(t * 8 + i) * 0.25);
             dummy.scale.setScalar(1);

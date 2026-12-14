@@ -42,18 +42,18 @@ interface SkyKeyframe {
 const KEYFRAMES: readonly SkyKeyframe[] = [
   {
     hour: 0.0,
-    top: 0x060e22,
-    mid: 0x112144,
-    horizon: 0x223863,
-    fog: 0x172748,
-    fogDensity: 0.00024,
-    lightCol: 0x9ec2ff,
-    lightInt: 0.85,
-    hemiSky: 0x456099,
-    hemiGround: 0x181f33,
-    hemiInt: 0.62,
-    godRay: 0.0,
-    cloud: 0x627aa8,
+    top: 0x030714,
+    mid: 0x08132a,
+    horizon: 0x11203e,
+    fog: 0x0b152a,
+    fogDensity: 0.00023,
+    lightCol: 0x82acfa,
+    lightInt: 0.58,
+    hemiSky: 0x263b66,
+    hemiGround: 0x0a0f1c,
+    hemiInt: 0.36,
+    godRay: 0.24,
+    cloud: 0x2a3b5c,
     night: 1.0,
   },
   {
@@ -68,7 +68,7 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     hemiSky: 0xffc2a3,
     hemiGround: 0x4c4854,
     hemiInt: 0.84,
-    godRay: 0.55,
+    godRay: 0.88,
     cloud: 0xffdcc8,
     night: 0.35,
   },
@@ -82,9 +82,9 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     lightCol: 0xfff6e2,
     lightInt: 2.35,
     hemiSky: 0xc4ecff,
-    hemiGround: 0x5d844c,
-    hemiInt: 0.95,
-    godRay: 0.24,
+    hemiGround: 0x6a9458,
+    hemiInt: 1.12,
+    godRay: 0.45,
     cloud: 0xffffff,
     night: 0.0,
   },
@@ -98,9 +98,9 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     lightCol: 0xfff9ea,
     lightInt: 2.45,
     hemiSky: 0xcceeff,
-    hemiGround: 0x638c50,
-    hemiInt: 0.98,
-    godRay: 0.16,
+    hemiGround: 0x709a5c,
+    hemiInt: 1.16,
+    godRay: 0.42,
     cloud: 0xffffff,
     night: 0.0,
   },
@@ -116,24 +116,24 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     hemiSky: 0xffb58a,
     hemiGround: 0x4b3b4e,
     hemiInt: 0.85,
-    godRay: 0.68,
+    godRay: 1.0,
     cloud: 0xffd2b3,
     night: 0.40,
   },
   {
     hour: 20.3,
-    top: 0x09132b,
-    mid: 0x172c58,
-    horizon: 0x2f4b7e,
-    fog: 0x1c2f56,
-    fogDensity: 0.00024,
-    lightCol: 0x9dc2ff,
-    lightInt: 0.95,
-    hemiSky: 0x4b68a3,
-    hemiGround: 0x1a2138,
-    hemiInt: 0.66,
-    godRay: 0.0,
-    cloud: 0x6d84b0,
+    top: 0x050a18,
+    mid: 0x0b1834,
+    horizon: 0x16294f,
+    fog: 0x0f1c36,
+    fogDensity: 0.00023,
+    lightCol: 0x86aef8,
+    lightInt: 0.62,
+    hemiSky: 0x2b416e,
+    hemiGround: 0x0c1120,
+    hemiInt: 0.39,
+    godRay: 0.25,
+    cloud: 0x314366,
     night: 0.96,
   },
 ];
@@ -266,12 +266,21 @@ export class SkyAtmosphere {
     uOvercast: { value: number };
     uLightning: { value: number };
     uTime: { value: number };
+    uRtxMode: { value: number };
   };
 
   private cloudMesh: THREE.InstancedMesh;
   private cloudMat: THREE.MeshLambertMaterial;
   private clouds: CloudCluster[] = [];
-  private readonly cloudPuffCount = 240;
+  /** Smoothed 0..1 presence inside cloud volume at the sampled point (immersion whiteout). */
+  public cloudImmersion = 0;
+  private readonly cloudDensityCol = new THREE.Color();
+  private readonly baseFogColor = new THREE.Color();
+  private readonly baseFogDensity = { value: 0.00015 };
+  private fogOverrideActive = false;
+  private readonly cloudPuffCount = 300;
+  private readonly cloudSunDirUniform = { value: new THREE.Vector3(0.4, 0.8, -0.3) };
+  private readonly cloudSunColorUniform = { value: new THREE.Color(0xfff4dd) };
   private activeQuality: QualityPreset = 'high';
   private lastOvercastScale = 1.0;
   private lastAppliedHour = -999;
@@ -300,13 +309,15 @@ export class SkyAtmosphere {
       uOvercast: { value: 0 },
       uLightning: { value: 0 },
       uTime: { value: 0 },
+      uRtxMode: { value: 0 },
     };
 
-    const skyGeo = new THREE.SphereGeometry(7600, 36, 24);
+    const skyGeo = new THREE.SphereGeometry(10800, 36, 24);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      clipping: false,
       uniforms: this.skyUniforms,
       vertexShader: `
         varying vec3 vDir;
@@ -328,6 +339,7 @@ export class SkyAtmosphere {
         uniform float uOvercast;
         uniform float uLightning;
         uniform float uTime;
+        uniform float uRtxMode;
         varying vec3 vDir;
 
         float hash31(vec3 p) {
@@ -346,20 +358,20 @@ export class SkyAtmosphere {
           col = mix(col, uTopColor, smoothstep(0.20, 0.86, h));
 
           // Rayleigh/Mie horizon haze band blends land/ocean into sky with zero harsh seam
-          float horizonBand = pow(1.0 - h, 5.5);
+          float horizonBand = pow(max(1e-4, 1.0 - h), 5.5);
           col = mix(col, uHorizonColor * 1.06, horizonBand * 0.42);
 
-          vec3 stormSky = mix(vec3(0.42, 0.49, 0.57), vec3(0.08, 0.11, 0.17), uNightFactor);
-          col = mix(col, stormSky, uOvercast * 0.78);
+          vec3 stormSky = mix(vec3(0.32, 0.39, 0.47), vec3(0.08, 0.11, 0.17), uNightFactor);
+          col = mix(col, stormSky, uOvercast * 0.85);
 
-          float clearVis = 1.0 - smoothstep(0.35, 0.95, uOvercast);
+          float clearVis = 1.0 - smoothstep(0.28, 0.90, uOvercast);
 
           if (sDir.y > -0.15) {
             float sunDot = dot(dir, sDir);
-            float sunPosDot = max(sunDot, 0.0);
+            float sunPosDot = max(1e-4, sunDot);
             float sunHorizonFade = smoothstep(-0.14, 0.06, sDir.y);
 
-            col += uSunColor * pow(sunPosDot, 7.0) * 0.36 * sunHorizonFade * (1.0 - uOvercast * 0.72);
+            col += uSunColor * pow(sunPosDot, 7.0) * 0.36 * sunHorizonFade * (1.0 - uOvercast * 0.82);
 
             // Crepuscular radial sun rays in upper/horizon sky (0 extra post-FX cost!)
             vec3 refUp = abs(sDir.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -368,10 +380,15 @@ export class SkyAtmosphere {
             float ang = atan(dot(dir, sUp), dot(dir, sRight));
             float rayPattern = 0.5 + 0.5 * sin(ang * 7.0 + uTime * 0.12) * cos(ang * 4.0 - 0.6);
             float rayCone = pow(sunPosDot, 4.5) * (1.0 - smoothstep(0.991, 0.999, sunDot));
-            col += uSunColor * rayPattern * rayCone * uGodRayStrength * 0.48 * sunHorizonFade * clearVis;
+            float rtxRayScale = uRtxMode > 0.5 ? 1.45 : 1.0;
+            col += uSunColor * rayPattern * rayCone * uGodRayStrength * 0.42 * rtxRayScale * sunHorizonFade * clearVis;
+
+            if (uRtxMode > 0.5) {
+              col += uSunColor * (pow(sunPosDot, 42.0) * 0.85 + pow(sunPosDot, 10.0) * 0.14) * sunHorizonFade * clearVis;
+            }
 
             float sunDisc = smoothstep(0.9985, 0.9992, sunDot) * sunHorizonFade * clearVis;
-            col = mix(col, uSunColor * 1.65, sunDisc);
+            col = mix(col, uSunColor * (uRtxMode > 0.5 ? 4.4 : 1.65), sunDisc);
           }
 
           if (uNightFactor > 0.20) {
@@ -389,10 +406,10 @@ export class SkyAtmosphere {
 
             if (mDir.y > -0.10) {
               float moonDot = dot(dir, mDir);
-              float moonPosDot = max(moonDot, 0.0);
+              float moonPosDot = max(1e-4, moonDot);
               float moonFade = smoothstep(-0.08, 0.06, mDir.y) * nightAlpha;
 
-              col += vec3(0.55, 0.72, 0.98) * pow(moonPosDot, 42.0) * 0.30 * moonFade;
+              col += vec3(0.55, 0.72, 0.98) * pow(moonPosDot, 42.0) * (uRtxMode > 0.5 ? 0.65 : 0.30) * moonFade;
 
               float moonDisc = smoothstep(0.99875, 0.99915, moonDot) * moonFade;
               if (moonDisc > 0.001) {
@@ -404,7 +421,7 @@ export class SkyAtmosphere {
                   smoothstep(0.45, 0.1, length(mUv - vec2(-0.22, 0.18))) * 0.14 +
                   smoothstep(0.35, 0.08, length(mUv - vec2(0.28, -0.15))) * 0.11 +
                   smoothstep(0.26, 0.06, length(mUv - vec2(0.05, 0.32))) * 0.09;
-                vec3 moonCol = vec3(0.95, 0.97, 1.0) * (1.08 - crater);
+                vec3 moonCol = vec3(0.95, 0.97, 1.0) * (uRtxMode > 0.5 ? 2.2 : 1.08 - crater);
                 col = mix(col, moonCol, moonDisc);
               }
             }
@@ -420,20 +437,56 @@ export class SkyAtmosphere {
     this.skyDome.frustumCulled = false;
     scene.add(this.skyDome);
 
-    // 80-tri crisp low-poly rounded puff shaded with fast Lambert material
+    // 80-tri crisp low-poly rounded puff shaded with fast Lambert + silver-lining backlit scattering.
+    // Near-fade dissolves puffs smoothly before camera enters them (zero visible interior!).
     const puffGeo = new THREE.IcosahedronGeometry(1, 1);
     this.cloudMat = new THREE.MeshLambertMaterial({
       color: 0xffffff,
+      transparent: true,
     });
+    this.cloudMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uCloudSunDir = this.cloudSunDirUniform;
+      shader.uniforms.uCloudSunColor = this.cloudSunColorUniform;
+      shader.vertexShader =
+        'varying float vCloudViewZ;\nvarying vec3 vCloudWorldNormal;\nvarying vec3 vCloudViewDir;\n' +
+        shader.vertexShader.replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+          vCloudViewZ = -mvPosition.z;
+          #ifdef USE_INSTANCING
+            vec4 cWorldPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+            vCloudWorldNormal = normalize(mat3(modelMatrix * instanceMatrix) * objectNormal);
+          #else
+            vec4 cWorldPos = modelMatrix * vec4(transformed, 1.0);
+            vCloudWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+          #endif
+          vec3 cvd = cWorldPos.xyz - cameraPosition;
+          float cvLen = length(cvd);
+          vCloudViewDir = cvLen > 0.001 ? cvd / cvLen : vec3(0.0, 1.0, 0.0);`,
+        );
+      shader.fragmentShader =
+        'uniform vec3 uCloudSunDir;\nuniform vec3 uCloudSunColor;\nvarying float vCloudViewZ;\nvarying vec3 vCloudWorldNormal;\nvarying vec3 vCloudViewDir;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float cloudNearFade = smoothstep(22.0, 95.0, max(0.0, vCloudViewZ));
+          if (cloudNearFade < 0.02) discard;
+          float topShade = mix(0.84, 1.10, smoothstep(-0.35, 0.65, vCloudWorldNormal.y));
+          float silverRim = pow(max(1e-4, dot(normalize(vCloudViewDir), normalize(uCloudSunDir))), 3.2) * 0.28;
+          diffuseColor.rgb = max(vec3(0.0), diffuseColor.rgb * topShade + uCloudSunColor * silverRim);
+          diffuseColor.a *= cloudNearFade;`,
+        );
+    };
+    this.cloudMat.customProgramCacheKey = () => 'cloud-silver-nearfade-v3';
     this.cloudMesh = new THREE.InstancedMesh(puffGeo, this.cloudMat, this.cloudPuffCount);
     this.cloudMesh.frustumCulled = false;
 
-    const clusterCount = 40;
+    const clusterCount = 50;
     for (let i = 0; i < clusterCount; i++) {
       this.clouds.push({
-        x: (Math.random() - 0.5) * 9000,
+        x: (Math.random() - 0.5) * 13500,
         y: 280 + Math.random() * 580,
-        z: (Math.random() - 0.5) * 9000,
+        z: (Math.random() - 0.5) * 13500,
         speed: 4 + Math.random() * 6,
         scale: 30 + Math.random() * 38,
       });
@@ -444,7 +497,9 @@ export class SkyAtmosphere {
 
   public setQuality(quality: QualityPreset): void {
     this.activeQuality = quality;
-    this.cloudMesh.count = quality === 'high' ? this.cloudPuffCount : quality === 'medium' ? 150 : 84;
+    this.skyUniforms.uRtxMode.value = quality === 'ultra' ? 1.0 : 0.0;
+    this.cloudMesh.count =
+      quality === 'ultra' || quality === 'high' ? this.cloudPuffCount : quality === 'medium' ? 150 : 84;
   }
 
   public formatClock(): string {
@@ -515,6 +570,8 @@ export class SkyAtmosphere {
     this.skyUniforms.uLightning.value = flash;
 
     const activeDir = t.sunDir.y > -0.05 ? t.sunDir : t.moonDir;
+    this.cloudSunDirUniform.value.copy(activeDir).normalize();
+    this.cloudSunColorUniform.value.copy(t.sunColor);
     const lightFade = 1 - overcast * 0.62;
     this.tmpFlashCol.setHex(0xcce2ff);
     sunLight.color.copy(t.sunColor).lerp(this.tmpFlashCol, flash * 0.7);
@@ -532,16 +589,21 @@ export class SkyAtmosphere {
       scene.fog.density = t.fogDensity * fogMul;
     }
 
-    this.tmpStormCloud.setHex(0x6b7788).lerp(this.tmpNightLerp.setHex(0x2a3342), t.nightFactor);
+    this.tmpStormCloud.setHex(0x6b7788).lerp(this.tmpNightLerp.setHex(0x161c28), t.nightFactor);
     this.cloudMat.color.copy(t.cloudTint).lerp(this.tmpStormCloud, overcast * 0.78);
     this.tmpFlashCol.setHex(0xbad4ff);
     this.cloudMat.emissive.copy(this.cloudMat.color).lerp(this.tmpFlashCol, flash * 0.8);
     this.cloudMat.emissiveIntensity =
-      (this.currentMode === 'night' || t.nightFactor > 0.7 ? 0.16 : 0.14) + flash * 0.9;
+      (this.currentMode === 'night' || t.nightFactor > 0.7 ? 0.07 : 0.14) + flash * 0.9;
 
     this.lastAppliedHour = this.hour;
     this.lastAppliedOvercast = overcast;
     this.lastAppliedLightning = flash;
+    // Remember the clean weather fog so cloud immersion can blend from it per-frame
+    if (scene.fog instanceof THREE.FogExp2) {
+      this.baseFogColor.copy(scene.fog.color);
+      this.baseFogDensity.value = scene.fog.density;
+    }
     void this.activeQuality;
     void TMP_COL_A;
   }
@@ -571,6 +633,7 @@ export class SkyAtmosphere {
     hemiLight: THREE.HemisphereLight,
     scene: THREE.Scene,
     weather?: WeatherState,
+    planePos?: THREE.Vector3,
   ): void {
     this.skyUniforms.uTime.value += dt;
     this.skyDome.position.copy(cameraPos);
@@ -594,7 +657,7 @@ export class SkyAtmosphere {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.x += c.speed * windSpeedMul * dt;
-      if (c.x > 4700) c.x = -4700;
+      if (c.x > 6800) c.x = -6800;
     }
 
     this.cloudUpdateAccum += dt;
@@ -603,5 +666,55 @@ export class SkyAtmosphere {
       this.lastOvercastScale = scaleMul;
       this.updateCloudMatrices(scaleMul);
     }
+
+    // Cloud immersion: sample density at BOTH the camera and the aircraft nose/CG
+    // so flying into a cloud smoothly blends fog & mist to match current sky/cloud tint.
+    const camDens = this.getCloudDensityAt(cameraPos, scaleMul);
+    const planeDens = planePos ? this.getCloudDensityAt(planePos, scaleMul) : 0;
+    const density = Math.max(camDens, planeDens);
+    const target = density > 0.48 ? Math.min(1, (density - 0.48) / 0.52) : 0;
+    this.cloudImmersion += (target - this.cloudImmersion) * (1 - Math.exp(-2.8 * dt));
+    if (scene.fog instanceof THREE.FogExp2) {
+      if (this.cloudImmersion > 0.003) {
+        this.cloudDensityCol.copy(this.cloudMat.color).lerp(this.tmpNightLerp.setHex(0xe8edf2), 0.35 * (1 - this.currentTheme.nightFactor));
+        scene.fog.color.copy(this.baseFogColor).lerp(this.cloudDensityCol, this.cloudImmersion * 0.92);
+        scene.fog.density = this.baseFogDensity.value + this.cloudImmersion * 0.048;
+        this.fogOverrideActive = true;
+      } else if (this.fogOverrideActive) {
+        scene.fog.color.copy(this.baseFogColor);
+        scene.fog.density = this.baseFogDensity.value;
+        this.fogOverrideActive = false;
+      }
+    }
+  }
+
+  /** Max puff falloff (0..1) at a world point; 1 = deep inside a puff core. */
+  public getCloudDensityAt(pos: THREE.Vector3, scaleMul = 1): number {
+    let best = 0;
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      const dx = pos.x - c.x;
+      if (dx > 260 || dx < -260) continue;
+      const dy = pos.y - c.y;
+      const dz = pos.z - c.z;
+      if (dz > 260 || dz < -260 || dy > 160 || dy < -160) continue;
+      const sc = c.scale * scaleMul;
+      for (let j = 0; j < CLOUD_PUFF_OFFSETS.length; j++) {
+        const [ox, oy, oz, r] = CLOUD_PUFF_OFFSETS[j];
+        const px = c.x + ox * sc;
+        const py = c.y + oy * sc;
+        const pz = c.z + oz * sc;
+        const rad = sc * r * 1.15;
+        const ddx = (pos.x - px) / rad;
+        const ddy = (pos.y - py) / (rad * 0.62);
+        const ddz = (pos.z - pz) / rad;
+        const q = ddx * ddx + ddy * ddy + ddz * ddz;
+        if (q < 1) {
+          const v = 1 - q;
+          if (v > best) best = v;
+        }
+      }
+    }
+    return best;
   }
 }

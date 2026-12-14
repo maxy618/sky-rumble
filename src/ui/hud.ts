@@ -4,8 +4,18 @@ import { FLAPS_LABELS_RU, FlightState } from '../physics/aerodynamics';
 import { computeBallisticLeadPoint, getActiveMagAmmo, getReloadRemaining, getReserveAmmo } from '../physics/ballistics';
 import { DamageSeverity } from '../physics/damage';
 import { Vec3, clamp, lerp, qSlerp } from '../physics/math';
-import { ENEMY_RUNWAY_BOUNDS, RUNWAY_BOUNDS } from '../world/islandTerrain';
+import { AIRFIELDS } from '../world/islandTerrain';
 import { DamageDoll } from './damageDoll';
+
+export type ToastStyle = 'info' | 'hit' | 'crit' | 'kill' | 'danger';
+
+const TOAST_PRIORITY: Record<ToastStyle, number> = {
+  hit: 0,
+  info: 1,
+  crit: 2,
+  danger: 3,
+  kill: 4,
+};
 
 export interface HudTeamStats {
   blueAlive: number;
@@ -58,6 +68,7 @@ export class HudView {
 
   public readonly damageDoll: DamageDoll;
   private toastTimer = 0;
+  private toastPriority = 0;
   private hitTimer = 0;
   private projVec = new THREE.Vector3();
   private tmpPos = new THREE.Vector3();
@@ -95,7 +106,10 @@ export class HudView {
         <div class="ticket-track ticket-track-red"><div class="ticket-fill ticket-fill-red" style="width:0%"></div></div>
         <span class="team-side team-red">0/20 RED</span>
       </div>
-      <div class="wt-center-warnings" id="wt-center-warnings"></div>
+      <div class="wt-top-center-stack">
+        <div class="wt-center-warnings" id="wt-center-warnings"></div>
+        <div class="hud-toast hidden" id="hud-toast"></div>
+      </div>
 
       <div class="hud-top-right">
         <div class="quick-icons">
@@ -127,8 +141,6 @@ export class HudView {
           <path d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
         </svg>
       </div>
-
-      <div class="hud-toast hidden" id="hud-toast"></div>
     `;
     container.appendChild(this.root);
 
@@ -164,10 +176,15 @@ export class HudView {
     this.installBtn.classList.toggle('hidden', !avail);
   }
 
-  public showToast(msg: string, duration = 2.6): void {
-    this.toastEl.textContent = msg;
-    this.toastEl.classList.remove('hidden');
+  public showToast(msg: string, duration = 2.6, style: ToastStyle = 'info'): void {
+    const prio = TOAST_PRIORITY[style];
+    if (this.toastTimer > 0 && prio < this.toastPriority) {
+      return;
+    }
+    this.toastPriority = prio;
     this.toastTimer = duration;
+    this.toastEl.textContent = msg;
+    this.toastEl.className = `hud-toast toast-${style}`;
   }
 
   public triggerHitMarker(severity: DamageSeverity = 'hit'): void {
@@ -219,7 +236,10 @@ export class HudView {
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
-      if (this.toastTimer <= 0) this.toastEl.classList.add('hidden');
+      if (this.toastTimer <= 0) {
+        this.toastEl.classList.add('hidden');
+        this.toastPriority = 0;
+      }
     }
 
     if (this.hitTimer > 0) {
@@ -229,21 +249,28 @@ export class HudView {
       }
     }
 
-    // 1. G-LOC Blackout / Redout edge vignette
+    // 1. War Thunder G-LOC Tunnel Vision & Redout -> Pitch-Black Unconsciousness
     const absG = Math.abs(f.gBlackout);
-    if (absG > 0.04) {
-      const rgb = f.gBlackout >= 0 ? '0, 0, 0' : '150, 12, 12';
-      this.gVignetteEl.style.background = `radial-gradient(circle at center, transparent 34%, rgba(${rgb}, ${(absG * 0.88).toFixed(2)}) 100%)`;
+    if (absG > 0.03) {
+      const rgb = f.gBlackout >= 0 ? '0, 0, 0' : '135, 8, 8';
+      const innerPct = Math.max(0, (1 - absG * 1.18) * 58);
+      const midPct = Math.min(100, innerPct + 24);
+      const edgeAlpha = clamp(absG * 1.16, 0, 1);
+      const centerAlpha = f.gBlackout >= 0 ? clamp((absG - 0.72) / 0.25, 0, 0.96) : clamp((absG - 0.8) / 0.2, 0, 0.72);
+      this.gVignetteEl.style.background = `radial-gradient(circle at center, rgba(${rgb}, ${centerAlpha.toFixed(2)}) ${innerPct.toFixed(1)}%, rgba(${rgb}, ${(edgeAlpha * 0.88).toFixed(2)}) ${midPct.toFixed(1)}%, rgba(${rgb}, ${edgeAlpha.toFixed(2)}) 100%)`;
       this.gVignetteEl.style.opacity = '1';
     } else {
       this.gVignetteEl.style.opacity = '0';
     }
 
     // 2. Borderless War Thunder Top-Left Telemetry
+    const gearBothRipped = player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached;
+    const gearOneRipped = !gearBothRipped && (player.damage.parts.gear_l.detached || player.damage.parts.gear_r.detached);
+    const brakingActive = f.isOnGround && f.brake > 0.05 && !gearBothRipped && f.gearPos > 0.65;
     const thrPct = Math.round(f.throttle * 100);
     const isWep = f.throttle > 1.01;
-    const thrText = isWep ? 'WEP' : `${thrPct}%`;
-    const thrCls = isWep ? (f.wepTemp > 0.78 ? 'telem-danger' : 'telem-wep') : '';
+    const thrText = brakingActive && f.throttle <= 0.001 ? 'BRK' : isWep ? 'WEP' : `${thrPct}%`;
+    const thrCls = brakingActive && f.throttle <= 0.001 ? 'telem-wep' : isWep ? (f.wepTemp > 0.78 ? 'telem-danger' : 'telem-wep') : '';
     const ias = Math.round(f.iasKmh);
     const alt = Math.max(0, Math.round(f.pos.y));
     const magAmmo = getActiveMagAmmo(player.guns, player.damage);
@@ -275,8 +302,17 @@ export class HudView {
 
     // Each status item sits cleanly on its own line
     const tags: string[] = [];
-    if (f.gearDown || f.gearPos > 0.05) {
-      tags.push(`<div class="wt-tag">${f.gearPos > 0.95 ? 'GEAR: DOWN' : 'GEAR: MOVING'}</div>`);
+    if (gearBothRipped) {
+      tags.push(`<div class="wt-tag wt-tag-danger">GEAR: RIPPED</div>`);
+    } else if (f.gearDown || f.gearPos > 0.05) {
+      tags.push(
+        `<div class="wt-tag${gearOneRipped ? ' wt-tag-warn' : ''}">GEAR: ${f.gearPos > 0.95 ? 'DOWN' : 'MOVING'}${gearOneRipped ? ' (1 LEG)' : ''}</div>`,
+      );
+    } else if (gearOneRipped) {
+      tags.push(`<div class="wt-tag wt-tag-warn">GEAR: DAMAGED</div>`);
+    }
+    if (brakingActive) {
+      tags.push(`<div class="wt-tag wt-tag-warn">WHEEL BRAKE</div>`);
     }
     if (f.flapsDamaged) {
       tags.push(`<div class="wt-tag wt-tag-danger">FLAPS: RIPPED</div>`);
@@ -307,29 +343,28 @@ export class HudView {
     const engCls = engC > 124 ? 'telem-danger' : engC > 110 ? 'telem-wep' : '';
     const oilC = Math.round(f.oilTempC);
     const oilCls = oilC > 108 ? 'telem-danger' : oilC > 96 ? 'telem-wep' : '';
-    const overheatRow =
-      f.engineTempC > 122 || f.oilTempC > 106
-        ? `<div class="wt-tag wt-tag-danger wt-tag-flash">ENGINE OVERHEAT</div>`
-        : '';
 
     const engineHtml = `
       <div class="telem-row telem-sub ${fuelCls}"><span class="telem-k">FUEL</span><span class="telem-v">${formatFuelClock(f.fuelSec)}</span></div>
       <div class="telem-row telem-sub ${engCls}"><span class="telem-k">ENG</span><span class="telem-v">${engC}°C</span></div>
       <div class="telem-row telem-sub ${oilCls}"><span class="telem-k">OIL</span><span class="telem-v">${oilC}°C</span></div>
-      ${overheatRow}
     `;
     if (engineHtml !== this.prevEngineHtml) {
       this.prevEngineHtml = engineHtml;
       this.engineLinesEl.innerHTML = engineHtml;
     }
 
-    // 3. Top-Center Critical Flight Warnings (STALL, OVERLOAD, RETRACT GEAR/FLAPS, OVERSPEED)
+    // 3. Top-Center Critical Flight & System Warnings (borderless War Thunder typography)
     const centerWarns: string[] = [];
+    if (f.gLocActive) {
+      centerWarns.push(`<div class="center-warn warn-red">LOST CONTROL</div>`);
+    } else if (Math.abs(f.gLoad) > 5.8) {
+      centerWarns.push(
+        `<div class="center-warn ${Math.abs(f.gLoad) > 7.5 ? 'warn-red' : 'warn-amber'}">OVERLOAD ${gTxt}G</div>`,
+      );
+    }
     if (f.isStalling) {
       centerWarns.push(`<div class="center-warn warn-amber">STALL</div>`);
-    }
-    if (Math.abs(f.gLoad) > 7.2) {
-      centerWarns.push(`<div class="center-warn warn-amber">OVERLOAD ${gTxt}G</div>`);
     }
     if (f.gearOverspeedWarn) {
       centerWarns.push(`<div class="center-warn warn-red">RETRACT GEAR! (G)</div>`);
@@ -339,6 +374,25 @@ export class HudView {
     }
     if (f.isOverspeed) {
       centerWarns.push(`<div class="center-warn warn-red">OVERSPEED! REDUCE SPEED</div>`);
+    }
+    if (!player.damage.engineDead && !player.damage.destroyed) {
+      if (f.engineTempC > 125) {
+        centerWarns.push(`<div class="center-warn warn-red">ENGINE OVERHEATED! REDUCE THROTTLE</div>`);
+      } else if (f.oilTempC > 110) {
+        centerWarns.push(`<div class="center-warn warn-red">OIL OVERHEATED! REDUCE THROTTLE</div>`);
+      } else if (f.engineTempC > 118 || f.oilTempC > 103) {
+        centerWarns.push(`<div class="center-warn warn-amber">ENGINE OVERHEATING</div>`);
+      }
+    }
+    if (player.damage.engineDead && !player.damage.destroyed) {
+      centerWarns.push(`<div class="center-warn warn-red">ENGINE DEAD</div>`);
+    } else if (f.fuelSec <= 0 && !player.damage.destroyed) {
+      centerWarns.push(`<div class="center-warn warn-red">OUT OF FUEL</div>`);
+    } else if (f.fuelSec < 90 && !player.damage.destroyed) {
+      centerWarns.push(`<div class="center-warn warn-amber">LOW FUEL</div>`);
+    }
+    if (f.bellyScraping && f.iasKmh > 25 && !player.damage.destroyed) {
+      centerWarns.push(`<div class="center-warn warn-amber">BELLY LANDING · FUSELAGE SCRAPING</div>`);
     }
     const centerHtml = centerWarns.join('');
     if (centerHtml !== this.prevCenterHtml) {
@@ -532,7 +586,7 @@ export class HudView {
     const cx = size * 0.5;
     const cy = size * 0.5;
     const r = cx - 4;
-    const rangeM = 3600;
+    const rangeM = 4600;
 
     ctx.clearRect(0, 0, size, size);
 
@@ -563,25 +617,17 @@ export class HudView {
       return [dx, dz] as const;
     };
 
-    // Allied Southern Runway
-    const [a1x, a1z] = toRadar(0, RUNWAY_BOUNDS.minZ);
-    const [a2x, a2z] = toRadar(0, RUNWAY_BOUNDS.maxZ);
-    ctx.beginPath();
-    ctx.moveTo(a1x, a1z);
-    ctx.lineTo(a2x, a2z);
-    ctx.strokeStyle = 'rgba(116, 194, 255, 0.72)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    // Enemy Northern Runway
-    const [e1x, e1z] = toRadar(0, ENEMY_RUNWAY_BOUNDS.minZ);
-    const [e2x, e2z] = toRadar(0, ENEMY_RUNWAY_BOUNDS.maxZ);
-    ctx.beginPath();
-    ctx.moveTo(e1x, e1z);
-    ctx.lineTo(e2x, e2z);
-    ctx.strokeStyle = 'rgba(255, 114, 102, 0.65)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    // All four runways (2 Allied blue, 2 Enemy red)
+    for (const af of AIRFIELDS) {
+      const [x1, z1] = toRadar(af.cx, af.minZ);
+      const [x2, z2] = toRadar(af.cx, af.maxZ);
+      ctx.beginPath();
+      ctx.moveTo(x1, z1);
+      ctx.lineTo(x2, z2);
+      ctx.strokeStyle = af.team === 'blue' ? 'rgba(116, 194, 255, 0.72)' : 'rgba(255, 114, 102, 0.65)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
 
     for (const t of targets) {
       if (t.damage.destroyed || t.id === f.id) continue;
