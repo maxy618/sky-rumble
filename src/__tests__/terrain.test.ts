@@ -20,12 +20,12 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
 
     // Verify triangle vertex positions at steep canyon & western hill test coordinates
     const testCoords: Array<[number, number]> = [
-      [-680, 450], // Western windmill hill peak
-      [-540, 320], // Steep western slope
-      [760, -120], // Canyon channel wall
-      [645, -185], // Steep canyon ridge
-      [240, 840],  // Southern peak
-      [-312, 173], // Arbitrary off-grid countryside farm point
+      [-1150, 820], // Western windmill hill peak
+      [-840, 520],  // Steep western slope
+      [1320, -180], // Canyon channel bottom
+      [1135, -180], // West canyon bridge rim
+      [380, 1480],  // Southern castle summit
+      [-340, 220],  // Countryside farmstead point
     ];
 
     const raycaster = new THREE.Raycaster();
@@ -42,9 +42,10 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
 
     expect(posAttr.count).toBe((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
     expect(indexAttr.count).toBe(TERRAIN_SEGS * TERRAIN_SEGS * 6);
-    expect(TERRAIN_SIZE).toBe(3400);
+    expect(TERRAIN_SIZE).toBe(8400);
     expect(queryTerrainForPhysics(0, 0).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(70, 50).height).toBe(APRON_SURFACE_Y);
+    expect(queryTerrainForPhysics(0, -700).height).toBe(RUNWAY_SURFACE_Y);
+    expect(queryTerrainForPhysics(85, 95).height).toBe(APRON_SURFACE_Y);
   });
 
   it('pushes intersecting hull probes strictly outside BoxCollider AABBs on nearest face', () => {

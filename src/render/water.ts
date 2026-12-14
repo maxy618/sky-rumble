@@ -16,7 +16,7 @@ export class StylizedWater {
   };
 
   constructor(scene: THREE.Scene) {
-    const geo = new THREE.PlaneGeometry(18000, 18000, 96, 96);
+    const geo = new THREE.PlaneGeometry(24000, 24000, 84, 84);
     geo.rotateX(-Math.PI / 2);
 
     this.uniforms = {
@@ -60,7 +60,7 @@ export class StylizedWater {
 
         void main() {
           float distFromCenter = length(vWorldPos.xz);
-          float shallowMix = 1.0 - smoothstep(450.0, 2200.0, distFromCenter);
+          float shallowMix = 1.0 - smoothstep(700.0, 3400.0, distFromCenter);
           vec3 waterCol = mix(uDeepColor, uShallowColor, shallowMix);
 
           float dFade = 1.0 - smoothstep(400.0, 3200.0, length(cameraPosition - vWorldPos));

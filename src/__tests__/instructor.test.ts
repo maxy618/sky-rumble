@@ -70,4 +70,125 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
     expect(out.roll).toBe(-1);
     expect(out.pitch).toBe(-0.8);
   });
+
+  it('keeps aimDir parked during manual S pitch pull without porpoising', () => {
+    const flight = createFlightState('loop_s', { x: 0, y: 900, z: 0 }, 0, 105, false);
+    const damage = createDamageState(spec);
+    const parkedDir = { x: 0, y: 0, z: -1 };
+    const instructor = new WarThunderInstructor(parkedDir);
+
+    let signFlips = 0;
+    let prevRate = 0;
+    for (let i = 0; i < 120 * 2.5; i++) {
+      const out = instructor.update(flight, spec, damage, { roll: 0, pitch: 1, yaw: 0 }, 1 / 120);
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: out.roll, pitch: out.pitch, yaw: out.yaw, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+      if (i > 25 && Math.sign(flight.angVel.x) !== Math.sign(prevRate) && Math.abs(flight.angVel.x) > 0.08) {
+        signFlips++;
+      }
+      prevRate = flight.angVel.x;
+    }
+
+    // Circle stays parked where the mouse left it!
+    expect(instructor.aimDir.x).toBeCloseTo(parkedDir.x, 4);
+    expect(instructor.aimDir.y).toBeCloseTo(parkedDir.y, 4);
+    expect(instructor.aimDir.z).toBeCloseTo(parkedDir.z, 4);
+    // Smooth sustained nose-up pull with zero oscillation flips!
+    expect(signFlips).toBe(0);
+    expect(flight.angVel.x).toBeGreaterThan(0.35);
+  });
+
+  it('rotates aimDir seamlessly 360 degrees over zenith (+90°) and converges cleanly on diagonal targets', () => {
+    const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+    // Pitch straight up +126 degrees past zenith (+90 deg) -> inverted (+Z)
+    inst.rotateAimByDelta(0, 2.2);
+    expect(inst.aimDir.z).toBeGreaterThan(0.5);
+    expect(inst.aimUp.y).toBeLessThan(-0.5);
+
+    // Diagonal target convergence without pitch oscillation
+    const flight = createFlightState('diag', { x: 0, y: 600, z: 0 }, 0, 95, false);
+    const damage = createDamageState(spec);
+    const diagInst = new WarThunderInstructor({ x: 0.45, y: -0.35, z: -0.82 });
+    let errFinal = 999;
+    for (let i = 0; i < 120 * 3.0; i++) {
+      const out = diagInst.update(flight, spec, damage, { roll: 0, pitch: 0, yaw: 0 }, 1 / 120);
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: out.roll, pitch: out.pitch, yaw: out.yaw, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+      const fwd = qRotateVec(flight.quat, { x: 0, y: 0, z: -1 });
+      errFinal = Math.acos(Math.max(-1, Math.min(1, fwd.x * diagInst.aimDir.x + fwd.y * diagInst.aimDir.y + fwd.z * diagInst.aimDir.z)));
+    }
+    expect(errFinal).toBeLessThan(0.18);
+  });
+
+  it('remains steady without jittering during inverted flight', () => {
+    const flight = createFlightState('inv', { x: 0, y: 800, z: 0 }, 0, 95, false);
+    const damage = createDamageState(spec);
+    // Roll 180 deg inverted
+    flight.quat = { x: 0, y: 0, z: 1, w: 0 };
+    const inst = new WarThunderInstructor({ x: 0, y: -0.25, z: -0.968 });
+    inst.aimUp = { x: 0, y: -1, z: 0 };
+
+    let maxPitchFlip = 0;
+    let lastPitch = 0;
+    for (let i = 0; i < 180; i++) {
+      const out = inst.update(flight, spec, damage, { roll: 0, pitch: 0, yaw: 0 }, 1 / 120);
+      if (i > 10) {
+        maxPitchFlip = Math.max(maxPitchFlip, Math.abs(out.pitch - lastPitch));
+      }
+      lastPitch = out.pitch;
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: out.roll, pitch: out.pitch, yaw: out.yaw, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(maxPitchFlip).toBeLessThan(0.15);
+  });
+
+  it('tracks small, medium, vertical, and diagonal mouse-aim offsets to < 1.5° without oscillation', () => {
+    const cases: Array<[number, number]> = [
+      [5, 0],
+      [15, 0],
+      [0, 10],
+      [0, -10],
+      [20, 15],
+    ];
+    for (const [yawDeg, pitchDeg] of cases) {
+      const f = createFlightState('track', { x: 0, y: 400, z: 0 }, 0, 83, false);
+      const d = createDamageState(spec);
+      const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+      inst.rotateAimByDelta((yawDeg * Math.PI) / 180, (pitchDeg * Math.PI) / 180);
+
+      for (let i = 0; i < 120 * 3.0; i++) {
+        const out = inst.update(f, spec, d, { roll: 0, pitch: 0, yaw: 0 }, 1 / 120);
+        stepFlightPhysics(
+          f,
+          spec,
+          d,
+          { roll: out.roll, pitch: out.pitch, yaw: out.yaw, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+          1 / 120,
+          openSky,
+        );
+      }
+
+      const nose = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+      const errDeg = (Math.acos(Math.max(-1, Math.min(1, nose.x * inst.aimDir.x + nose.y * inst.aimDir.y + nose.z * inst.aimDir.z))) * 180) / Math.PI;
+      expect(errDeg).toBeLessThan(1.5);
+    }
+  });
 });

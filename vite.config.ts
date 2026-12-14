@@ -11,7 +11,7 @@ export default defineConfig({
         name: 'Sky Rumble',
         short_name: 'Sky Rumble',
         description:
-          'Игрушечный 3D авиасимулятор в стиле War Thunder — реальный И-16 тип 10, честная физика, разрушаемость и живой архипелаг.',
+          'Toy-style 3D War Thunder flight simulator featuring the I-16 type 10, authentic aerodynamics, destructible airframes, and a living archipelago.',
         start_url: './',
         scope: './',
         display: 'fullscreen',

@@ -45,15 +45,19 @@ export function applyToyToonShader(
       vec3 viewDir = normalize(vViewPosition);
       float fresnel = pow(1.0 - saturate(dot(normal, viewDir)), 3.0);
       outgoingLight += uRimColor * fresnel * uRimStrength * diffuseColor.rgb;
+      // Warm ground-bounce GI (illuminates underwings, bellies & eaves gently from sunlit terrain/sea)
+      vec3 worldN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+      float groundBounce = pow(max(0.0, -worldN.y), 1.35);
+      outgoingLight += vec3(0.16, 0.14, 0.10) * groundBounce * diffuseColor.rgb;
       // Soft painterly tone curve (between smooth PBR and crisp cel shading)
       float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
-      float toonBoost = mix(0.92, 1.12, smoothstep(0.18, 0.65, lum));
+      float toonBoost = mix(0.92, 1.14, smoothstep(0.18, 0.65, lum));
       outgoingLight *= toonBoost;
       #include <opaque_fragment>
       `,
     );
   };
-  mat.customProgramCacheKey = () => `toy-toon-pbr-v1`;
+  mat.customProgramCacheKey = () => `toy-toon-pbr-v2`;
   return mat;
 }
 
@@ -76,9 +80,13 @@ export function createToyMaterial(opts: ToyToonOptions = {}): THREE.MeshStandard
  * Adds a thin crisp dark-navy inverted-hull outline to aircraft meshes
  * so toy planes stay super readable against clouds and ocean without cluttering the world.
  */
-export function addSelectiveAircraftOutline(root: THREE.Object3D, thickness = 0.028): void {
+export function addSelectiveAircraftOutline(
+  root: THREE.Object3D,
+  thickness = 0.028,
+  outlineColor = 0x151e29,
+): THREE.Mesh[] {
   const outlineMat = new THREE.MeshBasicMaterial({
-    color: 0x151e29,
+    color: outlineColor,
     side: THREE.BackSide,
   });
   outlineMat.onBeforeCompile = (shader) => {
@@ -107,11 +115,14 @@ export function addSelectiveAircraftOutline(root: THREE.Object3D, thickness = 0.
     }
   });
 
+  const created: THREE.Mesh[] = [];
   for (const { mesh } of toAdd) {
     const outMesh = new THREE.Mesh(mesh.geometry, outlineMat);
     outMesh.name = `${mesh.name}_outline`;
     outMesh.castShadow = false;
     outMesh.receiveShadow = false;
     mesh.add(outMesh);
+    created.push(outMesh);
   }
+  return created;
 }

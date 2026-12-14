@@ -51,6 +51,7 @@ body,
 
 /* Borderless War Thunder Telemetry (top-left) */
 .wt-telemetry {
+  z-index: 4;
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
   left: max(16px, env(safe-area-inset-left));
@@ -94,18 +95,92 @@ body,
 
 .wt-tags {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   margin-top: 6px;
 }
 
 .wt-tag {
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.06em;
   color: #eaf5ff;
   text-shadow: var(--shadow);
-  opacity: 0.85;
+  opacity: 0.9;
+}
+
+.wt-engine-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.telem-sub .telem-k {
+  font-size: 10px;
+}
+
+.telem-sub .telem-v {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.wt-center-warnings {
+  position: fixed;
+  top: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.center-warn {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85);
+}
+
+.warn-amber {
+  color: #ffd452;
+  animation: wtFlash 0.55s ease-in-out infinite alternate;
+}
+
+.warn-red {
+  color: #ff4e42;
+  animation: wtFlash 0.48s ease-in-out infinite alternate;
+}
+
+.hud-fps {
+  position: fixed;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  right: max(16px, env(safe-area-inset-right));
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  text-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.hud-fps.fps-good {
+  color: #7ee787;
+}
+
+.hud-fps.fps-warn {
+  color: #ffd452;
+}
+
+.hud-fps.fps-bad {
+  color: #ff5b4d;
 }
 
 .wt-tag-warn {
@@ -116,8 +191,61 @@ body,
   color: #ff5b4d;
 }
 
+.wt-tag-flash {
+  animation: wtFlash 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes wtFlash {
+  from { opacity: 1; }
+  to { opacity: 0.35; }
+}
+
+.g-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.08s linear;
+  z-index: 2;
+}
+
+.enemy-markers {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.enemy-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: #ff564a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.88);
+  pointer-events: none;
+}
+
+.enemy-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.enemy-dist {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: rgba(255, 136, 126, 0.94);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Top-right Radar + Icon Bar */
 .hud-top-right {
+  z-index: 4;
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
   right: max(14px, env(safe-area-inset-right));
@@ -218,14 +346,39 @@ body,
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
 }
 
+.reticle-nose.is-zoom svg {
+  transform: scale(1.22);
+  transition: transform 0.12s ease;
+}
+
+.reticle-hit.hit-normal path {
+  stroke: #ffffff;
+}
+
+.reticle-hit.hit-crit path {
+  stroke: #ffaa2b;
+}
+
+.reticle-hit.hit-crit svg {
+  transform: scale(1.18);
+}
+
+.reticle-hit.hit-fatal path {
+  stroke: #ff3b30;
+}
+
+.reticle-hit.hit-fatal svg {
+  transform: scale(1.36);
+}
+
 .reticle-lead {
   position: fixed;
   top: 0;
   left: 0;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 224, 92, 0.88);
+  border: 1.5px solid rgba(255, 224, 92, 0.88);
   background: rgba(255, 224, 92, 0.14);
 }
 

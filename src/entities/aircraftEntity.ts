@@ -6,7 +6,7 @@ import { FlightState, createFlightState } from '../physics/aerodynamics';
 import { GunRuntime, createGunRuntimes } from '../physics/ballistics';
 import { DamageEvent, DamageModelState, createDamageState } from '../physics/damage';
 import { DebrisSystem } from '../physics/debris';
-import { Vec3, qRotateVec } from '../physics/math';
+import { Vec3, clamp, lerp, qRotateVec, qSlerp } from '../physics/math';
 import { addSelectiveAircraftOutline, applyToyToonShader } from '../render/toonPbrMaterial';
 
 let cachedI16Scene: THREE.Group | null = null;
@@ -48,8 +48,13 @@ export class AircraftEntity {
   private propBlurMesh: THREE.Mesh | null = null;
   private gearLBaseRotZ = 0;
   private gearRBaseRotZ = 0;
+  private flapLBaseY = -0.75;
+  private flapRBaseY = -0.75;
+  private flapLBaseRotX = 0;
+  private flapRBaseRotX = 0;
   private muzzleFlashes: THREE.Mesh[] = [];
   private muzzleTimers: number[] = [];
+  private outlineMeshes: THREE.Mesh[] = [];
 
   constructor(
     id: string,
@@ -160,7 +165,21 @@ export class AircraftEntity {
       }
     });
 
-    addSelectiveAircraftOutline(this.root, 0.016);
+    this.outlineMeshes = addSelectiveAircraftOutline(
+      this.root,
+      this.isPlayer ? 0.018 : 0.042,
+      this.isPlayer ? 0x151e29 : 0xe83b35,
+    );
+    if (!this.isPlayer) {
+      this.setOutlineHighlighted(false);
+    }
+  }
+
+  public setOutlineHighlighted(highlighted: boolean): void {
+    const show = this.isPlayer ? true : highlighted;
+    for (const m of this.outlineMeshes) {
+      m.visible = show;
+    }
   }
 
   private bindNodes(): void {
@@ -201,6 +220,14 @@ export class AircraftEntity {
     }
     if (this.nodes.gear_l) this.gearLBaseRotZ = this.nodes.gear_l.rotation.z;
     if (this.nodes.gear_r) this.gearRBaseRotZ = this.nodes.gear_r.rotation.z;
+    if (this.nodes.flap_l) {
+      this.flapLBaseY = this.nodes.flap_l.position.y;
+      this.flapLBaseRotX = this.nodes.flap_l.rotation.x;
+    }
+    if (this.nodes.flap_r) {
+      this.flapRBaseY = this.nodes.flap_r.position.y;
+      this.flapRBaseRotX = this.nodes.flap_r.rotation.x;
+    }
   }
 
   public reset(pos: Vec3, yawRad: number, initialSpeedMs: number, gearDown: boolean): void {
@@ -217,6 +244,11 @@ export class AircraftEntity {
   public repairAndReload(): void {
     this.damage = createDamageState(this.spec);
     this.guns = createGunRuntimes(this.spec);
+    this.flight.fuelSec = this.flight.maxFuelSec;
+    this.flight.engineTempC = 74;
+    this.flight.oilTempC = 62;
+    this.flight.wepTemp = 0;
+    this.flight.flapsDamaged = false;
     for (const key of Object.keys(this.nodes)) {
       this.nodes[key].visible = true;
     }
@@ -248,9 +280,15 @@ export class AircraftEntity {
     }
   }
 
-  public syncVisuals(): void {
-    this.root.position.set(this.flight.pos.x, this.flight.pos.y, this.flight.pos.z);
-    this.root.quaternion.set(this.flight.quat.x, this.flight.quat.y, this.flight.quat.z, this.flight.quat.w);
+  public syncVisuals(alpha = 1): void {
+    const a = clamp(alpha, 0, 1);
+    const rx = lerp(this.flight.prevPos.x, this.flight.pos.x, a);
+    const ry = lerp(this.flight.prevPos.y, this.flight.pos.y, a);
+    const rz = lerp(this.flight.prevPos.z, this.flight.pos.z, a);
+    const rq = qSlerp(this.flight.prevQuat, this.flight.quat, a);
+
+    this.root.position.set(rx, ry, rz);
+    this.root.quaternion.set(rq.x, rq.y, rq.z, rq.w);
 
     // Sync detached part visibility
     for (const partId of Object.keys(this.spec.parts) as PartId[]) {
@@ -277,11 +315,11 @@ export class AircraftEntity {
       }
     }
 
-    // Control surface animations
+    // Control surface animations (flaps deploy deeply and clearly in Combat & Landing stages!)
     const maxAil = 0.42;
     const maxElev = 0.45;
     const maxRud = 0.48;
-    const maxFlap = 0.68;
+    const maxFlap = 1.02;
 
     if (this.nodes.aileron_l) {
       this.nodes.aileron_l.rotation.x = this.flight.aileronDeflect * maxAil;
@@ -290,10 +328,14 @@ export class AircraftEntity {
       this.nodes.aileron_r.rotation.x = -this.flight.aileronDeflect * maxAil;
     }
     if (this.nodes.flap_l) {
-      this.nodes.flap_l.rotation.x = this.flight.flapsPos * maxFlap;
+      this.nodes.flap_l.visible = !this.flight.flapsDamaged && !this.damage.parts.wing_l.detached;
+      this.nodes.flap_l.rotation.x = this.flapLBaseRotX + this.flight.flapsPos * maxFlap;
+      this.nodes.flap_l.position.y = this.flapLBaseY - this.flight.flapsPos * 0.085;
     }
     if (this.nodes.flap_r) {
-      this.nodes.flap_r.rotation.x = this.flight.flapsPos * maxFlap;
+      this.nodes.flap_r.visible = !this.flight.flapsDamaged && !this.damage.parts.wing_r.detached;
+      this.nodes.flap_r.rotation.x = this.flapRBaseRotX + this.flight.flapsPos * maxFlap;
+      this.nodes.flap_r.position.y = this.flapRBaseY - this.flight.flapsPos * 0.085;
     }
     if (this.nodes.elevator_l) {
       this.nodes.elevator_l.rotation.x = -this.flight.elevatorDeflect * maxElev;

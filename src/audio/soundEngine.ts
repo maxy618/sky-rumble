@@ -71,7 +71,9 @@ export class SoundEngine {
       this.applyVolumes();
     }
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().then(() => this.startContinuousLoops());
+    } else if (this.buffers.size > 0) {
+      this.startContinuousLoops();
     }
     this.unlocked = true;
     if (!this.loadingStarted) {
@@ -80,23 +82,43 @@ export class SoundEngine {
     }
   }
 
+  public getLoadedCount(): number {
+    return this.buffers.size;
+  }
+
+  public getContextState(): string {
+    return this.ctx?.state ?? 'none';
+  }
+
+  private async decodeSlot(id: AudioSlotId, ext: 'ogg' | 'mp3'): Promise<AudioBuffer | null> {
+    if (!this.ctx) return null;
+    try {
+      const resp = await fetch(`./assets/audio/${id}.${ext}`);
+      if (!resp.ok) return null;
+      const arr = await resp.arrayBuffer();
+      return await this.ctx.decodeAudioData(arr);
+    } catch {
+      return null;
+    }
+  }
+
   private async loadAll(): Promise<void> {
     if (!this.ctx) return;
-    const ext = this.preferredExt();
+    const primaryExt = this.preferredExt();
+    const fallbackExt: 'ogg' | 'mp3' = primaryExt === 'ogg' ? 'mp3' : 'ogg';
     await Promise.all(
       ALL_SLOTS.map(async (id) => {
-        try {
-          const resp = await fetch(`./assets/audio/${id}.${ext}`);
-          if (!resp.ok) return;
-          const arr = await resp.arrayBuffer();
-          const buf = await this.ctx!.decodeAudioData(arr);
+        const buf = (await this.decodeSlot(id, primaryExt)) ?? (await this.decodeSlot(id, fallbackExt));
+        if (buf) {
           this.buffers.set(id, buf);
-        } catch {
-          // Graceful fallback if offline or interrupted
         }
       }),
     );
-    this.startContinuousLoops();
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().then(() => this.startContinuousLoops());
+    } else {
+      this.startContinuousLoops();
+    }
   }
 
   private startContinuousLoops(): void {
@@ -224,6 +246,19 @@ export class SoundEngine {
 
   public playHitConfirm(): void {
     this.playOneShot('hit_metal', 0.35, 0.95 + Math.random() * 0.15);
+  }
+
+  public playCriticalHit(): void {
+    this.playOneShot('hit_metal', 0.48, 1.32);
+  }
+
+  public playKillConfirm(): void {
+    this.playOneShot('wing_rip', 0.56, 1.15);
+    this.playOneShot('hit_metal', 0.45, 1.48);
+  }
+
+  public playReloadClick(): void {
+    this.playOneShot('gear_click', 0.42, 1.25);
   }
 
   public playWingRip(): void {

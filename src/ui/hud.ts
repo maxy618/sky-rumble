@@ -1,25 +1,39 @@
 import * as THREE from 'three';
 import { AircraftEntity } from '../entities/aircraftEntity';
-import { TimeOfDay, WeatherMode } from '../input/settings';
 import { FLAPS_LABELS_RU, FlightState } from '../physics/aerodynamics';
-import { getTotalAmmo } from '../physics/ballistics';
-import { Vec3 } from '../physics/math';
+import { getActiveMagAmmo, getReloadRemaining, getReserveAmmo } from '../physics/ballistics';
+import { DamageSeverity } from '../physics/damage';
+import { Vec3, clamp, lerp, qSlerp } from '../physics/math';
 import { DamageDoll } from './damageDoll';
 
 export interface HudCallbacks {
-  onToggleTimeOfDay: () => void;
-  onToggleWeather: () => void;
-  onCycleQuality: () => void;
-  onToggleMute: () => void;
   onOpenSettings: () => void;
   onRespawn: () => void;
   onInstallPwa: () => void;
+}
+
+interface PooledEnemyMarker {
+  el: HTMLDivElement;
+  labelEl: HTMLDivElement;
+  distEl: HTMLDivElement;
+}
+
+function formatFuelClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const mm = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
 export class HudView {
   private readonly root: HTMLElement;
   private readonly telemetryEl: HTMLElement;
   private readonly tagsEl: HTMLElement;
+  private readonly engineLinesEl: HTMLElement;
+  private readonly centerWarnEl: HTMLElement;
+  private readonly fpsEl: HTMLElement;
+  private readonly enemyMarkersEl: HTMLElement;
+  private readonly gVignetteEl: HTMLElement;
   private readonly cursorCircle: HTMLElement;
   private readonly noseCross: HTMLElement;
   private readonly leadPip: HTMLElement;
@@ -27,51 +41,56 @@ export class HudView {
   private readonly radarCanvas: HTMLCanvasElement;
   private readonly radarCtx: CanvasRenderingContext2D;
   private readonly toastEl: HTMLElement;
-  private readonly todBtn: HTMLButtonElement;
-  private readonly weatherBtn: HTMLButtonElement;
-  private readonly muteBtn: HTMLButtonElement;
   private readonly installBtn: HTMLButtonElement;
 
   public readonly damageDoll: DamageDoll;
   private toastTimer = 0;
   private hitTimer = 0;
   private projVec = new THREE.Vector3();
+  private tmpPos = new THREE.Vector3();
+  private tmpAim = new THREE.Vector3();
+  private tmpNose = new THREE.Vector3();
+  private tmpLead = new THREE.Vector3();
+  private tmpQ = new THREE.Quaternion();
+
+  private markerPool: PooledEnemyMarker[] = [];
+  private prevTelemHtml = '';
+  private prevTagsHtml = '';
+  private prevEngineHtml = '';
+  private prevCenterHtml = '';
+  private prevFpsText = '';
 
   constructor(container: HTMLElement, callbacks: HudCallbacks) {
     this.root = document.createElement('div');
     this.root.className = 'hud-layer hidden';
     this.root.innerHTML = `
+      <div class="g-vignette" id="g-vignette"></div>
+      <div class="enemy-markers" id="enemy-markers"></div>
+
       <div class="wt-telemetry">
         <div class="wt-telem-lines" id="wt-telem-lines"></div>
         <div class="wt-tags" id="wt-tags"></div>
+        <div class="wt-engine-lines" id="wt-engine-lines"></div>
       </div>
+
+      <div class="wt-center-warnings" id="wt-center-warnings"></div>
 
       <div class="hud-top-right">
         <div class="quick-icons">
-          <button class="icon-pill" id="btn-tod" title="Время суток">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>
-          </button>
-          <button class="icon-pill" id="btn-weather" title="Погода">
-            <svg viewBox="0 0 24 24"><path d="M18 17H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 10a3.5 3.5 0 0 1 1 7z"/></svg>
-          </button>
-          <button class="icon-pill" id="btn-quality" title="Качество графики">
-            <svg viewBox="0 0 24 24"><path d="M4 17l6-6 4 4 6-8"/><path d="M16 7h4v4"/></svg>
-          </button>
-          <button class="icon-pill" id="btn-mute" title="Звук">
-            <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7m2.8-9.8a9 9 0 0 1 0 12.6"/></svg>
-          </button>
-          <button class="icon-pill" id="btn-respawn" title="На ВПП (R)">
+          <button class="icon-pill" id="btn-respawn" title="Respawn on Runway (J)">
             <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           </button>
-          <button class="icon-pill" id="btn-settings" title="Настройки (Esc)">
+          <button class="icon-pill" id="btn-settings" title="Settings (Esc)">
             <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
           </button>
-          <button class="icon-pill hidden" id="btn-install-hud" title="Установить приложение">
+          <button class="icon-pill hidden" id="btn-install-hud" title="Install App">
             <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
           </button>
         </div>
         <canvas class="mini-radar" width="112" height="112"></canvas>
       </div>
+
+      <div class="hud-fps hidden" id="hud-fps">60 FPS</div>
 
       <div class="reticle-cursor" id="reticle-cursor"></div>
       <div class="reticle-nose" id="reticle-nose">
@@ -83,7 +102,7 @@ export class HudView {
       <div class="reticle-lead hidden" id="reticle-lead"></div>
       <div class="reticle-hit hidden" id="reticle-hit">
         <svg viewBox="0 0 28 28" width="28" height="28">
-          <path d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6" stroke="#ff5e42" stroke-width="2.4" stroke-linecap="round"/>
+          <path d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
         </svg>
       </div>
 
@@ -91,8 +110,13 @@ export class HudView {
     `;
     container.appendChild(this.root);
 
+    this.gVignetteEl = this.root.querySelector('#g-vignette')!;
+    this.enemyMarkersEl = this.root.querySelector('#enemy-markers')!;
     this.telemetryEl = this.root.querySelector('#wt-telem-lines')!;
     this.tagsEl = this.root.querySelector('#wt-tags')!;
+    this.engineLinesEl = this.root.querySelector('#wt-engine-lines')!;
+    this.centerWarnEl = this.root.querySelector('#wt-center-warnings')!;
+    this.fpsEl = this.root.querySelector('#hud-fps')!;
     this.cursorCircle = this.root.querySelector('#reticle-cursor')!;
     this.noseCross = this.root.querySelector('#reticle-nose')!;
     this.leadPip = this.root.querySelector('#reticle-lead')!;
@@ -100,17 +124,10 @@ export class HudView {
     this.toastEl = this.root.querySelector('#hud-toast')!;
     this.radarCanvas = this.root.querySelector('.mini-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
-    this.todBtn = this.root.querySelector('#btn-tod')!;
-    this.weatherBtn = this.root.querySelector('#btn-weather')!;
-    this.muteBtn = this.root.querySelector('#btn-mute')!;
     this.installBtn = this.root.querySelector('#btn-install-hud')!;
 
     this.damageDoll = new DamageDoll(this.root);
 
-    this.todBtn.addEventListener('click', callbacks.onToggleTimeOfDay);
-    this.weatherBtn.addEventListener('click', callbacks.onToggleWeather);
-    this.root.querySelector('#btn-quality')!.addEventListener('click', callbacks.onCycleQuality);
-    this.muteBtn.addEventListener('click', callbacks.onToggleMute);
     this.root.querySelector('#btn-respawn')!.addEventListener('click', callbacks.onRespawn);
     this.root.querySelector('#btn-settings')!.addEventListener('click', callbacks.onOpenSettings);
     this.installBtn.addEventListener('click', callbacks.onInstallPwa);
@@ -124,44 +141,41 @@ export class HudView {
     this.installBtn.classList.toggle('hidden', !avail);
   }
 
-  public setMuteState(muted: boolean): void {
-    this.muteBtn.classList.toggle('is-muted', muted);
-  }
-
-  public setTimeOfDayIcon(mode: TimeOfDay): void {
-    if (mode === 'cycle') {
-      this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`;
-    } else if (mode === 'day') {
-      this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>`;
-    } else if (mode === 'dawn' || mode === 'sunset') {
-      this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="3" x2="12" y2="9"/><line x1="4.2" y1="10.2" x2="5.6" y2="11.6"/><line x1="19.8" y1="10.2" x2="18.4" y2="11.6"/><line x1="2" y1="18" x2="22" y2="18"/></svg>`;
-    } else {
-      this.todBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`;
-    }
-  }
-
-  public setWeatherIcon(mode: WeatherMode): void {
-    if (mode === 'auto') {
-      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>`;
-    } else if (mode === 'clear') {
-      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/></svg>`;
-    } else if (mode === 'cloudy') {
-      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 17H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 10a3.5 3.5 0 0 1 1 7z"/></svg>`;
-    } else if (mode === 'rain') {
-      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 14H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 1 7z"/><path d="M8 17l-1 3m5-3l-1 3m5-3l-1 3"/></svg>`;
-    } else {
-      this.weatherBtn.innerHTML = `<svg viewBox="0 0 24 24"><path d="M18 14H7a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 1 7z"/><path d="M13 14l-2 4h3l-2 4"/></svg>`;
-    }
-  }
-
   public showToast(msg: string, duration = 2.6): void {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = duration;
   }
 
-  public triggerHitMarker(): void {
-    this.hitTimer = 0.16;
+  public triggerHitMarker(severity: DamageSeverity = 'hit'): void {
+    this.hitMarker.classList.remove('hit-normal', 'hit-crit', 'hit-fatal');
+    if (severity === 'fatal') {
+      this.hitMarker.classList.add('hit-fatal');
+      this.hitTimer = 0.38;
+    } else if (severity === 'critical') {
+      this.hitMarker.classList.add('hit-crit');
+      this.hitTimer = 0.28;
+    } else {
+      this.hitMarker.classList.add('hit-normal');
+      this.hitTimer = 0.18;
+    }
+    this.hitMarker.classList.remove('hidden');
+  }
+
+  private getPooledMarker(index: number): PooledEnemyMarker {
+    while (this.markerPool.length <= index) {
+      const el = document.createElement('div');
+      el.className = 'enemy-marker';
+      el.style.display = 'none';
+      const labelEl = document.createElement('div');
+      labelEl.className = 'enemy-label';
+      const distEl = document.createElement('div');
+      distEl.className = 'enemy-dist';
+      el.append(labelEl, distEl);
+      this.enemyMarkersEl.appendChild(el);
+      this.markerPool.push({ el, labelEl, distEl });
+    }
+    return this.markerPool[index];
   }
 
   public update(
@@ -171,8 +185,13 @@ export class HudView {
     camera: THREE.PerspectiveCamera,
     targets: readonly AircraftEntity[],
     freeLook: boolean,
+    zooming = false,
+    fps = 0,
+    showFps = false,
+    interpAlpha = 1,
   ): void {
     const f = player.flight;
+    const alpha = clamp(interpAlpha, 0, 1);
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -181,101 +200,220 @@ export class HudView {
 
     if (this.hitTimer > 0) {
       this.hitTimer -= dt;
-      this.hitMarker.classList.toggle('hidden', this.hitTimer <= 0);
+      if (this.hitTimer <= 0) {
+        this.hitMarker.classList.add('hidden');
+      }
     }
 
-    // 1. Borderless War Thunder Text Telemetry
+    // 1. G-LOC Blackout / Redout edge vignette
+    const absG = Math.abs(f.gBlackout);
+    if (absG > 0.04) {
+      const rgb = f.gBlackout >= 0 ? '0, 0, 0' : '150, 12, 12';
+      this.gVignetteEl.style.background = `radial-gradient(circle at center, transparent 34%, rgba(${rgb}, ${(absG * 0.88).toFixed(2)}) 100%)`;
+      this.gVignetteEl.style.opacity = '1';
+    } else {
+      this.gVignetteEl.style.opacity = '0';
+    }
+
+    // 2. Borderless War Thunder Top-Left Telemetry
     const thrPct = Math.round(f.throttle * 100);
     const isWep = f.throttle > 1.01;
-    const thrText = isWep ? `WEP` : `${thrPct}%`;
+    const thrText = isWep ? 'WEP' : `${thrPct}%`;
     const thrCls = isWep ? (f.wepTemp > 0.78 ? 'telem-danger' : 'telem-wep') : '';
     const ias = Math.round(f.iasKmh);
     const alt = Math.max(0, Math.round(f.pos.y));
-    const ammo = getTotalAmmo(player.guns);
+    const magAmmo = getActiveMagAmmo(player.guns, player.damage);
+    const reserveAmmo = getReserveAmmo(player.guns, player.damage);
+    const reloadSec = getReloadRemaining(player.guns);
     const gTxt = f.gLoad.toFixed(1);
 
-    this.telemetryEl.innerHTML = `
-      <div class="telem-row ${thrCls}"><span class="telem-k">THR</span><span class="telem-v">${thrText}</span></div>
-      <div class="telem-row"><span class="telem-k">IAS</span><span class="telem-v">${ias} км/ч</span></div>
-      <div class="telem-row"><span class="telem-k">ALT</span><span class="telem-v">${alt} м</span></div>
-      <div class="telem-row"><span class="telem-k">G</span><span class="telem-v">${gTxt}</span></div>
-      <div class="telem-row"><span class="telem-k">ШКАС</span><span class="telem-v">${ammo}</span></div>
-    `;
+    let ammoCls = '';
+    let ammoVal = `${magAmmo} / ${reserveAmmo}`;
+    if (reloadSec > 0) {
+      ammoCls = 'telem-wep';
+      ammoVal = `RELOAD ${reloadSec.toFixed(1)}s`;
+    } else if (magAmmo === 0 && reserveAmmo === 0) {
+      ammoCls = 'telem-danger';
+      ammoVal = '0 / 0';
+    }
 
+    const telemHtml = `
+      <div class="telem-row ${thrCls}"><span class="telem-k">THR</span><span class="telem-v">${thrText}</span></div>
+      <div class="telem-row"><span class="telem-k">IAS</span><span class="telem-v">${ias} km/h</span></div>
+      <div class="telem-row"><span class="telem-k">ALT</span><span class="telem-v">${alt} m</span></div>
+      <div class="telem-row"><span class="telem-k">G</span><span class="telem-v">${gTxt}</span></div>
+      <div class="telem-row ${ammoCls}"><span class="telem-k">ShKAS</span><span class="telem-v">${ammoVal}</span></div>
+    `;
+    if (telemHtml !== this.prevTelemHtml) {
+      this.prevTelemHtml = telemHtml;
+      this.telemetryEl.innerHTML = telemHtml;
+    }
+
+    // Each status item sits cleanly on its own line
     const tags: string[] = [];
     if (f.gearDown || f.gearPos > 0.05) {
-      tags.push(`<span class="wt-tag">${f.gearPos > 0.95 ? 'ШАССИ' : 'ШАССИ…'}</span>`);
+      tags.push(`<div class="wt-tag">${f.gearPos > 0.95 ? 'GEAR: DOWN' : 'GEAR: MOVING'}</div>`);
     }
-    if (f.flapsStage > 0) {
-      tags.push(`<span class="wt-tag">ЗАКРЫЛКИ: ${FLAPS_LABELS_RU[f.flapsStage]}</span>`);
+    if (f.flapsDamaged) {
+      tags.push(`<div class="wt-tag wt-tag-danger">FLAPS: RIPPED</div>`);
+    } else if (f.flapsStage > 0) {
+      tags.push(`<div class="wt-tag">FLAPS: ${FLAPS_LABELS_RU[f.flapsStage]}</div>`);
     }
-    if (f.isStalling) {
-      tags.push(`<span class="wt-tag wt-tag-warn">СВАЛИВАНИЕ</span>`);
-    }
-    if (f.isOverspeed) {
-      tags.push(`<span class="wt-tag wt-tag-danger">ФЛАТТЕР!</span>`);
-    }
-    if (Math.abs(f.gLoad) > 7.5) {
-      tags.push(`<span class="wt-tag wt-tag-warn">ПЕРЕГРУЗКА ${gTxt}G</span>`);
+    if (magAmmo === 0 && reserveAmmo === 0 && reloadSec <= 0) {
+      tags.push(`<div class="wt-tag wt-tag-danger">NO AMMO · RTB</div>`);
     }
     if (player.damage.engineDead) {
-      tags.push(`<span class="wt-tag wt-tag-danger">ДВИГАТЕЛЬ ОТКАЗАЛ</span>`);
+      tags.push(`<div class="wt-tag wt-tag-danger">ENGINE DEAD</div>`);
     }
-    this.tagsEl.innerHTML = tags.join('');
+    const tagsHtml = tags.join('');
+    if (tagsHtml !== this.prevTagsHtml) {
+      this.prevTagsHtml = tagsHtml;
+      this.tagsEl.innerHTML = tagsHtml;
+    }
 
-    // 2. Dual War Thunder Aim Reticle + Nose Cross + Lead Pip
+    // Engine, Oil & Fuel telemetry placed directly BELOW Flaps/Gear stack
+    const fuelCls = f.fuelSec <= 0 ? 'telem-danger' : f.fuelSec < 180 ? 'telem-wep' : '';
+    const engC = Math.round(f.engineTempC);
+    const engCls = engC > 124 ? 'telem-danger' : engC > 110 ? 'telem-wep' : '';
+    const oilC = Math.round(f.oilTempC);
+    const oilCls = oilC > 108 ? 'telem-danger' : oilC > 96 ? 'telem-wep' : '';
+    const overheatRow =
+      f.engineTempC > 122 || f.oilTempC > 106
+        ? `<div class="wt-tag wt-tag-danger wt-tag-flash">ENGINE OVERHEAT</div>`
+        : '';
+
+    const engineHtml = `
+      <div class="telem-row telem-sub ${fuelCls}"><span class="telem-k">FUEL</span><span class="telem-v">${formatFuelClock(f.fuelSec)}</span></div>
+      <div class="telem-row telem-sub ${engCls}"><span class="telem-k">ENG</span><span class="telem-v">${engC}°C</span></div>
+      <div class="telem-row telem-sub ${oilCls}"><span class="telem-k">OIL</span><span class="telem-v">${oilC}°C</span></div>
+      ${overheatRow}
+    `;
+    if (engineHtml !== this.prevEngineHtml) {
+      this.prevEngineHtml = engineHtml;
+      this.engineLinesEl.innerHTML = engineHtml;
+    }
+
+    // 3. Top-Center Critical Flight Warnings (STALL, OVERLOAD, RETRACT GEAR/FLAPS, OVERSPEED)
+    const centerWarns: string[] = [];
+    if (f.isStalling) {
+      centerWarns.push(`<div class="center-warn warn-amber">STALL</div>`);
+    }
+    if (Math.abs(f.gLoad) > 7.2) {
+      centerWarns.push(`<div class="center-warn warn-amber">OVERLOAD ${gTxt}G</div>`);
+    }
+    if (f.gearOverspeedWarn) {
+      centerWarns.push(`<div class="center-warn warn-red">RETRACT GEAR! (G)</div>`);
+    }
+    if (f.flapsOverspeedWarn) {
+      centerWarns.push(`<div class="center-warn warn-red">RETRACT FLAPS! (F)</div>`);
+    }
+    if (f.isOverspeed) {
+      centerWarns.push(`<div class="center-warn warn-red">OVERSPEED! REDUCE SPEED</div>`);
+    }
+    const centerHtml = centerWarns.join('');
+    if (centerHtml !== this.prevCenterHtml) {
+      this.prevCenterHtml = centerHtml;
+      this.centerWarnEl.innerHTML = centerHtml;
+    }
+
+    // 4. Bottom-Right Live FPS Counter
+    this.fpsEl.classList.toggle('hidden', !showFps);
+    if (showFps) {
+      const fpsInt = Math.round(fps);
+      const fpsText = `${fpsInt} FPS`;
+      if (fpsText !== this.prevFpsText) {
+        this.prevFpsText = fpsText;
+        this.fpsEl.textContent = fpsText;
+      }
+      this.fpsEl.classList.toggle('fps-good', fpsInt >= 60);
+      this.fpsEl.classList.toggle('fps-warn', fpsInt >= 30 && fpsInt < 60);
+      this.fpsEl.classList.toggle('fps-bad', fpsInt < 30);
+    }
+
+    // 5. Dual War Thunder Aim Reticle + Nose Cross (144+ Hz interpolated)
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.noseCross.classList.toggle('is-zoom', zooming);
 
-    // Cursor circle from aimDir projected ahead of plane
-    const aimWorld = new THREE.Vector3(
-      f.pos.x + aimDir.x * 800,
-      f.pos.y + aimDir.y * 800,
-      f.pos.z + aimDir.z * 800,
+    this.tmpPos.set(
+      lerp(f.prevPos.x, f.pos.x, alpha),
+      lerp(f.prevPos.y, f.pos.y, alpha),
+      lerp(f.prevPos.z, f.pos.z, alpha),
     );
-    const aimScreen = this.projectToScreen(aimWorld, camera, w, h);
+    const qInterp = qSlerp(f.prevQuat, f.quat, alpha);
+    this.tmpQ.set(qInterp.x, qInterp.y, qInterp.z, qInterp.w);
+
+    this.tmpAim.set(
+      this.tmpPos.x + aimDir.x * 800,
+      this.tmpPos.y + aimDir.y * 800,
+      this.tmpPos.z + aimDir.z * 800,
+    );
+    const aimScreen = this.projectToScreen(this.tmpAim, camera, w, h);
     if (aimScreen && !freeLook) {
       this.cursorCircle.classList.remove('hidden');
-      this.cursorCircle.style.transform = `translate(${aimScreen.x}px, ${aimScreen.y}px) translate(-50%, -50%)`;
+      this.cursorCircle.style.transform = `translate3d(${aimScreen.x.toFixed(1)}px, ${aimScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     } else {
       this.cursorCircle.classList.add('hidden');
     }
 
-    // Nose cross (where guns actually point)
-    const q = new THREE.Quaternion(f.quat.x, f.quat.y, f.quat.z, f.quat.w);
-    const noseWorld = new THREE.Vector3(0, 0, -800).applyQuaternion(q).add(new THREE.Vector3(f.pos.x, f.pos.y, f.pos.z));
-    const noseScreen = this.projectToScreen(noseWorld, camera, w, h);
+    this.tmpNose.set(0, 0, -800).applyQuaternion(this.tmpQ).add(this.tmpPos);
+    const noseScreen = this.projectToScreen(this.tmpNose, camera, w, h);
     if (noseScreen) {
       this.noseCross.classList.remove('hidden');
-      this.noseCross.style.transform = `translate(${noseScreen.x}px, ${noseScreen.y}px) translate(-50%, -50%)`;
-      this.hitMarker.style.transform = `translate(${noseScreen.x}px, ${noseScreen.y}px) translate(-50%, -50%)`;
+      this.noseCross.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      this.hitMarker.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     } else {
       this.noseCross.classList.add('hidden');
     }
 
-    // Arcade lead indicator for nearest airborne AI within 950m in front
+    // 6. Pooled Slim Enemy Aircraft Labels (NO diamond, strict <= 1000 m, tightly above silhouette)
+    let activeCount = 0;
     let bestTarget: AircraftEntity | null = null;
-    let bestDist = 950;
+    let bestDist = 1000;
+
     for (const t of targets) {
-      if (t.isParked || t.damage.destroyed) continue;
-      const d = Math.hypot(t.flight.pos.x - f.pos.x, t.flight.pos.y - f.pos.y, t.flight.pos.z - f.pos.z);
-      if (d < bestDist) {
+      if (t.damage.destroyed) continue;
+      const tf = t.flight;
+      const d = Math.hypot(tf.pos.x - f.pos.x, tf.pos.y - f.pos.y, tf.pos.z - f.pos.z);
+      if (!t.isParked && d <= bestDist) {
         bestDist = d;
         bestTarget = t;
+      }
+      if (d <= 1000) {
+        this.tmpLead.set(
+          lerp(tf.prevPos.x, tf.pos.x, alpha),
+          lerp(tf.prevPos.y, tf.pos.y, alpha),
+          lerp(tf.prevPos.z, tf.pos.z, alpha),
+        );
+        const scr = this.projectToScreen(this.tmpLead, camera, w, h);
+        if (scr && scr.x >= 20 && scr.x <= w - 20 && scr.y >= 20 && scr.y <= h - 20) {
+          const m = this.getPooledMarker(activeCount++);
+          m.labelEl.textContent = t.isParked ? 'Target' : t.spec.nameRu;
+          m.distEl.textContent = `${Math.round(d)} m`;
+          m.el.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${(scr.y - 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          if (m.el.style.display !== 'flex') m.el.style.display = 'flex';
+        }
+      }
+    }
+    for (let i = activeCount; i < this.markerPool.length; i++) {
+      if (this.markerPool[i].el.style.display !== 'none') {
+        this.markerPool[i].el.style.display = 'none';
       }
     }
 
     if (bestTarget && !freeLook) {
-      const tof = bestDist / 825; // ShKAS muzzle velocity
-      const leadWorld = new THREE.Vector3(
-        bestTarget.flight.pos.x + bestTarget.flight.vel.x * tof,
-        bestTarget.flight.pos.y + bestTarget.flight.vel.y * tof + 0.5 * 9.81 * tof * tof,
-        bestTarget.flight.pos.z + bestTarget.flight.vel.z * tof,
+      const tof = bestDist / 825;
+      this.tmpLead.set(
+        lerp(bestTarget.flight.prevPos.x, bestTarget.flight.pos.x, alpha) + bestTarget.flight.vel.x * tof,
+        lerp(bestTarget.flight.prevPos.y, bestTarget.flight.pos.y, alpha) +
+          bestTarget.flight.vel.y * tof +
+          0.5 * 9.81 * tof * tof,
+        lerp(bestTarget.flight.prevPos.z, bestTarget.flight.pos.z, alpha) + bestTarget.flight.vel.z * tof,
       );
-      const leadScreen = this.projectToScreen(leadWorld, camera, w, h);
+      const leadScreen = this.projectToScreen(this.tmpLead, camera, w, h);
       if (leadScreen) {
         this.leadPip.classList.remove('hidden');
-        this.leadPip.style.transform = `translate(${leadScreen.x}px, ${leadScreen.y}px) translate(-50%, -50%)`;
+        this.leadPip.style.transform = `translate3d(${leadScreen.x.toFixed(1)}px, ${leadScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
       } else {
         this.leadPip.classList.add('hidden');
       }
@@ -283,14 +421,17 @@ export class HudView {
       this.leadPip.classList.add('hidden');
     }
 
-    // 3. Damage Paper-Doll
+    // 7. Damage Paper-Doll & Radar
     this.damageDoll.update(player.damage);
-
-    // 4. Ultra-clean Transparent Radar
     this.drawRadar(f, targets);
   }
 
-  private projectToScreen(worldPos: THREE.Vector3, camera: THREE.PerspectiveCamera, w: number, h: number): { x: number; y: number } | null {
+  private projectToScreen(
+    worldPos: THREE.Vector3,
+    camera: THREE.PerspectiveCamera,
+    w: number,
+    h: number,
+  ): { x: number; y: number } | null {
     this.projVec.copy(worldPos).project(camera);
     if (this.projVec.z > 1) return null;
     return {
@@ -305,11 +446,10 @@ export class HudView {
     const cx = size * 0.5;
     const cy = size * 0.5;
     const r = cx - 4;
-    const rangeM = 1900;
+    const rangeM = 3600;
 
     ctx.clearRect(0, 0, size, size);
 
-    // Subtle translucent ring
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(12, 22, 36, 0.24)';
@@ -318,32 +458,29 @@ export class HudView {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // Rotate relative to player heading
-    const q = new THREE.Quaternion(f.quat.x, f.quat.y, f.quat.z, f.quat.w);
-    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const q = this.tmpQ.set(f.quat.x, f.quat.y, f.quat.z, f.quat.w);
+    const fwd = this.tmpNose.set(0, 0, -1).applyQuaternion(q);
     const heading = Math.atan2(fwd.x, -fwd.z);
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-heading);
 
-    // Draw Runway line on radar so pilot can always find home!
     const toRadar = (wx: number, wz: number) => {
       const dx = ((wx - f.pos.x) / rangeM) * r;
       const dz = ((wz - f.pos.z) / rangeM) * r;
       return [dx, dz] as const;
     };
 
-    const [r1x, r1z] = toRadar(0, -430);
-    const [r2x, r2z] = toRadar(0, 410);
+    const [r1x, r1z] = toRadar(0, -740);
+    const [r2x, r2z] = toRadar(0, 710);
     ctx.beginPath();
     ctx.moveTo(r1x, r1z);
     ctx.lineTo(r2x, r2z);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
     ctx.lineWidth = 2.5;
     ctx.stroke();
 
-    // Target dots
     for (const t of targets) {
       if (t.damage.destroyed) continue;
       let [tx, tz] = toRadar(t.flight.pos.x, t.flight.pos.z);
@@ -354,12 +491,11 @@ export class HudView {
       }
       ctx.beginPath();
       ctx.arc(tx, tz, t.isParked ? 2.1 : 3.2, 0, Math.PI * 2);
-      ctx.fillStyle = t.isParked ? 'rgba(255, 220, 120, 0.7)' : t.livery.minimapColor;
+      ctx.fillStyle = t.isParked ? 'rgba(255, 220, 120, 0.78)' : '#ff584d';
       ctx.fill();
     }
     ctx.restore();
 
-    // Player center chevron
     ctx.beginPath();
     ctx.moveTo(cx, cy - 5);
     ctx.lineTo(cx + 3.5, cy + 4);

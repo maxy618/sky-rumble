@@ -7,6 +7,7 @@ export interface InputActions {
   yaw: number;
   throttle: number;
   firing: boolean;
+  zooming: boolean;
   freeLook: boolean;
   freeLookYawDelta: number;
   freeLookPitchDelta: number;
@@ -23,6 +24,7 @@ export interface InputActions {
   toggleGearPressed: boolean;
   cycleFlapsPressed: boolean;
   cycleCameraPressed: boolean;
+  reloadPressed: boolean;
   respawnPressed: boolean;
   pausePressed: boolean;
 }
@@ -36,6 +38,7 @@ export class InputManager {
   public mouseFiring = false;
   public touchFiring = false;
   public touchRoll = 0;
+  public zooming = false;
   public pointerLocked = false;
   public isFlightActive = false;
   public altCursorMode = false;
@@ -45,6 +48,8 @@ export class InputManager {
   private freeLookDeltaX = 0;
   private freeLookDeltaY = 0;
 
+  private lastClientX: number | null = null;
+  private lastClientY: number | null = null;
   private cursorNdcX = 0;
   private cursorNdcY = 0;
   private hasCursorPos = false;
@@ -52,6 +57,7 @@ export class InputManager {
   private toggleGearQueued = false;
   private cycleFlapsQueued = false;
   private cycleCameraQueued = false;
+  private reloadQueued = false;
   private respawnQueued = false;
   private pauseQueued = false;
 
@@ -74,6 +80,9 @@ export class InputManager {
     if (!active) {
       this.altCursorMode = false;
       this.mouseFiring = false;
+      this.zooming = false;
+      this.lastClientX = null;
+      this.lastClientY = null;
       this.releasePointerLock();
     }
     this.syncCursorStyle();
@@ -139,69 +148,91 @@ export class InputManager {
       this.onFirstGesture?.();
     };
 
-    window.addEventListener('keydown', (e) => {
-      notifyGesture();
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        notifyGesture();
 
-      // Hold Alt to temporarily free OS cursor in flight; release Alt to return!
-      if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.isFlightActive && !this.isTouchDevice()) {
-        e.preventDefault();
-        if (!this.altCursorMode) {
-          this.altCursorMode = true;
-          this.mouseFiring = false;
-          this.releasePointerLock();
+        // Hold Alt to temporarily free OS cursor in flight (circle stays completely frozen!)
+        if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.isFlightActive && !this.isTouchDevice()) {
+          e.preventDefault();
+          if (!this.altCursorMode) {
+            this.altCursorMode = true;
+            this.mouseFiring = false;
+            this.zooming = false;
+            this.lastClientX = null;
+            this.lastClientY = null;
+            this.releasePointerLock();
+            this.syncCursorStyle();
+          }
+          return;
+        }
+
+        if (e.repeat) return;
+        this.keys.add(e.code);
+
+        const kb = this.settings.keybinds;
+        if (e.code === kb.gear) this.toggleGearQueued = true;
+        if (e.code === kb.flaps) this.cycleFlapsQueued = true;
+        if (e.code === kb.camera) this.cycleCameraQueued = true;
+        if (e.code === kb.reload) this.reloadQueued = true;
+        if (e.code === kb.respawn) this.respawnQueued = true;
+        if (e.code === 'Escape') this.pauseQueued = true;
+      },
+      { capture: true },
+    );
+
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.altCursorMode) {
+          e.preventDefault();
+          this.altCursorMode = false;
+          this.lastClientX = null;
+          this.lastClientY = null;
           this.syncCursorStyle();
+          if (this.isFlightActive && !this.isTouchDevice()) {
+            this.requestPointerLockSafe();
+          }
         }
-        return;
-      }
-
-      if (e.repeat) return;
-      this.keys.add(e.code);
-
-      const kb = this.settings.keybinds;
-      if (e.code === kb.gear) this.toggleGearQueued = true;
-      if (e.code === kb.flaps) this.cycleFlapsQueued = true;
-      if (e.code === kb.camera) this.cycleCameraQueued = true;
-      if (e.code === kb.respawn) this.respawnQueued = true;
-      if (e.code === 'Escape') this.pauseQueued = true;
-    });
-
-    window.addEventListener('keyup', (e) => {
-      if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.altCursorMode) {
-        e.preventDefault();
-        this.altCursorMode = false;
-        this.syncCursorStyle();
-        if (this.isFlightActive && !this.isTouchDevice()) {
-          this.requestPointerLockSafe();
-        }
-      }
-      this.keys.delete(e.code);
-    });
+        this.keys.delete(e.code);
+      },
+      { capture: true },
+    );
 
     window.addEventListener('blur', () => {
       this.keys.clear();
       this.mouseFiring = false;
+      this.zooming = false;
       this.altCursorMode = false;
+      this.lastClientX = null;
+      this.lastClientY = null;
       this.syncCursorStyle();
     });
 
     document.addEventListener('pointerlockchange', () => {
       this.pointerLocked = document.pointerLockElement === this.canvas;
+      this.lastClientX = null;
+      this.lastClientY = null;
       this.syncCursorStyle();
     });
 
     this.canvas.addEventListener('mousedown', (e) => {
       notifyGesture();
-      if (!this.isFlightActive || this.isTouchDevice() || this.altCursorMode) return;
+      if (!this.isFlightActive || this.isTouchDevice() || this.altCursorMode || e.altKey) return;
       if (e.button === 0) {
         this.mouseFiring = true;
         if (!this.pointerLocked) {
           this.requestPointerLockSafe();
         }
+      } else if (e.button === 2) {
+        this.zooming = true;
       }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseFiring = false;
+      if (e.button === 2) this.zooming = false;
     });
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -209,7 +240,13 @@ export class InputManager {
     window.addEventListener('mousemove', (e) => {
       if (!this.isFlightActive || this.isTouchDevice()) return;
 
-      // Track live screen NDC on every move (even while LMB is held!) for unlocked cursor aim
+      // While Alt is held, NEVER move the aim circle or free-look camera!
+      if (this.altCursorMode || e.altKey) {
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+        return;
+      }
+
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         this.cursorNdcX = clamp(((e.clientX - rect.left) / rect.width) * 2 - 1, -0.96, 0.96);
@@ -217,14 +254,26 @@ export class InputManager {
         this.hasCursorPos = true;
       }
 
-      if (this.altCursorMode) return;
+      let dx = 0;
+      let dy = 0;
+      if (this.pointerLocked) {
+        dx = clamp(e.movementX || 0, -120, 120);
+        dy = clamp(e.movementY || 0, -120, 120);
+      } else {
+        if (this.lastClientX !== null && this.lastClientY !== null) {
+          dx = clamp(e.clientX - this.lastClientX, -120, 120);
+          dy = clamp(e.clientY - this.lastClientY, -120, 120);
+        }
+        this.lastClientX = e.clientX;
+        this.lastClientY = e.clientY;
+      }
 
       if (this.keys.has(this.settings.keybinds.freeLook)) {
-        this.freeLookDeltaX += e.movementX || 0;
-        this.freeLookDeltaY += e.movementY || 0;
-      } else if (this.pointerLocked) {
-        this.aimDeltaX += e.movementX;
-        this.aimDeltaY += e.movementY;
+        this.freeLookDeltaX += dx;
+        this.freeLookDeltaY += dy;
+      } else {
+        this.aimDeltaX += dx;
+        this.aimDeltaY += dy;
       }
     });
 
@@ -257,9 +306,9 @@ export class InputManager {
     const pitchKey = (this.keys.has(kb.pitchUp) ? 1 : 0) - (this.keys.has(kb.pitchDown) ? 1 : 0);
     const yawKey = (this.keys.has(kb.yawRight) ? 1 : 0) - (this.keys.has(kb.yawLeft) ? 1 : 0);
 
-    const sens = 0.0024 * this.settings.mouseSensitivity;
+    const zoomMul = this.zooming ? 0.55 : 1.0;
+    const sens = 0.0024 * this.settings.mouseSensitivity * zoomMul;
     const ySign = this.settings.invertMouseY ? 1 : -1;
-    const useScreenCursor = !this.pointerLocked && !this.isTouchDevice() && !this.altCursorMode;
 
     const actions: InputActions = {
       roll: clamp(rollKey + this.touchRoll, -1, 1),
@@ -267,12 +316,13 @@ export class InputManager {
       yaw: yawKey,
       throttle: this.throttle,
       firing: (this.mouseFiring || this.touchFiring) && !this.altCursorMode,
+      zooming: this.zooming && !this.altCursorMode,
       freeLook: this.keys.has(kb.freeLook),
       freeLookYawDelta: this.freeLookDeltaX * 0.004,
       freeLookPitchDelta: this.freeLookDeltaY * 0.004,
       aimYawDelta: this.aimDeltaX * sens,
       aimPitchDelta: this.aimDeltaY * sens * ySign,
-      usingCursorScreenAim: useScreenCursor,
+      usingCursorScreenAim: false,
       cursorNdcX: this.cursorNdcX,
       cursorNdcY: this.cursorNdcY,
       hasCursorPos: this.hasCursorPos,
@@ -281,6 +331,7 @@ export class InputManager {
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,
       cycleCameraPressed: this.cycleCameraQueued,
+      reloadPressed: this.reloadQueued,
       respawnPressed: this.respawnQueued,
       pausePressed: this.pauseQueued,
     };
@@ -292,6 +343,7 @@ export class InputManager {
     this.toggleGearQueued = false;
     this.cycleFlapsQueued = false;
     this.cycleCameraQueued = false;
+    this.reloadQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
 

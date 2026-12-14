@@ -8,12 +8,16 @@ export interface PartState {
   hp: number;
   maxHp: number;
   detached: boolean;
+  criticalReported: boolean;
 }
+
+export type DamageSeverity = 'hit' | 'critical' | 'fatal';
 
 export interface DamageEvent {
   targetId: string;
   partId: PartId;
   wasDetached: boolean;
+  severity: DamageSeverity;
   worldPos: Vec3;
   worldVel: Vec3;
   attackerId?: string;
@@ -35,6 +39,7 @@ export function createDamageState(spec: AircraftSpec): DamageModelState {
       hp: p.maxHp,
       maxHp: p.maxHp,
       detached: false,
+      criticalReported: false,
     };
   }
   return {
@@ -80,9 +85,14 @@ export function applyPartDamage(
 
   p.hp = Math.max(0, p.hp - amount);
 
+  const wasEngineDead = damage.engineDead;
   if (partId === 'fuselage' && p.hp <= p.maxHp * 0.25) {
     damage.engineDead = true;
   }
+
+  const partSpec = spec.parts[partId];
+  const localOffset = { x: partSpec.localPos[0], y: partSpec.localPos[1], z: partSpec.localPos[2] };
+  const worldPos = v3Add(aircraftPos, qRotateVec(aircraftQuat, localOffset));
 
   let wasDetached = false;
   if (p.hp <= 0) {
@@ -110,13 +120,27 @@ export function applyPartDamage(
       }
     }
 
-    const partSpec = spec.parts[partId];
-    const localOffset = { x: partSpec.localPos[0], y: partSpec.localPos[1], z: partSpec.localPos[2] };
-    const worldPos = v3Add(aircraftPos, qRotateVec(aircraftQuat, localOffset));
     events.push({
       targetId,
       partId,
       wasDetached,
+      severity: damage.destroyed ? 'fatal' : 'critical',
+      worldPos,
+      worldVel: { ...aircraftVel },
+      attackerId,
+      reason,
+    });
+  } else {
+    const crossedCritical =
+      !p.criticalReported && (p.hp <= p.maxHp * 0.45 || (!wasEngineDead && damage.engineDead));
+    if (crossedCritical) {
+      p.criticalReported = true;
+    }
+    events.push({
+      targetId,
+      partId,
+      wasDetached: false,
+      severity: crossedCritical ? 'critical' : 'hit',
       worldPos,
       worldVel: { ...aircraftVel },
       attackerId,
@@ -159,6 +183,7 @@ export function triggerFullBreakup(
       targetId,
       partId,
       wasDetached: true,
+      severity: 'fatal',
       worldPos,
       worldVel: { ...aircraftVel },
       attackerId,

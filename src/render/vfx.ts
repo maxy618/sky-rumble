@@ -36,12 +36,15 @@ export class VfxSystem {
     this.tracerMesh.count = 0;
     scene.add(this.tracerMesh);
 
-    // Stylized chunky toy puffs (smoke, muzzle flash, splash rings, dust)
+    // Stylized soft semi-transparent puffs (smoke, splash spray, runway dust)
     const puffGeo = new THREE.IcosahedronGeometry(0.5, 1);
     const puffMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.9,
+      roughness: 0.92,
       metalness: 0.0,
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
     });
     this.puffMesh = new THREE.InstancedMesh(puffGeo, puffMat, this.maxPuffs);
     this.puffMesh.frustumCulled = false;
@@ -129,11 +132,11 @@ export class VfxSystem {
   public spawnRunwayDust(pos: Vec3): void {
     this.spawnPuff(
       pos,
-      { x: (Math.random() - 0.5) * 1.5, y: 0.5, z: (Math.random() - 0.5) * 1.5 },
-      0xd8ccb8,
-      0.20,
-      0.58,
+      { x: (Math.random() - 0.5) * 1.4, y: 0.38, z: (Math.random() - 0.5) * 1.4 },
+      0xd4c3a3,
+      0.14,
       0.42,
+      0.34,
     );
   }
 

@@ -16,11 +16,11 @@ export interface WeatherState {
 }
 
 export const WEATHER_LABELS_RU: Record<WeatherMode, string> = {
-  auto: 'Авто-погода',
-  clear: 'Ясно',
-  cloudy: 'Облачно',
-  rain: 'Дождь',
-  storm: 'Гроза',
+  auto: 'Auto',
+  clear: 'Clear',
+  cloudy: 'Cloudy',
+  rain: 'Rain',
+  storm: 'Storm',
 };
 
 export const WEATHER_PRESETS: Record<

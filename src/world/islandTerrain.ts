@@ -37,17 +37,17 @@ function fbm(x: number, z: number): number {
   return v;
 }
 
-export const TERRAIN_SIZE = 3400;
-export const TERRAIN_SEGS = 240;
+export const TERRAIN_SIZE = 8400;
+export const TERRAIN_SEGS = 320;
 
 export const RUNWAY_SURFACE_Y = 10.175;
 export const APRON_SURFACE_Y = 10.15;
 
 export const RUNWAY_BOUNDS = {
-  minX: -24,
-  maxX: 24,
-  minZ: -445,
-  maxZ: 415,
+  minX: -28,
+  maxX: 28,
+  minZ: -740,
+  maxZ: 710,
   elevation: 10.0,
 };
 
@@ -61,78 +61,131 @@ export function isOnRunway(x: number, z: number): boolean {
 }
 
 export function isOnApron(x: number, z: number): boolean {
-  return x >= 37 && x <= 153 && z >= -130 && z <= 210;
+  return x >= 38 && x <= 200 && z >= -240 && z <= 320;
 }
 
 /**
- * Deterministic archipelago heightfield used identically by physics, buildings, trees, and terrain mesh.
- * Sea level is y = 0.
+ * Deterministic 8.4km x 8.4km archipelago heightfield used identically by physics,
+ * architecture, bridges, dams, props, and Three.js terrain mesh. Sea level is y = 0.
  */
 export function getTerrainHeight(x: number, z: number): number {
-  // 1. Main island envelope
-  const distMain = Math.hypot(x * 0.85, (z - 40) * 0.92);
-  let islandMask = 1 - smoothstep(820, 1480, distMain);
+  // 1. Expanded main island envelope
+  const distMain = Math.hypot(x * 0.72, (z - 80) * 0.76);
+  const islandMask = 1 - smoothstep(1820, 3250, distMain);
 
   // 2. Lighthouse promontory peninsula (north-east)
-  const distLight = Math.hypot(x - 460, z + 1020);
-  const lightMask = (1 - smoothstep(140, 290, distLight)) * 0.72;
+  const distLight = Math.hypot(x - 840, z + 1840);
+  const lightMask = (1 - smoothstep(210, 480, distLight)) * 0.82;
 
-  // 3. Outer northern reef/town headland across the bay
-  const distNorth = Math.hypot((x + 480) * 0.8, (z + 620) * 1.1);
-  const northMask = (1 - smoothstep(320, 620, distNorth)) * 0.88;
+  // 3. Northern coastal headland across harbor bay
+  const distNorth = Math.hypot((x + 420) * 0.62, (z + 1620) * 0.95);
+  const northMask = (1 - smoothstep(480, 1060, distNorth)) * 0.92;
 
-  // 4. Eastern canyon twin-ridge island
-  const distEast = Math.hypot((x - 860) * 0.95, (z + 100) * 0.85);
-  const eastMask = (1 - smoothstep(340, 660, distEast)) * 0.95;
+  // 4. Eastern canyon twin-ridge peninsula
+  const distEast = Math.hypot((x - 1420) * 0.82, (z - 120) * 0.72);
+  const eastMask = (1 - smoothstep(620, 1280, distEast)) * 0.96;
 
-  let baseHeight = Math.max(islandMask, lightMask, northMask, eastMask);
-  if (baseHeight <= 0.01) return -4.0;
+  // 5. Far western bush plateau headland
+  const distWest = Math.hypot((x + 1780) * 0.85, (z - 220) * 0.72);
+  const westMask = (1 - smoothstep(480, 960, distWest)) * 0.92;
 
-  // Organic rolling hills noise
-  const n = fbm(x * 0.0022 + 3.1, z * 0.0022 + 7.4);
-  let h = -4.0 + baseHeight * 24.0 + (n - 0.35) * 32.0 * smoothstep(0.25, 0.85, baseHeight);
+  const baseHeight = Math.max(islandMask, lightMask, northMask, eastMask, westMask);
+  if (baseHeight <= 0.01) return -5.5;
 
-  // Western green hills with windmills
-  const hillDist = Math.hypot((x + 680) * 0.9, (z - 450) * 0.85);
-  h += (1 - smoothstep(80, 480, hillDist)) * 96.0;
+  const n = fbm(x * 0.0012 + 3.1, z * 0.0012 + 7.4);
+  let h = -4.2 + baseHeight * 26.5 + (n - 0.35) * 40.0 * smoothstep(0.25, 0.85, baseHeight);
 
-  // Southern volcanic/pine peak
-  const peakDist = Math.hypot(x - 240, z - 840);
-  h += (1 - smoothstep(40, 380, peakDist)) * 128.0;
+  // Western green highlands with 7 spinning windmills
+  const hillDist = Math.hypot((x + 1150) * 0.85, (z - 820) * 0.80);
+  h += (1 - smoothstep(130, 740, hillDist)) * 114.0;
 
-  // Eastern canyon twin cliffs + carved water channel at x ≈ 760
-  const canyonRidgeDist = Math.hypot((x - 760) * 0.75, (z + 120) * 1.1);
-  h += (1 - smoothstep(60, 340, canyonRidgeDist)) * 88.0;
-  // Carve dramatic flyable water channel through x ≈ 760, z ∈ [-520, +320] with organic shoreline noise
-  const wobC = (n - 0.5) * 95.0;
-  const channelDist = Math.abs(x - 760 + wobC * 0.5);
-  const channelZ = 1 - smoothstep(180, 440, Math.abs(z + 120 + wobC * 0.4));
-  const channelCarve = (1 - smoothstep(45, 145, channelDist)) * channelZ;
-  h = h * (1 - channelCarve) + -5.0 * channelCarve;
+  // Southern Alpine mountain range: Castle Peak (380,1480), Snowy Observatory (-360,1620), East Alp (960,1740)
+  h += (1 - smoothstep(60, 560, Math.hypot(x - 380, z - 1480))) * 144.0;
+  h += (1 - smoothstep(65, 620, Math.hypot(x + 360, z - 1620))) * 190.0;
+  h += (1 - smoothstep(70, 590, Math.hypot(x - 960, z - 1740))) * 212.0;
 
-  // Carve natural curved Turquoise Harbor Bay between main airfield and north town/lighthouse (z ≈ -780)
-  const harborWob = (n - 0.5) * 140.0;
-  const harborChannelZ = Math.abs(z + 780 + harborWob * 0.6);
-  const harborSpanX = 1 - smoothstep(220, 690, Math.abs(x - 80 + harborWob));
-  const harborCarve = (1 - smoothstep(75, 190, harborChannelZ)) * harborSpanX;
-  h = h * (1 - harborCarve) + -5.0 * harborCarve;
+  // Eastern Canyon twin mountain walls framing channel (x = 1320) & reservoir basin (z = 260..760)
+  const canyonWestWall = 1 - smoothstep(75, 420, Math.hypot((x - 1090) * 1.15, (z - 140) * 0.58));
+  const canyonEastWall = 1 - smoothstep(75, 420, Math.hypot((x - 1560) * 1.15, (z - 140) * 0.58));
+  h += Math.max(canyonWestWall, canyonEastWall) * 92.0;
 
-  // Flatten Airfield Plateau (x ∈ [-110, 240], z ∈ [-560, 520]) to y = 10.0m
-  const afDx = Math.max(0, Math.abs(x - 65) - 165);
-  const afDz = Math.max(0, Math.abs(z + 20) - 510);
-  const afDist = Math.hypot(afDx, afDz);
-  const afFlat = 1 - smoothstep(0, 145, afDist);
+  // Carve downstream Eastern Canyon sea channel (z ∈ [-760, 270], x ≈ 1320) cleanly to y = -6.0m
+  const chanX = Math.abs(x - 1320);
+  const chanZ = (1 - smoothstep(235, 300, z)) * smoothstep(-920, -640, z);
+  const channelCarve = (1 - smoothstep(75, 170, chanX)) * chanZ;
+  h = h * (1 - channelCarve) + -6.0 * channelCarve;
+
+  // Flatten Reservoir Basin behind Dam (x ≈ 1320, z ∈ [275, 740]) to y = 30m underwater bed
+  const resDx = Math.max(0, Math.abs(x - 1320) - 90);
+  const resDz = Math.max(0, Math.abs(z - 510) - 215);
+  const resBed = 1 - smoothstep(0, 75, Math.hypot(resDx, resDz));
+  h = h * (1 - resBed) + 30.0 * resBed;
+
+  // Carve Turquoise Harbor Bay channel (z ≈ -1245, x ∈ [-900, 620]) cleanly to y = -6.0m
+  const harborSpanX = 1 - smoothstep(460, 1180, Math.abs(x + 120));
+  const harborChannelZ = Math.abs(z + 1245);
+  const harborCarve = (1 - smoothstep(105, 165, harborChannelZ)) * harborSpanX;
+  h = h * (1 - harborCarve) + -6.0 * harborCarve;
+
+  // Carve Northwestern Deep Carrier Bay around (-1480, -1820)
+  const carrierBay = 1 - smoothstep(220, 480, Math.hypot(x + 1480, z + 1820));
+  h = h * (1 - carrierBay) + -6.0 * carrierBay;
+
+  // Anchor Harbor Arch Bridge ends solidly at (-240, -1045) & (-240, -1435) at y = 12.0m
+  const b1South = 1 - smoothstep(45, 105, Math.hypot(x + 240, z + 1045));
+  const b1North = 1 - smoothstep(45, 105, Math.hypot(x + 240, z + 1435));
+  const b1Anchors = Math.max(b1South, b1North);
+  h = h * (1 - b1Anchors) + 12.0 * b1Anchors;
+
+  // Anchor Harbor Concrete Quay Terrace (-620, -1055) cleanly at y = 3.6m right at water's edge
+  const qDx = Math.max(0, Math.abs(x + 620) - 140);
+  const qDz = Math.max(0, Math.abs(z + 1055) - 25);
+  const qFlat = 1 - smoothstep(0, 42, Math.hypot(qDx, qDz));
+  h = h * (1 - qFlat) + 3.6 * qFlat;
+
+  // Anchor Eastern Canyon Stone Viaduct rims (1135, -180) and (1505, -180) cleanly to y = 66.0m
+  const b2West = 1 - smoothstep(48, 125, Math.hypot(x - 1135, z + 180));
+  const b2East = 1 - smoothstep(48, 125, Math.hypot(x - 1505, z + 180));
+  const b2Rims = Math.max(b2West, b2East);
+  h = h * (1 - b2Rims) + 66.0 * b2Rims;
+
+  // Flatten Expanded Airfield Plateau (x ∈ [-130, 250], z ∈ [-830, 800]) to y = 10.0m
+  const afDx = Math.max(0, Math.abs(x - 65) - 210);
+  const afDz = Math.max(0, Math.abs(z + 15) - 795);
+  const afFlat = 1 - smoothstep(0, 190, Math.hypot(afDx, afDz));
   h = h * (1 - afFlat) + RUNWAY_BOUNDS.elevation * afFlat;
 
-  // Flatten Coastal Town Terrace (x ∈ [-760, -280], z ∈ [-700, -240]) to y = 14.0m
-  const twDx = Math.max(0, Math.abs(x + 520) - 210);
-  const twDz = Math.max(0, Math.abs(z + 470) - 200);
-  const twFlat = 1 - smoothstep(0, 120, Math.hypot(twDx, twDz));
+  // Flatten Coastal Town Terrace (x ∈ [-1120, -480], z ∈ [-980, -460]) to y = 14.0m
+  const twDx = Math.max(0, Math.abs(x + 800) - 290);
+  const twDz = Math.max(0, Math.abs(z + 720) - 235);
+  const twFlat = 1 - smoothstep(0, 145, Math.hypot(twDx, twDz));
   h = h * (1 - twFlat) + 14.0 * twFlat;
 
-  // Flatten Lighthouse Promontory peak to y = 16.0m
-  const lhFlat = 1 - smoothstep(25, 95, Math.hypot(x - 460, z + 1020));
-  h = h * (1 - lhFlat) + 16.0 * lhFlat;
+  // Flatten Western Bush Dirt Airstrip Plateau (x = -1820, z ∈ [-160, 620]) to y = 26.0m
+  const baDx = Math.max(0, Math.abs(x + 1820) - 85);
+  const baDz = Math.max(0, Math.abs(z - 220) - 380);
+  const baFlat = 1 - smoothstep(0, 140, Math.hypot(baDx, baDz));
+  h = h * (1 - baFlat) + 26.0 * baFlat;
+
+  // Flatten Southeastern Refinery / Industrial Terrace (960, 860) to y = 24.0m
+  const refDx = Math.max(0, Math.abs(x - 960) - 115);
+  const refDz = Math.max(0, Math.abs(z - 860) - 95);
+  const refFlat = 1 - smoothstep(0, 120, Math.hypot(refDx, refDz));
+  h = h * (1 - refFlat) + 24.0 * refFlat;
+
+  // Flatten Castle Summit (380, 1480) to y = 162m, Observatory (-360, 1620) to y = 205m, Chalet Saddle (20, 1480) to y = 105m
+  const csFlat = 1 - smoothstep(45, 130, Math.hypot(x - 380, z - 1480));
+  h = h * (1 - csFlat) + 162.0 * csFlat;
+
+  const obFlat = 1 - smoothstep(38, 120, Math.hypot(x + 360, z - 1620));
+  h = h * (1 - obFlat) + 205.0 * obFlat;
+
+  const chFlat = 1 - smoothstep(55, 140, Math.hypot(x - 20, z - 1480));
+  h = h * (1 - chFlat) + 105.0 * chFlat;
+
+  // Flatten Lighthouse Promontory (840, -1840) to y = 18.0m
+  const lhFlat = 1 - smoothstep(40, 140, Math.hypot(x - 840, z + 1840));
+  h = h * (1 - lhFlat) + 18.0 * lhFlat;
 
   return h;
 }
@@ -200,25 +253,30 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
 }
 
 function computeCountryRoadMask(x: number, z: number): number {
-  const wobble = (valueNoise(x * 0.008 + 1.7, z * 0.008 + 4.3) - 0.5) * 18;
+  const wobble = (valueNoise(x * 0.0055 + 1.7, z * 0.0055 + 4.3) - 0.5) * 26;
   const px = x + wobble;
   const pz = z - wobble * 0.7;
   const segments: Array<[number, number, number, number]> = [
-    [-115, 45, -310, 175],
-    [-310, 175, -540, 390],
-    [-310, 175, -455, -240],
-    [-540, 390, -210, 560],
-    [-210, 560, 190, 520],
-    [190, 520, 445, 360],
-    [225, -45, 395, -110],
-    [395, -110, 620, -120],
+    [-160, 80, -480, 260],
+    [-480, 260, -820, 560],
+    [-480, 260, -760, -420],
+    [-820, 560, -280, 880],
+    [-280, 880, 320, 840],
+    [320, 840, 960, 860],
+    [960, 860, 1135, -180],
+    [280, -60, 660, -180],
+    [660, -180, 1135, -180],
+    [-820, 560, -1720, 240],
+    [-480, -760, -240, -1045],
+    [-240, -1435, 320, -1620],
+    [320, -1620, 820, -1820],
   ];
   let minD = 9999;
   for (const [ax, az, bx, bz] of segments) {
     const d = distToSegment(px, pz, ax, az, bx, bz);
     if (d < minD) minD = d;
   }
-  return 1 - smoothstep(4.5, 11.5, minD);
+  return 1 - smoothstep(6.0, 15.0, minD);
 }
 
 export function queryTerrainForPhysics(x: number, z: number): { height: number; onRunway: boolean } {
@@ -250,6 +308,8 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
   const snowCol = new THREE.Color(0xf4f7fb);
   const apronCol = new THREE.Color(0x6e8b52);
   const roadCol = new THREE.Color(0xd5b982);
+  const bushDirtCol = new THREE.Color(0xb89666);
+  const refineryPadCol = new THREE.Color(0xb39a78);
   const fieldPalette = [
     new THREE.Color(0xd7be5a), // golden wheat
     new THREE.Color(0x6cc44a), // bright meadow
@@ -275,29 +335,35 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
       const hU = grid[Math.max(0, iz - 1) * stride + ix];
       const slope = Math.hypot((hR - hL) / (2 * step), (hD - hU) / (2 * step));
 
-      const onAirfield = Math.abs(x - 65) < 195 && Math.abs(z + 20) < 535;
-      const onTown = Math.abs(x + 520) < 235 && Math.abs(z + 470) < 225;
+      const onAirfield = Math.abs(x - 65) < 235 && Math.abs(z + 15) < 835;
+      const onTown = Math.abs(x + 800) < 325 && Math.abs(z + 720) < 265;
+      const onBushStrip = Math.abs(x + 1820) < 28 && Math.abs(z - 220) < 290;
+      const onRefinery = Math.abs(x - 960) < 120 && Math.abs(z - 860) < 100;
 
       if (y < 2.2) {
         col.copy(sandCol);
+      } else if (onBushStrip) {
+        col.copy(bushDirtCol);
+      } else if (onRefinery) {
+        col.copy(refineryPadCol);
       } else if (y < 11.5 && onAirfield) {
         col.copy(apronCol);
-      } else if (y < 46) {
-        col.copy(grassCol).lerp(lushCol, (y - 2) / 44);
+      } else if (y < 58) {
+        col.copy(grassCol).lerp(lushCol, (y - 2) / 56);
         if (!onAirfield && !onTown && y > 4.2 && slope < 0.28) {
-          const u = Math.floor((x * 0.8 + z * 0.6) / 96);
-          const v = Math.floor((-x * 0.6 + z * 0.8) / 132);
+          const u = Math.floor((x * 0.8 + z * 0.6) / 115);
+          const v = Math.floor((-x * 0.6 + z * 0.8) / 155);
           const patchId = Math.floor(hash2(u * 1.37, v * 2.19) * fieldPalette.length);
-          const patchStrength = (1 - smoothstep(0.16, 0.28, slope)) * (1 - smoothstep(32, 46, y)) * 0.72;
+          const patchStrength = (1 - smoothstep(0.16, 0.28, slope)) * (1 - smoothstep(40, 58, y)) * 0.72;
           col.lerp(fieldPalette[patchId % fieldPalette.length], patchStrength);
         }
-      } else if (y < 108) {
-        col.copy(lushCol).lerp(rockCol, smoothstep(46, 86, y));
+      } else if (y < 146) {
+        col.copy(lushCol).lerp(rockCol, smoothstep(56, 112, y));
       } else {
-        col.copy(rockCol).lerp(snowCol, smoothstep(108, 134, y));
+        col.copy(rockCol).lerp(snowCol, smoothstep(146, 192, y));
       }
 
-      if (!onAirfield && !onTown && y > 3.2 && y < 65) {
+      if (!onAirfield && !onTown && y > 3.2 && y < 74) {
         const road = computeCountryRoadMask(x, z);
         if (road > 0.01) {
           col.lerp(roadCol, road * 0.85);
@@ -319,6 +385,32 @@ export function buildIslandTerrainMesh(scene: THREE.Scene): THREE.Mesh {
     metalness: 0.0,
     rimStrength: 0.12,
   });
+
+  // World-space procedural micro-detail (crop furrows, grass flecks, beach ripples, rock strata)
+  const baseCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    baseCompile(shader, renderer);
+    shader.vertexShader =
+      `varying vec3 vTerrWPos;\n` +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>\nvTerrWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+    shader.fragmentShader =
+      `varying vec3 vTerrWPos;\n` +
+      shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float grassFleck = sin(vTerrWPos.x * 0.65) * cos(vTerrWPos.z * 0.65) * 0.5 + 0.5;
+        float furrow = sin((vTerrWPos.x * 0.8 + vTerrWPos.z * 0.6) * 0.95) * 0.5 + 0.5;
+        float lowMask = smoothstep(3.5, 8.0, vTerrWPos.y) * (1.0 - smoothstep(46.0, 68.0, vTerrWPos.y));
+        float cliffBand = smoothstep(46.0, 66.0, vTerrWPos.y) * (0.5 + 0.5 * sin(vTerrWPos.y * 0.72 + vTerrWPos.x * 0.04));
+        diffuseColor.rgb *= mix(1.0, 0.91 + 0.14 * mix(grassFleck, furrow, 0.45), lowMask);
+        diffuseColor.rgb *= mix(1.0, 0.89 + 0.16 * cliffBand, smoothstep(44.0, 64.0, vTerrWPos.y));
+        `,
+      );
+  };
+  mat.customProgramCacheKey = () => 'toy-toon-terrain-micro-v1';
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

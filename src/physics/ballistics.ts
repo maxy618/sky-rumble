@@ -17,6 +17,10 @@ export interface GunRuntime {
   localPos: Vec3;
   ammo: number;
   maxAmmo: number;
+  magSize: number;
+  magAmmo: number;
+  reserveAmmo: number;
+  reloadTimer: number;
   pan: number;
   cooldownSec: number;
   shotsFired: number;
@@ -55,17 +59,27 @@ export interface FiredShotAudioEvent {
   isPlayer: boolean;
 }
 
+export const BELT_RELOAD_DURATION_SEC = 3.5;
+
 export function createGunRuntimes(spec: AircraftSpec): GunRuntime[] {
-  return spec.guns.map((g) => ({
-    weapon: WEAPONS[g.weaponId],
-    attachedTo: g.attachedTo,
-    localPos: { x: g.localPos[0], y: g.localPos[1], z: g.localPos[2] },
-    ammo: g.ammo,
-    maxAmmo: g.ammo,
-    pan: g.pan,
-    cooldownSec: Math.random() * 0.02, // tiny stagger so 4 guns sound lively!
-    shotsFired: 0,
-  }));
+  return spec.guns.map((g) => {
+    const magSize = g.attachedTo === 'fuselage' ? Math.min(200, g.ammo) : Math.min(300, g.ammo);
+    const reserveAmmo = Math.max(0, g.ammo - magSize);
+    return {
+      weapon: WEAPONS[g.weaponId],
+      attachedTo: g.attachedTo,
+      localPos: { x: g.localPos[0], y: g.localPos[1], z: g.localPos[2] },
+      ammo: g.ammo,
+      maxAmmo: g.ammo,
+      magSize,
+      magAmmo: magSize,
+      reserveAmmo,
+      reloadTimer: 0,
+      pan: g.pan,
+      cooldownSec: Math.random() * 0.02, // tiny stagger so 4 guns sound lively!
+      shotsFired: 0,
+    };
+  });
 }
 
 export function getTotalAmmo(guns: readonly GunRuntime[]): number {
@@ -74,6 +88,44 @@ export function getTotalAmmo(guns: readonly GunRuntime[]): number {
     total += g.ammo;
   }
   return total;
+}
+
+export function getActiveMagAmmo(guns: readonly GunRuntime[], damage?: DamageModelState): number {
+  let total = 0;
+  for (const g of guns) {
+    if (damage && damage.parts[g.attachedTo].detached) continue;
+    total += g.magAmmo;
+  }
+  return total;
+}
+
+export function getReserveAmmo(guns: readonly GunRuntime[], damage?: DamageModelState): number {
+  let total = 0;
+  for (const g of guns) {
+    if (damage && damage.parts[g.attachedTo].detached) continue;
+    total += g.reserveAmmo;
+  }
+  return total;
+}
+
+export function getReloadRemaining(guns: readonly GunRuntime[]): number {
+  let maxT = 0;
+  for (const g of guns) {
+    if (g.reloadTimer > maxT) maxT = g.reloadTimer;
+  }
+  return maxT;
+}
+
+export function triggerReload(guns: GunRuntime[], damage?: DamageModelState): boolean {
+  let started = false;
+  for (const g of guns) {
+    if (damage && damage.parts[g.attachedTo].detached) continue;
+    if (g.reloadTimer <= 0 && g.reserveAmmo > 0 && g.magAmmo < g.magSize) {
+      g.reloadTimer = BELT_RELOAD_DURATION_SEC;
+      started = true;
+    }
+  }
+  return started;
 }
 
 export class BallisticsSystem {
@@ -109,27 +161,60 @@ export class BallisticsSystem {
     const audioEvents: FiredShotAudioEvent[] = [];
     const fwd = qRotateVec(flight.quat, { x: 0, y: 0, z: -1 });
 
+    // Step belt reloads first
+    for (const gun of guns) {
+      if (gun.reloadTimer > 0) {
+        gun.reloadTimer = Math.max(0, gun.reloadTimer - dt);
+        if (gun.reloadTimer === 0 && gun.reserveAmmo > 0 && gun.magAmmo < gun.magSize) {
+          const take = Math.min(gun.magSize - gun.magAmmo, gun.reserveAmmo);
+          gun.magAmmo += take;
+          gun.reserveAmmo -= take;
+          gun.ammo = gun.magAmmo + gun.reserveAmmo;
+        }
+      }
+    }
+
+    // Auto-start belt reload when all active attached guns have emptied their current belts
+    let anyActiveMagLeft = false;
+    let anyActiveReloading = false;
+    let anyActiveReserve = false;
+    for (const gun of guns) {
+      if (damage.parts[gun.attachedTo].detached) continue;
+      if (gun.magAmmo > 0) anyActiveMagLeft = true;
+      if (gun.reloadTimer > 0) anyActiveReloading = true;
+      if (gun.reserveAmmo > 0) anyActiveReserve = true;
+    }
+    if (!anyActiveMagLeft && !anyActiveReloading && anyActiveReserve) {
+      triggerReload(guns, damage);
+    }
+
     for (let gunIdx = 0; gunIdx < guns.length; gunIdx++) {
       const gun = guns[gunIdx];
       gun.cooldownSec -= dt;
-      if (!triggerHeld || gun.ammo <= 0 || damage.parts[gun.attachedTo].detached) {
+      if (!triggerHeld || gun.reloadTimer > 0 || gun.magAmmo <= 0 || damage.parts[gun.attachedTo].detached) {
         gun.cooldownSec = Math.max(0, gun.cooldownSec);
         continue;
       }
 
       const interval = 60 / gun.weapon.rpm;
-      while (gun.cooldownSec <= 0 && gun.ammo > 0) {
+      while (gun.cooldownSec <= 0 && gun.magAmmo > 0) {
         gun.cooldownSec += interval;
-        gun.ammo -= 1;
+        gun.magAmmo -= 1;
+        gun.ammo = gun.magAmmo + gun.reserveAmmo;
         gun.shotsFired += 1;
 
         const muzzleWorld = v3Add(flight.pos, qRotateVec(flight.quat, gun.localPos));
-        // Realistic slight gun dispersion (~0.004 rad)
-        const spread = 0.004;
+        // Converge all 4 wing & cowling barrels cleanly at 350 m straight ahead of the nose
+        const convPoint = v3Add(flight.pos, v3Scale(fwd, 350));
+        const convDir = v3Sub(convPoint, muzzleWorld);
+        const convLen = v3Len(convDir) || 1;
+        const baseDir = v3Scale(convDir, 1 / convLen);
+        // Realistic slight gun dispersion (~0.0035 rad)
+        const spread = 0.0035;
         const dir = {
-          x: fwd.x + (Math.random() - 0.5) * spread,
-          y: fwd.y + (Math.random() - 0.5) * spread,
-          z: fwd.z + (Math.random() - 0.5) * spread,
+          x: baseDir.x + (Math.random() - 0.5) * spread,
+          y: baseDir.y + (Math.random() - 0.5) * spread,
+          z: baseDir.z + (Math.random() - 0.5) * spread,
         };
         const dirLen = v3Len(dir) || 1;
         const nDir = v3Scale(dir, 1 / dirLen);

@@ -17,6 +17,7 @@ export interface Keybinds {
   brake: string;
   freeLook: string;
   camera: string;
+  reload: string;
   respawn: string;
 }
 
@@ -25,6 +26,7 @@ export interface GameSettings {
   customHour: number;
   weather: WeatherMode;
   quality: QualityPreset;
+  showFps: boolean;
   sfxVolume: number;
   musicVolume: number;
   muted: boolean;
@@ -48,27 +50,29 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   brake: 'KeyB',
   freeLook: 'KeyC',
   camera: 'KeyV',
-  respawn: 'KeyR',
+  reload: 'KeyR',
+  respawn: 'KeyJ',
 };
 
 export const KEYBIND_LABELS_RU: Record<keyof Keybinds, string> = {
-  pitchUp: 'Тангаж вверх (на себя)',
-  pitchDown: 'Тангаж вниз (от себя)',
-  rollLeft: 'Крен влево',
-  rollRight: 'Крен вправо',
-  yawLeft: 'Рысканье влево',
-  yawRight: 'Рысканье вправо',
-  throttleUp: 'Газ + / WEP',
-  throttleDown: 'Газ −',
-  gear: 'Шасси',
-  flaps: 'Закрылки',
-  brake: 'Тормоз',
-  freeLook: 'Свободный обзор',
-  camera: 'Смена камеры',
-  respawn: 'Возрождение на ВПП',
+  pitchUp: 'Pitch Up (Pull)',
+  pitchDown: 'Pitch Down (Push)',
+  rollLeft: 'Roll Left',
+  rollRight: 'Roll Right',
+  yawLeft: 'Yaw Left',
+  yawRight: 'Yaw Right',
+  throttleUp: 'Throttle + / WEP',
+  throttleDown: 'Throttle −',
+  gear: 'Landing Gear',
+  flaps: 'Flaps',
+  brake: 'Wheel Brakes',
+  freeLook: 'Free Look',
+  camera: 'Camera View',
+  reload: 'Reload Guns',
+  respawn: 'Respawn on Runway',
 };
 
-const STORAGE_KEY = 'sky_rumble_settings_v2';
+const STORAGE_KEY = 'sky_rumble_settings_v4';
 
 function detectDefaultQuality(): QualityPreset {
   if (typeof window === 'undefined') return 'medium';
@@ -82,6 +86,7 @@ export function loadSettings(): GameSettings {
     customHour: 10.5,
     weather: 'auto',
     quality: detectDefaultQuality(),
+    showFps: true,
     sfxVolume: 0.78,
     musicVolume: 0.34,
     muted: false,
@@ -91,7 +96,11 @@ export function loadSettings(): GameSettings {
     keybinds: { ...DEFAULT_KEYBINDS },
   };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('sky_rumble_settings_v1');
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ??
+      localStorage.getItem('sky_rumble_settings_v3') ??
+      localStorage.getItem('sky_rumble_settings_v2') ??
+      localStorage.getItem('sky_rumble_settings_v1');
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Omit<Partial<GameSettings>, 'timeOfDay'> & { timeOfDay?: string };
     let tod: TimeOfDay = defaults.timeOfDay;
@@ -106,14 +115,19 @@ export function loadSettings(): GameSettings {
       tod = parsed.timeOfDay;
     }
 
+    const mergedKeybinds: Keybinds = {
+      ...DEFAULT_KEYBINDS,
+      ...(parsed.keybinds ?? {}),
+    };
+    if (mergedKeybinds.respawn === mergedKeybinds.reload && mergedKeybinds.respawn === 'KeyR') {
+      mergedKeybinds.respawn = 'KeyJ';
+    }
+
     return {
       ...defaults,
       ...parsed,
       timeOfDay: tod,
-      keybinds: {
-        ...DEFAULT_KEYBINDS,
-        ...(parsed.keybinds ?? {}),
-      },
+      keybinds: mergedKeybinds,
     };
   } catch {
     return defaults;

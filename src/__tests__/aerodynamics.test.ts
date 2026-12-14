@@ -208,4 +208,94 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
     }
     expect(minClearance).toBeGreaterThanOrEqual(0.72);
   });
+
+  it('destroys propeller on ground strike, destroys mountain belly-skaters, and rips gear/flaps on overspeed', () => {
+    // 1. Nose-level belly contact smashes propeller tip and kills engine
+    const propHit = createFlightState('prop_strike', { x: 0, y: RUNWAY_SURFACE_Y + 0.95, z: 0 }, 0, 28, false);
+    const propDmg = createDamageState(spec);
+    for (let i = 0; i < 30; i++) {
+      stepFlightPhysics(
+        propHit,
+        spec,
+        propDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0.5, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        runwayGround,
+      );
+    }
+    expect(propDmg.parts.propeller.detached).toBe(true);
+    expect(propDmg.engineDead).toBe(true);
+
+    // 2. Rough off-runway mountain belly-skating at high speed destroys airframe within 2.5s
+    const mtnSkater = createFlightState('mtn_skate', { x: -500, y: 1.0, z: 500 }, 0, 46, false);
+    const mtnDmg = createDamageState(spec);
+    for (let i = 0; i < 120 * 2.5; i++) {
+      stepFlightPhysics(
+        mtnSkater,
+        spec,
+        mtnDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        (_x, _z) => ({ height: 0.5, onRunway: false }),
+      );
+      if (mtnDmg.destroyed) break;
+    }
+    expect(mtnDmg.destroyed).toBe(true);
+
+    // 3. Gear & Flaps overspeed structural rip
+    const overGear = createFlightState('gear_rip', { x: 0, y: 500, z: 0 }, 0, 102, true);
+    const overGearDmg = createDamageState(spec);
+    for (let i = 0; i < 120 * 2.0; i++) {
+      stepFlightPhysics(
+        overGear,
+        spec,
+        overGearDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 1.0, gearDown: true, flapsStage: 2, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(overGearDmg.parts.gear_l.detached).toBe(true);
+    expect(overGear.flapsDamaged).toBe(true);
+  });
+
+  it('burns fuel, heats oil under WEP, and tumbles destroyed fuselage realistically on high-speed impact', () => {
+    const fuelFlight = createFlightState('fuel_oil', { x: 0, y: 600, z: 0 }, 0, 85, false);
+    const fuelDmg = createDamageState(spec);
+    const startFuel = fuelFlight.fuelSec;
+    const startOil = fuelFlight.oilTempC;
+    for (let i = 0; i < 120 * 6; i++) {
+      stepFlightPhysics(
+        fuelFlight,
+        spec,
+        fuelDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 1.1, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(fuelFlight.fuelSec).toBeLessThan(startFuel - 6.0);
+    expect(fuelFlight.oilTempC).toBeGreaterThan(startOil + 2.0);
+
+    // High-speed dive impact tumbles/cartwheels instead of sliding stiffly upright
+    const crashFlight = createFlightState('tumble', { x: 0, y: 6, z: 0 }, 0, 72, false);
+    const crashDmg = createDamageState(spec);
+    crashFlight.quat = qFromYawPitchRoll(0, -0.48, 0.25);
+    crashFlight.vel = qRotateVec(crashFlight.quat, { x: 0, y: 0, z: -72 });
+    let maxAngMag = 0;
+    for (let i = 0; i < 120 * 2.5; i++) {
+      stepFlightPhysics(
+        crashFlight,
+        spec,
+        crashDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        runwayGround,
+      );
+      const am = Math.hypot(crashFlight.angVel.x, crashFlight.angVel.y, crashFlight.angVel.z);
+      if (am > maxAngMag) maxAngMag = am;
+    }
+    expect(crashDmg.destroyed).toBe(true);
+    expect(maxAngMag).toBeGreaterThan(3.0);
+  });
 });

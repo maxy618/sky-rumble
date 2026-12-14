@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 import { createToyMaterial } from '../render/toonPbrMaterial';
+import {
+  buildAircraftCarrier,
+  buildCanyonViaduct,
+  buildCastleLandmark,
+  buildGroundedArchBridge,
+  buildHydroDam,
+  buildObservatory,
+  buildRefinery,
+  buildToyHouse,
+  createGableRoofGeometry,
+  getRoofShingleTex,
+  getStoneWallTex,
+} from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { getVisualTerrainHeight } from './islandTerrain';
 
@@ -10,76 +23,112 @@ export interface TownAndHarborRuntime {
 export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld): TownAndHarborRuntime {
   const group = new THREE.Group();
 
-  // 1. Coastal Toy Town (~84 chunky pastel houses with dusk-glowing windows!)
-  const wallPalette = [0xf7e7ce, 0xffe4d6, 0xd8f0ff, 0xe4f5d4, 0xfff3b8];
-  const roofPalette = [0xd9483b, 0x2d7bd6, 0xe59a24, 0x26a69a, 0xc75248];
-
-  const houseCount = 84;
-  const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-  const roofGeo = new THREE.ConeGeometry(0.82, 0.7, 4);
-  roofGeo.rotateY(Math.PI / 4);
-  const winGeo = new THREE.BoxGeometry(1.03, 0.26, 1.03);
-
-  const wallMat = createToyMaterial({ roughness: 0.65 });
-  const roofMat = createToyMaterial({ roughness: 0.48 });
-  const winMat = new THREE.MeshStandardMaterial({
-    color: 0x2d3b4e,
-    emissive: 0xffc668,
-    emissiveIntensity: 0.05,
-    roughness: 0.3,
+  const winMat = createToyMaterial({
+    color: 0xffe49e,
+    emissive: 0xffb347,
+    emissiveIntensity: 0.04,
+    roughness: 0.25,
   });
+
+  // 1. Coastal Toy Town (~120 zero-skew gable townhouses, cobblestone plaza, cathedral & clock tower)
+  const townCx = -800;
+  const townCz = -720;
+  const townGroundY = getVisualTerrainHeight(townCx, townCz);
+
+  const plazaMat = createToyMaterial({ color: 0xc2b9a7, roughness: 0.88 });
+  plazaMat.map = getStoneWallTex();
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(116, 0.4, 136), plazaMat);
+  plaza.position.set(townCx, townGroundY + 0.15, townCz);
+  plaza.receiveShadow = true;
+  group.add(plaza);
+
+  const fountainPool = new THREE.Mesh(
+    new THREE.CylinderGeometry(11, 12, 2.2, 16),
+    createToyMaterial({ color: 0xd6cfc4, roughness: 0.78 }),
+  );
+  fountainPool.position.set(townCx, townGroundY + 1.1, townCz);
+  fountainPool.receiveShadow = true;
+  group.add(fountainPool);
+  const fountainWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(9.6, 9.6, 1.8, 16),
+    createToyMaterial({ color: 0x3ec8e8, roughness: 0.18 }),
+  );
+  fountainWater.position.set(townCx, townGroundY + 1.35, townCz);
+  group.add(fountainWater);
+
+  const wallPalette = [0xf7ede0, 0xf6c9b8, 0xc9e4f2, 0xd8f0c8, 0xf7df9c, 0xe8d5f2];
+  const roofPalette = [0xd9483b, 0x2b7de9, 0xe08d28, 0x35966a, 0x455a6e];
+
+  // Instanced zero-skew neighborhood houses (castShadow on main bodies only for fast 144+ Hz shadows)
+  const houseCount = 120;
+  const wallGeo = new THREE.BoxGeometry(1, 1, 1);
+  const roofGeo = createGableRoofGeometry(1, 1, 0.44, 0.08);
+  const plinthGeo = new THREE.BoxGeometry(1.04, 1, 1.04);
+
+  const wallMat = createToyMaterial({ color: 0xffffff, roughness: 0.65 });
+  const roofMat = createToyMaterial({ color: 0xffffff, roughness: 0.52 });
+  roofMat.map = getRoofShingleTex();
+  const plinthMat = createToyMaterial({ color: 0x878079, roughness: 0.85 });
 
   const walls = new THREE.InstancedMesh(wallGeo, wallMat, houseCount);
   const roofs = new THREE.InstancedMesh(roofGeo, roofMat, houseCount);
-  const windows = new THREE.InstancedMesh(winGeo, winMat, houseCount);
+  const windows = new THREE.InstancedMesh(new THREE.BoxGeometry(1.02, 1, 0.68), winMat, houseCount);
+  const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, houseCount);
+
   walls.castShadow = true;
   walls.receiveShadow = true;
   roofs.castShadow = true;
+  roofs.receiveShadow = true;
 
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
   let idx = 0;
 
-  for (let gx = 0; gx < 12 && idx < houseCount; gx++) {
-    for (let gz = 0; gz < 7 && idx < houseCount; gz++) {
-      // Leave central plaza road clear
-      if (gx === 5 && gz >= 2 && gz <= 4) continue;
-      const hx = -720 + gx * 36 + Math.sin(gx * 3.1 + gz) * 5;
-      const hz = -660 + gz * 44 + Math.cos(gz * 2.7 + gx) * 5;
+  for (let gx = 0; gx < 14 && idx < houseCount; gx++) {
+    for (let gz = 0; gz < 9 && idx < houseCount; gz++) {
+      if (gx >= 5 && gx <= 7 && gz >= 3 && gz <= 5) continue;
+      const hx = -1080 + gx * 43 + Math.sin(gx * 3.1 + gz) * 4;
+      const hz = -950 + gz * 50 + Math.cos(gz * 2.7 + gx) * 4;
       const hy = getVisualTerrainHeight(hx, hz);
-      if (hy < 6) continue;
+      if (hy < 6.5) continue;
 
-      const w = 13 + ((gx * 7 + gz * 13) % 7);
-      const d = 12 + ((gx * 11 + gz * 5) % 6);
-      const h = 10 + ((gx * 3 + gz * 9) % 14);
-      const rotY = ((gx + gz) % 4) * (Math.PI / 2) * 0.2;
+      const w = 15 + ((gx * 7 + gz * 13) % 7);
+      const d = 14 + ((gx * 11 + gz * 5) % 6);
+      const h = 11 + ((gx * 3 + gz * 9) % 14);
+      const rotY = ((gx + gz) % 4) * (Math.PI / 2);
 
-      dummy.position.set(hx, hy + (h - 2.5) * 0.5, hz);
+      dummy.position.set(hx, hy - 1.5, hz);
       dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w, h + 2.5, d);
+      dummy.scale.set(w, 4.0, d);
+      dummy.updateMatrix();
+      plinths.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(hx, hy + h * 0.5, hz);
+      dummy.scale.set(w, h, d);
       dummy.updateMatrix();
       walls.setMatrixAt(idx, dummy.matrix);
       walls.setColorAt(idx, c.setHex(wallPalette[(gx + gz) % wallPalette.length]));
 
-      dummy.position.set(hx, hy + h + 3.2, hz);
-      dummy.scale.set(w * 1.12, 9.5, d * 1.12);
+      dummy.position.set(hx, hy + h - 0.08, hz);
+      dummy.scale.set(w, w, d);
       dummy.updateMatrix();
       roofs.setMatrixAt(idx, dummy.matrix);
       roofs.setColorAt(idx, c.setHex(roofPalette[(gx * 2 + gz) % roofPalette.length]));
 
       dummy.position.set(hx, hy + h * 0.58, hz);
-      dummy.scale.set(w, h * 0.7, d);
+      dummy.scale.set(w, h * 0.55, d);
       dummy.updateMatrix();
       windows.setMatrixAt(idx, dummy.matrix);
 
+      const halfSpan = Math.max(w, d) * 0.52;
       colliders.addBox({
         id: `house_${idx}`,
-        minX: hx - w * 0.5,
-        maxX: hx + w * 0.5,
-        minY: hy,
-        maxY: hy + h + 6,
-        minZ: hz - d * 0.5,
-        maxZ: hz + d * 0.5,
+        minX: hx - halfSpan,
+        maxX: hx + halfSpan,
+        minY: hy - 2,
+        maxY: hy + h + w * 0.45,
+        minZ: hz - halfSpan,
+        maxZ: hz + halfSpan,
         kind: 'building',
       });
       idx++;
@@ -88,127 +137,201 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   walls.count = idx;
   roofs.count = idx;
   windows.count = idx;
+  plinths.count = idx;
   walls.instanceMatrix.needsUpdate = true;
   roofs.instanceMatrix.needsUpdate = true;
   windows.instanceMatrix.needsUpdate = true;
+  plinths.instanceMatrix.needsUpdate = true;
   if (walls.instanceColor) walls.instanceColor.needsUpdate = true;
   if (roofs.instanceColor) roofs.instanceColor.needsUpdate = true;
-  group.add(walls, roofs, windows);
+  group.add(plinths, walls, roofs, windows);
 
-  // Town Clock Tower landmark
-  const ctX = -525;
-  const ctZ = -480;
-  const ctY = getVisualTerrainHeight(ctX, ctZ);
-  const ctBody = new THREE.Mesh(new THREE.BoxGeometry(14, 44, 14), createToyMaterial({ color: 0xf7e7ce }));
-  ctBody.position.set(ctX, ctY + 20, ctZ);
-  ctBody.castShadow = true;
-  group.add(ctBody);
-  const ctSpire = new THREE.Mesh(new THREE.ConeGeometry(11, 18, 4), createToyMaterial({ color: 0x2d7bd6 }));
-  ctSpire.rotation.y = Math.PI / 4;
-  ctSpire.position.set(ctX, ctY + 51, ctZ);
-  ctSpire.castShadow = true;
-  group.add(ctSpire);
-  colliders.addBox({
-    id: 'clock_tower',
-    minX: ctX - 7.5,
-    maxX: ctX + 7.5,
-    minY: ctY,
-    maxY: ctY + 58,
-    minZ: ctZ - 7.5,
-    maxZ: ctZ + 7.5,
-    kind: 'building',
-  });
-
-  // 2. Harbor Piers, Colorful Shipping Containers & Harbor Cranes
-  const pierMat = createToyMaterial({ color: 0x8f6b4a, roughness: 0.75 });
-  for (let p = 0; p < 3; p++) {
-    const px = -240 + p * 75;
-    const pz = -685;
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(24, 3.2, 95), pierMat);
-    pier.position.set(px, 1.8, pz);
-    pier.castShadow = true;
-    pier.receiveShadow = true;
-    group.add(pier);
-  }
-  const contColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x1ca898];
-  for (let k = 0; k < 8; k++) {
-    const cx = -250 + (k % 4) * 45;
-    const cz = -640 - Math.floor(k / 4) * 28;
-    const cont = new THREE.Mesh(
-      new THREE.BoxGeometry(14, 7, 7),
-      createToyMaterial({ color: contColors[k % contColors.length] }),
-    );
-    cont.position.set(cx, 6.8, cz);
-    cont.castShadow = true;
-    group.add(cont);
+  // Market shops with awnings framing plaza north/south
+  for (let m = 0; m < 4; m++) {
+    const mx = townCx - 32 + m * 22;
+    const mz = townCz - 44;
+    const my = getVisualTerrainHeight(mx, mz);
+    const shop = buildToyHouse(14, 11, 14, wallPalette[m % wallPalette.length], roofPalette[m % roofPalette.length], winMat, true, true);
+    shop.position.set(mx, my, mz);
+    group.add(shop);
     colliders.addBox({
-      id: `harbor_container_${k}`,
-      minX: cx - 7.0,
-      maxX: cx + 7.0,
-      minY: 3.3,
-      maxY: 10.3,
-      minZ: cz - 3.5,
-      maxZ: cz + 3.5,
+      id: `town_shop_${m}`,
+      minX: mx - 7.5,
+      maxX: mx + 7.5,
+      minY: my - 2,
+      maxY: my + 17,
+      minZ: mz - 7.5,
+      maxZ: mz + 7.5,
       kind: 'building',
     });
   }
 
-  // Harbor Crane
-  const craneMat = createToyMaterial({ color: 0xf4b41a });
-  const craneTower = new THREE.Mesh(new THREE.BoxGeometry(5, 36, 5), craneMat);
-  craneTower.position.set(-165, 19, -690);
-  craneTower.castShadow = true;
-  group.add(craneTower);
-  const craneArm = new THREE.Mesh(new THREE.BoxGeometry(36, 3.5, 4), craneMat);
-  craneArm.position.set(-152, 36, -690);
-  craneArm.castShadow = true;
-  group.add(craneArm);
+  // Town Clock Tower Landmark
+  const ctX = -800;
+  const ctZ = -655;
+  const ctY = getVisualTerrainHeight(ctX, ctZ);
+  const ctBody = new THREE.Mesh(new THREE.BoxGeometry(15, 46, 15), createToyMaterial({ color: 0xf7e7ce }));
+  ctBody.position.set(ctX, ctY + 21, ctZ);
+  ctBody.castShadow = true;
+  group.add(ctBody);
+  const ctSpire = new THREE.Mesh(new THREE.ConeGeometry(11.5, 19, 4), createToyMaterial({ color: 0x2d7bd6 }));
+  ctSpire.rotation.y = Math.PI / 4;
+  ctSpire.position.set(ctX, ctY + 53, ctZ);
+  ctSpire.castShadow = true;
+  group.add(ctSpire);
   colliders.addBox({
-    id: 'harbor_crane_tower',
-    minX: -168,
-    maxX: -162,
-    minY: 1,
-    maxY: 37,
-    minZ: -693,
-    maxZ: -687,
-    kind: 'building',
-  });
-  colliders.addBox({
-    id: 'harbor_crane_arm',
-    minX: -170,
-    maxX: -134,
-    minY: 34,
-    maxY: 38.5,
-    minZ: -692.5,
-    maxZ: -687.5,
+    id: 'clock_tower',
+    minX: ctX - 8,
+    maxX: ctX + 8,
+    minY: ctY - 2,
+    maxY: ctY + 62,
+    minZ: ctZ - 8,
+    maxZ: ctZ + 8,
     kind: 'building',
   });
 
-  // 3. Red-and-White Striped Lighthouse with Rotating Volumetric Beam!
-  const lhX = 460;
-  const lhZ = -1020;
+  // 2. Grounded Concrete Harbor Quay (-620, -1055) + 3 Piers + Quay Cranes + Containers + Sailboats
+  const quayDeckY = 6.2;
+  const quayWallMat = createToyMaterial({ color: 0xb2aba0, roughness: 0.86 });
+  const quay = new THREE.Mesh(new THREE.BoxGeometry(310, 12, 68), quayWallMat);
+  quay.position.set(-620, 0.2, -1060);
+  quay.castShadow = true;
+  quay.receiveShadow = true;
+  group.add(quay);
+
+  const pierMat = createToyMaterial({ color: 0x8f6b4a, roughness: 0.78 });
+  const pilingMat = createToyMaterial({ color: 0x59422e, roughness: 0.85 });
+  const pierXs = [-715, -620, -525];
+  for (const px of pierXs) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(24, 2.2, 130), pierMat);
+    pier.position.set(px, quayDeckY - 1.1, -1150);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    group.add(pier);
+
+    for (const pz of [-1110, -1160, -1205]) {
+      for (const sx of [-9, 9]) {
+        const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.0, 13, 7), pilingMat);
+        piling.position.set(px + sx, quayDeckY - 7.5, pz);
+        group.add(piling);
+      }
+    }
+  }
+
+  // Shipping containers seated strictly ON TOP of solid quay deck (y = 6.2 -> center = 9.7)
+  const contColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x1ca898];
+  for (let k = 0; k < 10; k++) {
+    const cx = -720 + (k % 5) * 48;
+    const cz = -1046 - Math.floor(k / 5) * 28;
+    const cont = new THREE.Mesh(
+      new THREE.BoxGeometry(15, 7.0, 7.2),
+      createToyMaterial({ color: contColors[k % contColors.length] }),
+    );
+    cont.position.set(cx, quayDeckY + 3.5, cz);
+    cont.castShadow = true;
+    group.add(cont);
+    colliders.addBox({
+      id: `harbor_container_${k}`,
+      minX: cx - 7.5,
+      maxX: cx + 7.5,
+      minY: quayDeckY,
+      maxY: quayDeckY + 7.2,
+      minZ: cz - 3.6,
+      maxZ: cz + 3.6,
+      kind: 'building',
+    });
+  }
+
+  // Harbor Warehouses grounded cleanly behind quay on town edge
+  for (let wIdx = 0; wIdx < 2; wIdx++) {
+    const wx = -710 + wIdx * 120;
+    const wz = -990;
+    const wy = getVisualTerrainHeight(wx, wz);
+    const wh = buildToyHouse(24, 12, 32, 0xd8dce2, 0x3b5875, winMat, false, false);
+    wh.position.set(wx, wy, wz);
+    group.add(wh);
+    colliders.addBox({
+      id: `harbor_warehouse_${wIdx}`,
+      minX: wx - 12.5,
+      maxX: wx + 12.5,
+      minY: wy - 2,
+      maxY: wy + 22,
+      minZ: wz - 16.5,
+      maxZ: wz + 16.5,
+      kind: 'building',
+    });
+  }
+
+  // Twin Harbor Cranes anchored solidly ON the Concrete Quay (not floating in open sea!)
+  const craneMat = createToyMaterial({ color: 0xf4b41a });
+  for (const crX of [-670, -565]) {
+    const crZ = -1080;
+    const craneTower = new THREE.Mesh(new THREE.BoxGeometry(5.5, 38, 5.5), craneMat);
+    craneTower.position.set(crX, quayDeckY + 19, crZ);
+    craneTower.castShadow = true;
+    group.add(craneTower);
+    const craneArm = new THREE.Mesh(new THREE.BoxGeometry(36, 3.6, 4.2), craneMat);
+    craneArm.position.set(crX + 12, quayDeckY + 37, crZ);
+    craneArm.castShadow = true;
+    group.add(craneArm);
+    colliders.addBox({
+      id: `harbor_crane_${crX}`,
+      minX: crX - 4,
+      maxX: crX + 4,
+      minY: quayDeckY,
+      maxY: quayDeckY + 39,
+      minZ: crZ - 4,
+      maxZ: crZ + 4,
+      kind: 'building',
+    });
+  }
+
+  // Moored Sailboats in Harbor Bay water (y = 0)
+  const sailboats: THREE.Group[] = [];
+  for (let sb = 0; sb < 6; sb++) {
+    const sg = new THREE.Group();
+    sg.position.set(-720 + sb * 76, 0.25, -1245 - (sb % 2) * 32);
+    const sbHull = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.5, 14), createToyMaterial({ color: 0xf8f6f0 }));
+    sbHull.position.y = 0.8;
+    sg.add(sbHull);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 14, 6), createToyMaterial({ color: 0x7c4f2b }));
+    mast.position.set(0, 7.5, 0);
+    sg.add(mast);
+    const sail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 10, 7.5),
+      createToyMaterial({ color: sb % 2 === 0 ? 0xff6b52 : 0x52b6ff }),
+    );
+    sail.position.set(0, 8.2, 2.2);
+    sg.add(sail);
+    group.add(sg);
+    sailboats.push(sg);
+  }
+
+  // 3. Striped Lighthouse + Keeper's Cottage on Northern Promontory (840, -1840) + Coastal Sea-Stack Arch
+  const lhX = 840;
+  const lhZ = -1840;
   const lhY = getVisualTerrainHeight(lhX, lhZ);
   for (let s = 0; s < 5; s++) {
     const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.8 - s * 0.65, 7.45 - s * 0.65, 10, 14),
+      new THREE.CylinderGeometry(7.2 - s * 0.65, 7.85 - s * 0.65, 11, 14),
       createToyMaterial({ color: s % 2 === 0 ? 0xe6392e : 0xfbf8f1 }),
     );
-    stripe.position.set(lhX, lhY + 5 + s * 10, lhZ);
+    stripe.position.set(lhX, lhY + 5.5 + s * 11, lhZ);
     stripe.castShadow = true;
     group.add(stripe);
   }
   const lampBulb = new THREE.Mesh(
-    new THREE.CylinderGeometry(4.0, 4.0, 6, 12),
+    new THREE.CylinderGeometry(4.2, 4.2, 6.5, 12),
     new THREE.MeshBasicMaterial({ color: 0xffe89e, toneMapped: false }),
   );
-  lampBulb.position.set(lhX, lhY + 53, lhZ);
+  lampBulb.position.set(lhX, lhY + 58, lhZ);
   group.add(lampBulb);
-  const lhRoof = new THREE.Mesh(new THREE.ConeGeometry(5.5, 7, 12), createToyMaterial({ color: 0xd93829 }));
-  lhRoof.position.set(lhX, lhY + 59.5, lhZ);
+  const lhRoof = new THREE.Mesh(new THREE.ConeGeometry(5.8, 7.5, 12), createToyMaterial({ color: 0xd93829 }));
+  lhRoof.position.set(lhX, lhY + 65, lhZ);
   group.add(lhRoof);
 
   const beamPivot = new THREE.Group();
-  beamPivot.position.set(lhX, lhY + 53, lhZ);
+  beamPivot.position.set(lhX, lhY + 58, lhZ);
   const beamMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -230,157 +353,161 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
       uniform float uOpacity;
       varying vec2 vUv;
       void main() {
-        // vUv.y = 1.0 at cone tip (lighthouse lantern), 0.0 at far end
         float along = pow(clamp(vUv.y, 0.0, 1.0), 1.6);
         gl_FragColor = vec4(uColor, along * uOpacity);
       }
     `,
   });
-  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(42, 320, 18, 1, true), beamMat);
+  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(46, 360, 18, 1, true), beamMat);
   beamCone.rotation.z = Math.PI / 2 + 0.06;
-  beamCone.position.set(160, -9, 0);
+  beamCone.position.set(180, -10, 0);
   beamPivot.add(beamCone);
   group.add(beamPivot);
 
   colliders.addBox({
     id: 'lighthouse',
-    minX: lhX - 7.5,
-    maxX: lhX + 7.5,
-    minY: lhY,
-    maxY: lhY + 62,
-    minZ: lhZ - 7.5,
-    maxZ: lhZ + 7.5,
+    minX: lhX - 8,
+    maxX: lhX + 8,
+    minY: lhY - 2,
+    maxY: lhY + 68,
+    minZ: lhZ - 8,
+    maxZ: lhZ + 8,
     kind: 'building',
   });
 
-  // 4. Two Flyable Arch Bridges (with real deck & pillar colliders + wide air gap underneath!)
-  const buildBridge = (id: string, cx: number, cz: number, length: number, deckY: number, rotY: number) => {
-    const bGroup = new THREE.Group();
-    bGroup.position.set(cx, 0, cz);
-    bGroup.rotation.y = rotY;
-
-    const stoneMat = createToyMaterial({ color: 0xd8cfc2, roughness: 0.65 });
-    const steelMat = createToyMaterial({ color: 0xd9483b, roughness: 0.42 });
-
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(length, 4.5, 22), stoneMat);
-    deck.position.y = deckY;
-    deck.castShadow = true;
-    deck.receiveShadow = true;
-    bGroup.add(deck);
-
-    // Tall arch towers so it's thrilling to fly under AND over!
-    for (const px of [-length * 0.36, length * 0.36]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(16, deckY + 34, 24), stoneMat);
-      pillar.position.set(px, (deckY + 34) * 0.5 - 4, 0);
-      pillar.castShadow = true;
-      bGroup.add(pillar);
-    }
-
-    const archSpan = new THREE.Mesh(new THREE.TorusGeometry(length * 0.36, 3.2, 8, 22, Math.PI), steelMat);
-    archSpan.position.set(0, deckY + 2, 0);
-    archSpan.castShadow = true;
-    bGroup.add(archSpan);
-
-    group.add(bGroup);
-
-    // Register world-aligned colliders (bridge 1 has rotY=0 along X, bridge 2 has rotY=0 along X across Z-channel!)
-    colliders.addBox({
-      id: `${id}_deck`,
-      minX: cx - length * 0.5,
-      maxX: cx + length * 0.5,
-      minY: deckY - 2.5,
-      maxY: deckY + 3.0,
-      minZ: cz - 11,
-      maxZ: cz + 11,
-      kind: 'bridge',
-    });
-    for (const px of [-length * 0.36, length * 0.36]) {
-      colliders.addBox({
-        id: `${id}_pillar_${px}`,
-        minX: cx + px - 8,
-        maxX: cx + px + 8,
-        minY: 0,
-        maxY: deckY + 32,
-        minZ: cz - 12,
-        maxZ: cz + 12,
-        kind: 'bridge',
-      });
-    }
-  };
-
-  // Bridge 1: Across Harbor Channel (span along Z -> wait: harbor channel runs East-West at z = -780, so crossing North-South means bridge length runs along Z! Let's orient along X across Z-channel or rotate cleanly!)
-  // Wait: simpler & exact collider match: place Bridge 1 across the Harbor narrows at x = 140, z = -780 rotated 0? No, harbor bay narrows at x ≈ 40..160; wait — our canyon channel at x=760 runs North-South (so crossing it along X has rotY = 0!).
-  // For Harbor Channel (runs East-West at z=-780), let's place Bridge 1 across the western narrows (x = -190, z = -780) oriented along Z with matching Z-aligned colliders!
-  const b1Group = new THREE.Group();
-  const b1X = -190;
-  const b1Z = -780;
-  const b1Len = 320;
-  const b1Y = 38;
-  const stoneMat = createToyMaterial({ color: 0xd8cfc2, roughness: 0.65 });
-  const blueSteelMat = createToyMaterial({ color: 0x2b7de9, roughness: 0.42 });
-  const b1Deck = new THREE.Mesh(new THREE.BoxGeometry(22, 4.5, b1Len), stoneMat);
-  b1Deck.position.set(b1X, b1Y, b1Z);
-  b1Deck.castShadow = true;
-  b1Group.add(b1Deck);
-  for (const pz of [-b1Len * 0.36, b1Len * 0.36]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(24, b1Y + 32, 16), stoneMat);
-    p.position.set(b1X, (b1Y + 32) * 0.5 - 4, b1Z + pz);
-    p.castShadow = true;
-    b1Group.add(p);
-    colliders.addBox({
-      id: `bridge1_pillar_${pz}`,
-      minX: b1X - 12,
-      maxX: b1X + 12,
-      minY: 0,
-      maxY: b1Y + 30,
-      minZ: b1Z + pz - 8,
-      maxZ: b1Z + pz + 8,
-      kind: 'bridge',
-    });
-  }
-  const b1Arch = new THREE.Mesh(new THREE.TorusGeometry(b1Len * 0.36, 3.2, 8, 22, Math.PI), blueSteelMat);
-  b1Arch.rotation.y = Math.PI / 2;
-  b1Arch.position.set(b1X, b1Y + 2, b1Z);
-  b1Group.add(b1Arch);
-  group.add(b1Group);
+  const keeperX = lhX - 24;
+  const keeperZ = lhZ + 18;
+  const keeperY = getVisualTerrainHeight(keeperX, keeperZ);
+  const keeperHouse = buildToyHouse(12, 8.5, 15, 0xfaf4e8, 0xd9483b, winMat, false, true);
+  keeperHouse.position.set(keeperX, keeperY, keeperZ);
+  group.add(keeperHouse);
   colliders.addBox({
-    id: 'bridge1_deck',
-    minX: b1X - 11,
-    maxX: b1X + 11,
-    minY: b1Y - 2.5,
-    maxY: b1Y + 3.0,
-    minZ: b1Z - b1Len * 0.5,
-    maxZ: b1Z + b1Len * 0.5,
-    kind: 'bridge',
+    id: 'lighthouse_cottage',
+    minX: keeperX - 6.5,
+    maxX: keeperX + 6.5,
+    minY: keeperY - 2,
+    maxY: keeperY + 14,
+    minZ: keeperZ - 8,
+    maxZ: keeperZ + 8,
+    kind: 'building',
   });
 
-  // Bridge 2: Across Scenic Canyon at x = 760, z = -120 (oriented along X, rotY = 0!)
-  buildBridge('bridge2', 760, -120, 260, 44, 0);
+  // 4. Two Properly Grounded Bridges:
+  // (a) Harbor Arch Bridge (-240, -1240) anchored directly into North & South shores with sloped ramps!
+  group.add(
+    buildGroundedArchBridge(
+      'harbor_bridge',
+      -240,
+      -1240,
+      360,
+      24,
+      Math.PI / 2,
+      getVisualTerrainHeight,
+      colliders,
+      winMat,
+    ),
+  );
+  // (b) Eastern Canyon Multi-Arch Stone Viaduct (1320, -180) spanning cliff-to-cliff at exact rim y = 66m!
+  group.add(buildCanyonViaduct('canyon_viaduct', 1320, -180, 380, 66, colliders));
 
-  // 5. Spinning Hilltop Windmills on western hills
+  // 5. Hydroelectric Dam & Mountain Reservoir Lake (1320, 260)
+  group.add(buildHydroDam(1320, 260, colliders));
+
+  // 6. Southern Alpine Peak Stone Castle (380, 1480) + Snowy Peak Observatory (-360, 1620) + 6 Alpine Chalets (20, 1480)
+  const castleY = getVisualTerrainHeight(380, 1480);
+  group.add(buildCastleLandmark(380, castleY, 1480, colliders));
+
+  const obsY = getVisualTerrainHeight(-360, 1620);
+  const observatory = buildObservatory(-360, obsY, 1620, colliders);
+  group.add(observatory.group);
+
+  for (let ch = 0; ch < 6; ch++) {
+    const chX = -35 + (ch % 3) * 35;
+    const chZ = 1455 + Math.floor(ch / 3) * 42;
+    const chY = getVisualTerrainHeight(chX, chZ);
+    const chalet = buildToyHouse(13, 9, 14, 0xf2dec0, 0x2f6b4b, winMat, false, true);
+    chalet.position.set(chX, chY, chZ);
+    chalet.rotation.y = (ch % 2 === 0 ? 0.15 : -0.2);
+    group.add(chalet);
+    colliders.addBox({
+      id: `alpine_chalet_${ch}`,
+      minX: chX - 7,
+      maxX: chX + 7,
+      minY: chY - 2,
+      maxY: chY + 15,
+      minZ: chZ - 7.5,
+      maxZ: chZ + 7.5,
+      kind: 'building',
+    });
+  }
+
+  // 7. Southeastern Oil Refinery (960, 860)
+  const refY = getVisualTerrainHeight(960, 860);
+  group.add(buildRefinery(960, refY, 860, winMat, colliders));
+
+  // 8. Offshore Toy Aircraft Carrier & 2 Escort Destroyers (-1480, -1820)
+  const carrier = buildAircraftCarrier(-1480, -1820, colliders);
+  group.add(carrier.group);
+
+  // 9. Northern Headland Seaside Village (280, -1620) — gives life across the Harbor Bridge!
+  for (let nv = 0; nv < 10; nv++) {
+    const nx = 160 + (nv % 5) * 46;
+    const nz = -1620 + Math.floor(nv / 5) * 42;
+    const ny = getVisualTerrainHeight(nx, nz);
+    if (ny < 5) continue;
+    const h = buildToyHouse(14, 10, 14, wallPalette[nv % wallPalette.length], roofPalette[nv % roofPalette.length], winMat, nv % 3 === 0, true);
+    h.position.set(nx, ny, nz);
+    group.add(h);
+    colliders.addBox({
+      id: `north_village_${nv}`,
+      minX: nx - 7.5,
+      maxX: nx + 7.5,
+      minY: ny - 2,
+      maxY: ny + 16,
+      minZ: nz - 7.5,
+      maxZ: nz + 7.5,
+      kind: 'building',
+    });
+  }
+
+  // 10. 7 Spinning Hilltop Windmills on Western Highlands
   const windmillBlades: THREE.Group[] = [];
-  const wmCoords = [
-    [-680, 420],
-    [-790, 510],
-    [-590, 560],
+  const wmCoords: Array<[number, number]> = [
+    [-1150, 820],
+    [-1020, 710],
+    [-1260, 910],
+    [-1090, 960],
+    [-950, 830],
+    [-1310, 740],
+    [-1170, 660],
   ];
   wmCoords.forEach(([wx, wz], wmIdx) => {
     const wy = getVisualTerrainHeight(wx, wz);
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.4, 29, 10), createToyMaterial({ color: 0xf9f6ee }));
-    tower.position.set(wx, wy + 11.5, wz);
+    const tower = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.4, 5.6, 30, 10),
+      createToyMaterial({ color: 0xf9f6ee }),
+    );
+    tower.position.set(wx, wy + 12, wz);
     tower.castShadow = true;
     group.add(tower);
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.4, 6, 10), createToyMaterial({ color: 0xd9483b }));
-    roof.position.set(wx, wy + 28, wz);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.6, 6.5, 10), createToyMaterial({ color: 0xd9483b }));
+    roof.position.set(wx, wy + 29.5, wz);
     group.add(roof);
 
+    const wmDoor = new THREE.Mesh(new THREE.BoxGeometry(2.0, 3.6, 1.0), createToyMaterial({ color: 0x6f4326 }));
+    wmDoor.position.set(wx, wy + 1.8, wz - 5.1);
+    group.add(wmDoor);
+    const wmWin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.8, 0.8), winMat);
+    wmWin.position.set(wx, wy + 12, wz - 4.4);
+    group.add(wmWin);
+
     const blades = new THREE.Group();
-    blades.position.set(wx, wy + 24, wz - 4.0);
+    blades.position.set(wx, wy + 25, wz - 4.2);
     for (let b = 0; b < 4; b++) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 13, 0.45), createToyMaterial({ color: 0xf4e3c1 }));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.3, 14, 0.45), createToyMaterial({ color: 0xf4e3c1 }));
       const ang = (b * Math.PI) / 2;
-      arm.position.set(Math.cos(ang) * 6.5, Math.sin(ang) * 6.5, 0);
+      arm.position.set(Math.cos(ang) * 7.0, Math.sin(ang) * 7.0, 0);
       arm.rotation.z = ang + Math.PI / 2;
       blades.add(arm);
     }
@@ -389,26 +516,34 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
 
     colliders.addBox({
       id: `windmill_${wmIdx}`,
-      minX: wx - 5.5,
-      maxX: wx + 5.5,
+      minX: wx - 5.8,
+      maxX: wx + 5.8,
       minY: wy - 2.0,
-      maxY: wy + 31.0,
-      minZ: wz - 5.5,
-      maxZ: wz + 5.5,
+      maxY: wy + 33.0,
+      minZ: wz - 5.8,
+      maxZ: wz + 5.8,
       kind: 'building',
     });
   });
 
   scene.add(group);
 
+  let elapsed = 0;
   return {
     update(dt: number, nightFactor: number) {
+      elapsed += dt;
       beamPivot.rotation.y += dt * 0.85;
+      observatory.dome.rotation.y += dt * 0.35;
+      carrier.radar.rotation.y += dt * 1.4;
       beamMat.uniforms.uOpacity.value = 0.10 + nightFactor * 0.36;
       winMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
       for (const bl of windmillBlades) {
         bl.rotation.z += dt * 1.1;
       }
+      sailboats.forEach((sb, idx) => {
+        sb.rotation.z = Math.sin(elapsed * 1.8 + idx) * 0.04;
+        sb.rotation.x = Math.cos(elapsed * 1.4 + idx) * 0.03;
+      });
     },
   };
 }

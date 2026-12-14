@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
 import { createFlightState } from '../physics/aerodynamics';
-import { BallisticsSystem, createGunRuntimes, getTotalAmmo } from '../physics/ballistics';
+import { BallisticsSystem, createGunRuntimes, getActiveMagAmmo, getReloadRemaining, getReserveAmmo, getTotalAmmo, triggerReload } from '../physics/ballistics';
 import { applyPartDamage, createDamageState } from '../physics/damage';
 
 describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
@@ -56,5 +56,36 @@ describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
 
     expect(detachedWingR).toBe(true);
     expect(targetDmg.parts.wing_r.detached).toBe(true);
+  });
+
+  it('reloads belts in 3.5s from limited reserve and keeps fuselage guns firing after wing loss', () => {
+    const shooter = createFlightState('reload_test', { x: 0, y: 300, z: 0 }, 0, 80, false);
+    const shooterDmg = createDamageState(spec);
+    const guns = createGunRuntimes(spec);
+    const ballistics = new BallisticsSystem();
+
+    // Detach left wing -> nose guns MUST continue firing!
+    applyPartDamage('reload_test', spec, shooterDmg, 'wing_l', 250, shooter.pos, shooter.quat, shooter.vel, 'collision');
+    const noseBefore = guns[0].magAmmo;
+    ballistics.fireGuns('reload_test', shooter, shooterDmg, guns, true, 0.1);
+    expect(guns[0].magAmmo).toBeLessThan(noseBefore);
+    expect(guns.find((g) => g.attachedTo === 'wing_l')!.magAmmo).toBe(guns.find((g) => g.attachedTo === 'wing_l')!.magSize);
+
+    // Trigger manual reload when partial belt spent
+    const resBefore = getReserveAmmo(guns, shooterDmg);
+    expect(triggerReload(guns, shooterDmg)).toBe(true);
+    expect(getReloadRemaining(guns)).toBeGreaterThan(3.0);
+
+    // While reloading, guns don't shoot
+    const midMag = getActiveMagAmmo(guns, shooterDmg);
+    const evsDuring = ballistics.fireGuns('reload_test', shooter, shooterDmg, guns, true, 1.0);
+    expect(evsDuring.length).toBe(0);
+    expect(getActiveMagAmmo(guns, shooterDmg)).toBe(midMag);
+
+    // After 3.6s total, belts finish reloading from reserve (200+200+300 = 700 with wing_l detached)
+    ballistics.fireGuns('reload_test', shooter, shooterDmg, guns, false, 2.7);
+    expect(getReloadRemaining(guns)).toBe(0);
+    expect(getActiveMagAmmo(guns, shooterDmg)).toBe(700);
+    expect(getReserveAmmo(guns, shooterDmg)).toBeLessThan(resBefore);
   });
 });

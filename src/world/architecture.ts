@@ -1,0 +1,1018 @@
+import * as THREE from 'three';
+import { createToyMaterial } from '../render/toonPbrMaterial';
+import { ColliderWorld } from './colliderWorld';
+
+const texCache = new Map<string, THREE.CanvasTexture>();
+
+function makeCanvasTex(
+  key: string,
+  size: number,
+  repeatX: number,
+  repeatY: number,
+  draw: (ctx: CanvasRenderingContext2D, s: number) => void,
+): THREE.CanvasTexture {
+  const existing = texCache.get(key);
+  if (existing) return existing;
+  if (typeof document === 'undefined') {
+    const fallback = new THREE.CanvasTexture({ width: 1, height: 1 } as unknown as TexImageSource);
+    texCache.set(key, fallback);
+    return fallback;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  texCache.set(key, tex);
+  return tex;
+}
+
+export function getRoofShingleTex(): THREE.CanvasTexture {
+  return makeCanvasTex('roof_shingles', 128, 3, 3, (ctx, s) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, s, s);
+    const rows = 8;
+    const cols = 6;
+    const rh = s / rows;
+    const cw = s / cols;
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const tone = 228 + ((r * 17 + c * 31) % 24);
+        ctx.fillStyle = `rgb(${tone}, ${tone}, ${tone})`;
+        ctx.fillRect(c * cw + offset + 1, r * rh + 1, cw - 2, rh - 2);
+      }
+      ctx.fillStyle = 'rgba(0,0,0,0.14)';
+      ctx.fillRect(0, (r + 1) * rh - 2, s, 2);
+    }
+  });
+}
+
+export function getWoodPlankTex(): THREE.CanvasTexture {
+  return makeCanvasTex('wood_planks', 128, 2, 2, (ctx, s) => {
+    ctx.fillStyle = '#f8f8f8';
+    ctx.fillRect(0, 0, s, s);
+    const rows = 8;
+    const rh = s / rows;
+    for (let r = 0; r < rows; r++) {
+      const shade = 236 + ((r * 19) % 18);
+      ctx.fillStyle = `rgb(${shade}, ${shade}, ${shade})`;
+      ctx.fillRect(0, r * rh, s, rh - 1.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      ctx.fillRect(0, (r + 1) * rh - 1.5, s, 1.5);
+    }
+  });
+}
+
+export function getStoneWallTex(): THREE.CanvasTexture {
+  return makeCanvasTex('stone_wall', 128, 3, 2, (ctx, s) => {
+    ctx.fillStyle = '#d8d4cc';
+    ctx.fillRect(0, 0, s, s);
+    const rows = 6;
+    const cols = 4;
+    const rh = s / rows;
+    const cw = s / cols;
+    for (let r = 0; r < rows; r++) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= cols; c++) {
+        const v = 212 + ((r * 23 + c * 37) % 36);
+        ctx.fillStyle = `rgb(${v}, ${v - 4}, ${v - 10})`;
+        ctx.fillRect(c * cw + off + 2, r * rh + 2, cw - 4, rh - 4);
+      }
+    }
+  });
+}
+
+export function getRunwayAsphaltTex(): THREE.CanvasTexture {
+  return makeCanvasTex('runway_asphalt', 256, 2, 26, (ctx, s) => {
+    ctx.fillStyle = '#333942';
+    ctx.fillRect(0, 0, s, s);
+    // Crisp concrete expansion slabs
+    ctx.strokeStyle = 'rgba(18, 22, 28, 0.45)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < s; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(s, y);
+      ctx.stroke();
+    }
+    for (let x = 0; x < s; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, s);
+      ctx.stroke();
+    }
+    // Subtle painted toy tarmac grain
+    for (let i = 0; i < 420; i++) {
+      const gx = (Math.sin(i * 19.3) * 0.5 + 0.5) * s;
+      const gy = (Math.cos(i * 41.7) * 0.5 + 0.5) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
+      ctx.fillRect(gx, gy, 3, 3);
+    }
+  });
+}
+
+/**
+ * Clean 100% zero-skew symmetric gable roof centered at (x=0, y=0..ridgeHeight, z=-depth/2..+depth/2).
+ */
+export function createGableRoofGeometry(
+  width: number,
+  depth: number,
+  ridgeHeight: number,
+  overhang = 0.9,
+): THREE.BufferGeometry {
+  const hw = width * 0.5 + overhang;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, 0);
+  shape.lineTo(hw, 0);
+  shape.lineTo(0, ridgeHeight);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: depth + overhang * 2,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  geo.translate(0, 0, -(depth * 0.5 + overhang));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Clean 100% zero-skew classic 5-point gambrel barn roof extruded straight along Z.
+ */
+export function createGambrelBarnRoofGeometry(
+  width: number,
+  depth: number,
+  ridgeHeight: number,
+  overhang = 0.85,
+): THREE.BufferGeometry {
+  const hw = width * 0.5 + overhang;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, 0);
+  shape.lineTo(hw, 0);
+  shape.lineTo(hw * 0.72, ridgeHeight * 0.58);
+  shape.lineTo(0, ridgeHeight);
+  shape.lineTo(-hw * 0.72, ridgeHeight * 0.58);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: depth + overhang * 2,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  geo.translate(0, 0, -(depth * 0.5 + overhang));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a single merged post-and-rail pasture fence segment centered at x=0, y=0 (ground), z=0.
+ */
+export function createFenceSegmentGeometry(): THREE.BufferGeometry {
+  const posts = [
+    { x: -4.8, y: 1.05, z: 0, w: 0.42, h: 2.3, d: 0.42 },
+    { x: 0, y: 1.05, z: 0, w: 0.42, h: 2.3, d: 0.42 },
+    { x: 4.8, y: 1.05, z: 0, w: 0.42, h: 2.3, d: 0.42 },
+    { x: 0, y: 1.55, z: 0, w: 10.6, h: 0.28, d: 0.22 },
+    { x: 0, y: 0.88, z: 0, w: 10.6, h: 0.28, d: 0.22 },
+  ];
+
+  const posList: number[] = [];
+  const normList: number[] = [];
+  const uvList: number[] = [];
+  const idxList: number[] = [];
+  let vertOffset = 0;
+
+  for (const part of posts) {
+    const g = new THREE.BoxGeometry(part.w, part.h, part.d);
+    g.translate(part.x, part.y, part.z);
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    const u = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      posList.push(p.getX(i), p.getY(i), p.getZ(i));
+      normList.push(n.getX(i), n.getY(i), n.getZ(i));
+      uvList.push(u.getX(i), u.getY(i));
+    }
+    const idx = g.getIndex()!;
+    for (let i = 0; i < idx.count; i++) {
+      idxList.push(idx.getX(i) + vertOffset);
+    }
+    vertOffset += p.count;
+    g.dispose();
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(posList, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(normList, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvList, 2));
+  out.setIndex(idxList);
+  return out;
+}
+
+export function buildToyBarn(
+  w: number,
+  h: number,
+  d: number,
+  wallColor: number,
+  roofColor: number,
+  winMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+  const trimMat = createToyMaterial({ color: 0xf7f2e8, roughness: 0.55 });
+  const stoneMat = createToyMaterial({ color: 0x8d8882, roughness: 0.86 });
+  const wallMat = createToyMaterial({ color: wallColor, roughness: 0.62 });
+  wallMat.map = getWoodPlankTex();
+  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.54 });
+  roofMat.map = getRoofShingleTex();
+
+  // Stone foundation extending -4m below grade so slopes never expose floating walls
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 5.2, d + 0.6), stoneMat);
+  plinth.position.y = -1.6;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  body.position.y = h * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  const roof = new THREE.Mesh(createGambrelBarnRoofGeometry(w, d, h * 0.68, 1.15), roofMat);
+  roof.position.y = h - 0.1;
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  g.add(roof);
+
+  // White corner trim & X-braced front/rear double barn doors
+  for (const zSign of [-1, 1]) {
+    const doorBg = new THREE.Mesh(new THREE.BoxGeometry(w * 0.42, h * 0.62, 0.45), trimMat);
+    doorBg.position.set(0, h * 0.32, zSign * (d * 0.5 + 0.08));
+    g.add(doorBg);
+
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(w * 0.36, h * 0.56, 0.56), wallMat);
+    doorPanel.position.set(0, h * 0.31, zSign * (d * 0.5 + 0.12));
+    g.add(doorPanel);
+
+    // Loft hay window
+    const loft = new THREE.Mesh(new THREE.BoxGeometry(w * 0.22, h * 0.20, 0.45), winMat);
+    loft.position.set(0, h * 0.96, zSign * (d * 0.5 + 0.08));
+    g.add(loft);
+  }
+
+  // Side windows with crisp white frames
+  for (const xSign of [-1, 1]) {
+    for (const zOff of [-d * 0.24, d * 0.24]) {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 2.5, 2.8), trimMat);
+      frame.position.set(xSign * (w * 0.5 + 0.05), h * 0.55, zOff);
+      g.add(frame);
+
+      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.48, 2.0, 2.2), winMat);
+      pane.position.set(xSign * (w * 0.5 + 0.09), h * 0.55, zOff);
+      g.add(pane);
+    }
+  }
+
+  return g;
+}
+
+export function buildToySilo(radius: number, height: number): THREE.Group {
+  const g = new THREE.Group();
+  const bodyMat = createToyMaterial({ color: 0xebe6da, roughness: 0.58 });
+  const ringMat = createToyMaterial({ color: 0x8f9aa4, roughness: 0.45, metalness: 0.22 });
+  const capMat = createToyMaterial({ color: 0xc2ccd6, roughness: 0.38, metalness: 0.26 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height + 3.5, 16), bodyMat);
+  body.position.y = (height - 3.5) * 0.5;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Steel reinforcing bands flush around exact silo radius
+  for (let b = 0; b < 3; b++) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.14, radius + 0.14, 0.42, 16), ringMat);
+    band.position.y = 3.2 + b * (height * 0.28);
+    g.add(band);
+  }
+
+  // Exact matching hemispherical dome cap (no gap!)
+  const cap = new THREE.Mesh(
+    new THREE.SphereGeometry(radius + 0.05, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    capMat,
+  );
+  cap.position.y = height - 0.05;
+  cap.castShadow = true;
+  g.add(cap);
+
+  return g;
+}
+
+export function buildToyHouse(
+  w: number,
+  h: number,
+  d: number,
+  wallColor: number,
+  roofColor: number,
+  winMat: THREE.Material,
+  hasAwning = false,
+  hasChimney = true,
+): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = createToyMaterial({ color: 0x8d867e, roughness: 0.85 });
+  const trimMat = createToyMaterial({ color: 0xf9f5eb, roughness: 0.55 });
+  const doorMat = createToyMaterial({ color: 0x6f4326, roughness: 0.72 });
+  const wallMat = createToyMaterial({ color: wallColor, roughness: 0.65 });
+  const roofMat = createToyMaterial({ color: roofColor, roughness: 0.52 });
+  roofMat.map = getRoofShingleTex();
+
+  // Deep foundation plinth extending -3.5m underground
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 4.5, d + 0.5), stoneMat);
+  plinth.position.y = -1.35;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const walls = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  walls.position.y = h * 0.5;
+  walls.castShadow = true;
+  walls.receiveShadow = true;
+  g.add(walls);
+
+  const roofH = Math.max(3.6, w * 0.44);
+  const roof = new THREE.Mesh(createGableRoofGeometry(w, d, roofH, 0.95), roofMat);
+  roof.position.y = h - 0.08;
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  g.add(roof);
+
+  if (hasChimney) {
+    const chim = new THREE.Mesh(
+      new THREE.BoxGeometry(1.7, roofH * 0.75 + 1.8, 1.7),
+      createToyMaterial({ color: 0xb65442, roughness: 0.8 }),
+    );
+    chim.position.set(w * 0.25, h + roofH * 0.55, -d * 0.22);
+    chim.castShadow = true;
+    g.add(chim);
+  }
+
+  // Front Door
+  const door = new THREE.Mesh(new THREE.BoxGeometry(2.1, 3.6, 0.35), doorMat);
+  door.position.set(0, 1.8, d * 0.5 + 0.08);
+  g.add(door);
+
+  if (hasAwning) {
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.76, 0.45, 2.2),
+      createToyMaterial({ color: roofColor === 0xd9483b ? 0x2b7de9 : 0xd9483b, roughness: 0.55 }),
+    );
+    awning.position.set(0, 3.85, d * 0.5 + 1.0);
+    awning.rotation.x = 0.25;
+    g.add(awning);
+  }
+
+  // Framed windows on all 4 sides
+  for (const zSign of [-1, 1]) {
+    for (const xOff of [-w * 0.28, w * 0.28]) {
+      const f = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.3, 0.34), trimMat);
+      f.position.set(xOff, h * 0.62, zSign * (d * 0.5 + 0.04));
+      g.add(f);
+      const p = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.8, 0.40), winMat);
+      p.position.set(xOff, h * 0.62, zSign * (d * 0.5 + 0.07));
+      g.add(p);
+    }
+  }
+  for (const xSign of [-1, 1]) {
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.34, 2.3, 2.2), trimMat);
+    f.position.set(xSign * (w * 0.5 + 0.04), h * 0.60, 0);
+    g.add(f);
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.40, 1.8, 1.7), winMat);
+    p.position.set(xSign * (w * 0.5 + 0.07), h * 0.60, 0);
+    g.add(p);
+  }
+
+  return g;
+}
+
+export function buildCastleLandmark(
+  x: number,
+  y: number,
+  z: number,
+  colliders: ColliderWorld,
+): THREE.Group {
+  const cg = new THREE.Group();
+  cg.position.set(x, y, z);
+
+  const stoneMat = createToyMaterial({ color: 0xc2b8aa, roughness: 0.82 });
+  stoneMat.map = getStoneWallTex();
+  const roofMat = createToyMaterial({ color: 0xd94436, roughness: 0.5 });
+  roofMat.map = getRoofShingleTex();
+  const darkMat = createToyMaterial({ color: 0x3b4450, roughness: 0.7 });
+
+  // Outer curtain walls
+  const wallBox = new THREE.Mesh(new THREE.BoxGeometry(44, 18, 44), stoneMat);
+  wallBox.position.y = 6;
+  wallBox.castShadow = true;
+  wallBox.receiveShadow = true;
+  cg.add(wallBox);
+
+  // Central tall keep tower
+  const keep = new THREE.Mesh(new THREE.BoxGeometry(18, 34, 18), stoneMat);
+  keep.position.y = 14;
+  keep.castShadow = true;
+  cg.add(keep);
+
+  const keepRoof = new THREE.Mesh(createGableRoofGeometry(18, 18, 10, 1.1), roofMat);
+  keepRoof.position.y = 30.8;
+  keepRoof.castShadow = true;
+  cg.add(keepRoof);
+
+  // 4 Corner turrets
+  const corners: Array<[number, number]> = [
+    [-21, -21],
+    [21, -21],
+    [-21, 21],
+    [21, 21],
+  ];
+  for (const [tx, tz] of corners) {
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.2, 26, 12), stoneMat);
+    turret.position.set(tx, 10, tz);
+    turret.castShadow = true;
+    cg.add(turret);
+
+    const tCap = new THREE.Mesh(new THREE.ConeGeometry(5.8, 9, 12), roofMat);
+    tCap.position.set(tx, 27.5, tz);
+    tCap.castShadow = true;
+    cg.add(tCap);
+  }
+
+  // Arched wooden gate
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(8, 11, 2), darkMat);
+  gate.position.set(0, 5.5, -22.2);
+  cg.add(gate);
+
+  // Flagpole + red banner on keep summit
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 12, 6), darkMat);
+  pole.position.set(0, 45, 0);
+  cg.add(pole);
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(6.5, 3.2, 0.3), roofMat);
+  banner.position.set(3.4, 49, 0);
+  cg.add(banner);
+
+  colliders.addBox({
+    id: 'southern_castle_outer',
+    minX: x - 26,
+    maxX: x + 26,
+    minY: y - 4,
+    maxY: y + 32,
+    minZ: z - 26,
+    maxZ: z + 26,
+    kind: 'building',
+  });
+  colliders.addBox({
+    id: 'southern_castle_keep',
+    minX: x - 10,
+    maxX: x + 10,
+    minY: y + 10,
+    maxY: y + 46,
+    minZ: z - 10,
+    maxZ: z + 10,
+    kind: 'building',
+  });
+
+  return cg;
+}
+
+/**
+ * Grounded Arch Bridge: anchors into both shorelines with sloped stone approach ramps,
+ * 4 full-depth piers (-8m to deck), upper steel arch + vertical suspender cables, and colliders.
+ */
+export function buildGroundedArchBridge(
+  id: string,
+  cx: number,
+  cz: number,
+  length: number,
+  deckY: number,
+  rotY: number,
+  getTerrainY: (x: number, z: number) => number,
+  colliders: ColliderWorld,
+  lampMat: THREE.Material,
+): THREE.Group {
+  const bGroup = new THREE.Group();
+  bGroup.position.set(cx, 0, cz);
+  bGroup.rotation.y = rotY;
+
+  const stoneMat = createToyMaterial({ color: 0xd8cfc2, roughness: 0.72 });
+  stoneMat.map = getStoneWallTex();
+  const roadMat = createToyMaterial({ color: 0x4b535e, roughness: 0.88 });
+  const steelMat = createToyMaterial({ color: 0xd9483b, roughness: 0.44 });
+
+  // Main deck
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(length, 4.4, 22), stoneMat);
+  deck.position.y = deckY;
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  bGroup.add(deck);
+
+  const deckRoad = new THREE.Mesh(new THREE.BoxGeometry(length - 2, 0.35, 16), roadMat);
+  deckRoad.position.y = deckY + 2.25;
+  deckRoad.receiveShadow = true;
+  bGroup.add(deckRoad);
+
+  // Side parapets & bridge lamps
+  for (const sz of [-9.8, 9.8]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(length, 1.8, 1.4), stoneMat);
+    curb.position.set(0, deckY + 2.9, sz);
+    bGroup.add(curb);
+  }
+  for (let lx = -length * 0.4; lx <= length * 0.4; lx += length * 0.2) {
+    for (const sz of [-9.8, 9.8]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.3, 6.5, 6), steelMat);
+      post.position.set(lx, deckY + 6.5, sz);
+      bGroup.add(post);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.65, 8, 6), lampMat);
+      bulb.position.set(lx, deckY + 9.8, sz);
+      bGroup.add(bulb);
+    }
+  }
+
+  // Solid full-depth piers reaching safely from seabed (-8m) flush to deck underside
+  const pierOffsets = [-length * 0.46, -length * 0.24, length * 0.24, length * 0.46];
+  for (const px of pierOffsets) {
+    const ph = deckY + 8;
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(16, ph, 24), stoneMat);
+    pillar.position.set(px, ph * 0.5 - 8, 0);
+    pillar.castShadow = true;
+    pillar.receiveShadow = true;
+    bGroup.add(pillar);
+  }
+
+  // Central high steel arch + vertical suspender cables strictly above the deck
+  const archR = length * 0.26;
+  const archSpan = new THREE.Mesh(new THREE.TorusGeometry(archR, 3.2, 8, 28, Math.PI), steelMat);
+  archSpan.position.set(0, deckY + 1.8, 0);
+  archSpan.castShadow = true;
+  bGroup.add(archSpan);
+
+  for (let i = -3; i <= 3; i++) {
+    const xOff = i * (archR * 0.24);
+    const cableH = Math.sqrt(Math.max(0, archR * archR - xOff * xOff)) + 1.5;
+    if (cableH > 3) {
+      for (const sz of [-8.8, 8.8]) {
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, cableH, 6), steelMat);
+        cable.position.set(xOff, deckY + 1.8 + cableH * 0.5, sz);
+        bGroup.add(cable);
+      }
+    }
+  }
+
+  // Grounded stone approach ramps sloping cleanly down into exact shoreline terrain on BOTH ends!
+  const alongX = Math.abs(rotY) < 0.1;
+  for (const dir of [-1, 1]) {
+    const endLocalX = dir * (length * 0.5);
+    const rampLen = 74;
+    const midLocalX = endLocalX + dir * (rampLen * 0.5);
+    const farWorldX = alongX ? cx + endLocalX + dir * rampLen : cx;
+    const farWorldZ = alongX ? cz : cz - (endLocalX + dir * rampLen);
+    const farGroundY = Math.max(0, getTerrainY(farWorldX, farWorldZ));
+
+    const abutmentH = Math.max(8, deckY - farGroundY + 6);
+    const abutment = new THREE.Mesh(new THREE.BoxGeometry(18, abutmentH + 8, 24), stoneMat);
+    abutment.position.set(endLocalX, deckY - (abutmentH + 8) * 0.5 + 1.5, 0);
+    abutment.castShadow = true;
+    bGroup.add(abutment);
+
+    const dropY = deckY - farGroundY;
+    const slopeAng = Math.atan2(dropY, rampLen);
+    const rampHyp = Math.hypot(rampLen, dropY);
+    const ramp = new THREE.Mesh(new THREE.BoxGeometry(rampHyp + 4, 4.4, 21), stoneMat);
+    ramp.position.set(midLocalX, (deckY + farGroundY) * 0.5, 0);
+    ramp.rotation.z = dir > 0 ? -slopeAng : slopeAng;
+    ramp.castShadow = true;
+    ramp.receiveShadow = true;
+    bGroup.add(ramp);
+  }
+
+  // Colliders aligned along bridge axis
+  if (alongX) {
+    colliders.addBox({
+      id: `${id}_deck`,
+      minX: cx - length * 0.52,
+      maxX: cx + length * 0.52,
+      minY: deckY - 2.4,
+      maxY: deckY + 3.2,
+      minZ: cz - 11,
+      maxZ: cz + 11,
+      kind: 'bridge',
+    });
+    for (const px of pierOffsets) {
+      colliders.addBox({
+        id: `${id}_pillar_${px}`,
+        minX: cx + px - 8,
+        maxX: cx + px + 8,
+        minY: -6,
+        maxY: deckY + 2,
+        minZ: cz - 12,
+        maxZ: cz + 12,
+        kind: 'bridge',
+      });
+    }
+  } else {
+    colliders.addBox({
+      id: `${id}_deck`,
+      minX: cx - 11,
+      maxX: cx + 11,
+      minY: deckY - 2.4,
+      maxY: deckY + 3.2,
+      minZ: cz - length * 0.52,
+      maxZ: cz + length * 0.52,
+      kind: 'bridge',
+    });
+    for (const pz of pierOffsets) {
+      colliders.addBox({
+        id: `${id}_pillar_${pz}`,
+        minX: cx - 12,
+        maxX: cx + 12,
+        minY: -6,
+        maxY: deckY + 2,
+        minZ: cz - pz - 8,
+        maxZ: cz - pz + 8,
+        kind: 'bridge',
+      });
+    }
+  }
+
+  return bGroup;
+}
+
+/**
+ * Multi-arch Alpine Canyon Viaduct spanning cliff-to-cliff cleanly at high elevation.
+ */
+export function buildCanyonViaduct(
+  id: string,
+  cx: number,
+  cz: number,
+  length: number,
+  deckY: number,
+  colliders: ColliderWorld,
+): THREE.Group {
+  const vg = new THREE.Group();
+  vg.position.set(cx, 0, cz);
+
+  const stoneMat = createToyMaterial({ color: 0xd9cfc0, roughness: 0.78 });
+  stoneMat.map = getStoneWallTex();
+  const trimMat = createToyMaterial({ color: 0xb8503c, roughness: 0.52 });
+  const roadMat = createToyMaterial({ color: 0x4b535e, roughness: 0.88 });
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(length, 5.2, 22), stoneMat);
+  deck.position.y = deckY;
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  vg.add(deck);
+
+  const road = new THREE.Mesh(new THREE.BoxGeometry(length, 0.4, 16), roadMat);
+  road.position.y = deckY + 2.65;
+  vg.add(road);
+
+  for (const sz of [-10.2, 10.2]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(length, 2.0, 1.4), trimMat);
+    rail.position.set(0, deckY + 3.5, sz);
+    vg.add(rail);
+  }
+
+  // 6 Stone Piers reaching from seabed -8m flush up to deck underside + 5 stone arches between piers
+  const bays = 5;
+  const baySpan = length / bays;
+  for (let i = 0; i <= bays; i++) {
+    const px = -length * 0.5 + i * baySpan;
+    const ph = deckY + 8;
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(15, ph, 24), stoneMat);
+    pier.position.set(px, ph * 0.5 - 8, 0);
+    pier.castShadow = true;
+    pier.receiveShadow = true;
+    vg.add(pier);
+
+    if (i < bays) {
+      const arch = new THREE.Mesh(
+        new THREE.TorusGeometry(baySpan * 0.44, 4.2, 8, 16, Math.PI),
+        stoneMat,
+      );
+      arch.position.set(px + baySpan * 0.5, deckY - baySpan * 0.44 - 1.5, 0);
+      arch.scale.set(1, 0.9, 2.4);
+      vg.add(arch);
+    }
+
+    colliders.addBox({
+      id: `${id}_pier_${i}`,
+      minX: cx + px - 7.5,
+      maxX: cx + px + 7.5,
+      minY: -6,
+      maxY: deckY + 3,
+      minZ: cz - 12,
+      maxZ: cz + 12,
+      kind: 'bridge',
+    });
+  }
+
+  colliders.addBox({
+    id: `${id}_deck`,
+    minX: cx - length * 0.5,
+    maxX: cx + length * 0.5,
+    minY: deckY - 3,
+    maxY: deckY + 3.8,
+    minZ: cz - 11,
+    maxZ: cz + 11,
+    kind: 'bridge',
+  });
+
+  return vg;
+}
+
+/**
+ * Hydroelectric Dam + Mountain Reservoir Lake + Spillway Waterfall.
+ */
+export function buildHydroDam(
+  cx: number,
+  cz: number,
+  colliders: ColliderWorld,
+): THREE.Group {
+  const dg = new THREE.Group();
+  const wallMat = createToyMaterial({ color: 0xd8dce0, roughness: 0.72 });
+  const trimMat = createToyMaterial({ color: 0x3b4856, roughness: 0.65 });
+  const foamMat = new THREE.MeshBasicMaterial({ color: 0xe6f9ff, transparent: true, opacity: 0.75 });
+  const lakeMat = createToyMaterial({ color: 0x26b4cf, roughness: 0.16, metalness: 0.08 });
+
+  // Massive wall-to-wall concrete dam anchored cleanly into canyon cliffs
+  const damWall = new THREE.Mesh(new THREE.BoxGeometry(360, 64, 34), wallMat);
+  damWall.position.set(cx, 24, cz);
+  damWall.castShadow = true;
+  damWall.receiveShadow = true;
+  dg.add(damWall);
+
+  const crestRoad = new THREE.Mesh(new THREE.BoxGeometry(364, 3.2, 38), trimMat);
+  crestRoad.position.set(cx, 56.5, cz);
+  dg.add(crestRoad);
+
+  // Spillway chutes & waterfall mist
+  for (let s = -2; s <= 2; s++) {
+    const sx = cx + s * 46;
+    const chute = new THREE.Mesh(new THREE.BoxGeometry(22, 54, 8), foamMat);
+    chute.position.set(sx, 24, cz - 19);
+    chute.rotation.x = 0.22;
+    dg.add(chute);
+  }
+
+  // Turbine powerhouse at dam toe
+  const powerHouse = new THREE.Mesh(new THREE.BoxGeometry(110, 18, 28), wallMat);
+  powerHouse.position.set(cx, 7, cz - 32);
+  powerHouse.castShadow = true;
+  dg.add(powerHouse);
+
+  // Elevated Mountain Reservoir Lake upstream behind the dam (y = 48m)
+  const lake = new THREE.Mesh(new THREE.PlaneGeometry(340, 480), lakeMat);
+  lake.rotation.x = -Math.PI / 2;
+  lake.position.set(cx, 48, cz + 250);
+  lake.receiveShadow = true;
+  dg.add(lake);
+
+  colliders.addBox({
+    id: 'hydro_dam_wall',
+    minX: cx - 180,
+    maxX: cx + 180,
+    minY: -4,
+    maxY: 58,
+    minZ: cz - 20,
+    maxZ: cz + 18,
+    kind: 'building',
+  });
+
+  return dg;
+}
+
+/**
+ * Snowy Peak Astronomical Observatory with rotating dome.
+ */
+export function buildObservatory(
+  x: number,
+  y: number,
+  z: number,
+  colliders: ColliderWorld,
+): { group: THREE.Group; dome: THREE.Group } {
+  const og = new THREE.Group();
+  og.position.set(x, y, z);
+
+  const stoneMat = createToyMaterial({ color: 0xe6e1d6, roughness: 0.72 });
+  const metalMat = createToyMaterial({ color: 0xc8d2dc, roughness: 0.34, metalness: 0.25 });
+  const darkMat = createToyMaterial({ color: 0x2c3540, roughness: 0.6 });
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(16, 19, 18, 16), stoneMat);
+  base.position.y = 6;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  og.add(base);
+
+  const domeGroup = new THREE.Group();
+  domeGroup.position.y = 14.5;
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(15.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+    metalMat,
+  );
+  dome.castShadow = true;
+  domeGroup.add(dome);
+
+  const scope = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 15, 10), darkMat);
+  scope.rotation.z = -0.65;
+  scope.position.set(9, 7, 0);
+  domeGroup.add(scope);
+  og.add(domeGroup);
+
+  colliders.addBox({
+    id: 'alpine_observatory',
+    minX: x - 19,
+    maxX: x + 19,
+    minY: y - 4,
+    maxY: y + 30,
+    minZ: z - 19,
+    maxZ: z + 19,
+    kind: 'building',
+  });
+
+  return { group: og, dome: domeGroup };
+}
+
+/**
+ * Southeastern Industrial Fuel Refinery & Tank Farm.
+ */
+export function buildRefinery(
+  cx: number,
+  y: number,
+  cz: number,
+  winMat: THREE.Material,
+  colliders: ColliderWorld,
+): THREE.Group {
+  const rg = new THREE.Group();
+  rg.position.set(cx, y, cz);
+
+  const tankMat = createToyMaterial({ color: 0xf0f2f5, roughness: 0.48 });
+  const accentMat = createToyMaterial({ color: 0xd9483b, roughness: 0.48 });
+  const steelMat = createToyMaterial({ color: 0x6e7884, roughness: 0.52 });
+
+  // 4 Large Cylindrical Fuel Storage Tanks
+  for (let t = 0; t < 4; t++) {
+    const tx = -54 + (t % 2) * 34;
+    const tz = -34 + Math.floor(t / 2) * 34;
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(12, 12, 16, 18), t === 1 ? accentMat : tankMat);
+    tank.position.set(tx, 7.5, tz);
+    tank.castShadow = true;
+    tank.receiveShadow = true;
+    rg.add(tank);
+  }
+
+  // 2 Spherical Gas Hortonspheres on legs
+  for (let s = 0; s < 2; s++) {
+    const sx = 34;
+    const sz = -26 + s * 38;
+    const sph = new THREE.Mesh(new THREE.SphereGeometry(10, 14, 10), tankMat);
+    sph.position.set(sx, 14, sz);
+    sph.castShadow = true;
+    rg.add(sph);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(6, 8, 8, 8), steelMat);
+    base.position.set(sx, 4, sz);
+    rg.add(base);
+  }
+
+  // Tall Red-and-White Striped Smokestacks
+  for (let c = 0; c < 2; c++) {
+    const sx = 68;
+    const sz = -18 + c * 32;
+    for (let seg = 0; seg < 4; seg++) {
+      const stack = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.6 - seg * 0.25, 2.9 - seg * 0.25, 11, 10),
+        seg % 2 === 0 ? accentMat : tankMat,
+      );
+      stack.position.set(sx, 5 + seg * 11, sz);
+      stack.castShadow = true;
+      rg.add(stack);
+    }
+  }
+
+  const depot = buildToyHouse(26, 11, 18, 0xd8dce2, 0x3b5875, winMat, false, false);
+  depot.position.set(-10, 0, 42);
+  rg.add(depot);
+
+  colliders.addBox({
+    id: 'refinery_tanks',
+    minX: cx - 70,
+    maxX: cx + 50,
+    minY: y - 2,
+    maxY: y + 24,
+    minZ: cz - 50,
+    maxZ: cz + 56,
+    kind: 'building',
+  });
+  colliders.addBox({
+    id: 'refinery_stacks',
+    minX: cx + 62,
+    maxX: cx + 74,
+    minY: y - 2,
+    maxY: y + 46,
+    minZ: cz - 24,
+    maxZ: cz + 22,
+    kind: 'building',
+  });
+
+  return rg;
+}
+
+/**
+ * Offshore Toy Aircraft Carrier (landable flight deck!) + Escort Destroyers.
+ */
+export function buildAircraftCarrier(
+  cx: number,
+  cz: number,
+  colliders: ColliderWorld,
+): { group: THREE.Group; radar: THREE.Group } {
+  const cg = new THREE.Group();
+  cg.position.set(cx, 0, cz);
+
+  const hullMat = createToyMaterial({ color: 0x4b5563, roughness: 0.7 });
+  const deckMat = createToyMaterial({ color: 0x363d47, roughness: 0.88 });
+  const whiteMat = createToyMaterial({ color: 0xeef1f5, roughness: 0.8 });
+  const accentMat = createToyMaterial({ color: 0xd94436, roughness: 0.55 });
+
+  // Hull + overhanging flight deck
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(28, 12, 168), hullMat);
+  hull.position.set(0, 4.5, 0);
+  hull.castShadow = true;
+  cg.add(hull);
+
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(36, 2.2, 190), deckMat);
+  deck.position.set(0, 11.2, 0);
+  deck.receiveShadow = true;
+  deck.castShadow = true;
+  cg.add(deck);
+
+  // Centerline stripe + bow numbers
+  for (let z = -78; z <= 78; z += 18) {
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.1, 10), whiteMat);
+    dash.position.set(0, 12.36, z);
+    cg.add(dash);
+  }
+
+  // Starboard Control Island & Radar
+  const island = new THREE.Mesh(new THREE.BoxGeometry(8, 14, 28), hullMat);
+  island.position.set(13, 18.5, -10);
+  island.castShadow = true;
+  cg.add(island);
+
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(9.5, 4.5, 16), accentMat);
+  bridge.position.set(13, 25, -14);
+  cg.add(bridge);
+
+  const radarPivot = new THREE.Group();
+  radarPivot.position.set(13, 29, -14);
+  const dish = new THREE.Mesh(new THREE.BoxGeometry(6.5, 1.5, 0.8), whiteMat);
+  radarPivot.add(dish);
+  cg.add(radarPivot);
+
+  // 2 Escort Destroyers flanking carrier
+  for (const [dx, dz] of [[-78, -45], [82, 55]]) {
+    const dh = new THREE.Mesh(new THREE.BoxGeometry(10, 6.5, 64), hullMat);
+    dh.position.set(dx, 2.5, dz);
+    dh.castShadow = true;
+    cg.add(dh);
+    const dc = new THREE.Mesh(new THREE.BoxGeometry(7, 7, 18), whiteMat);
+    dc.position.set(dx, 8, dz - 6);
+    dc.castShadow = true;
+    cg.add(dc);
+  }
+
+  colliders.addBox({
+    id: 'carrier_hull',
+    minX: cx - 18,
+    maxX: cx + 18,
+    minY: 0,
+    maxY: 12.3,
+    minZ: cz - 95,
+    maxZ: cz + 95,
+    kind: 'bridge',
+  });
+  colliders.addBox({
+    id: 'carrier_island',
+    minX: cx + 8,
+    maxX: cx + 18,
+    minY: 12,
+    maxY: 30,
+    minZ: cz - 24,
+    maxZ: cz + 4,
+    kind: 'building',
+  });
+
+  return { group: cg, radar: radarPivot };
+}

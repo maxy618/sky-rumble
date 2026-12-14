@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
-import { AI_LIVERY_IDS, LIVERIES } from '../data/liveries';
+import { LIVERIES } from '../data/liveries';
 import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
 import { DebrisSystem } from '../physics/debris';
 import { WarThunderInstructor } from '../physics/instructor';
@@ -34,18 +34,19 @@ export class AiFleetManager {
 
   private spawnParkedPlanes(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
-    const spots: Array<{ x: number; z: number; yaw: number; liv: string }> = [
-      { x: 64, z: 120, yaw: Math.PI * 0.48, liv: 'toy_red' },
-      { x: 64, z: 158, yaw: Math.PI * 0.52, liv: 'toy_cobalt' },
-      { x: 66, z: 196, yaw: Math.PI * 0.45, liv: 'toy_sunburst' },
-      { x: 112, z: 82, yaw: Math.PI * 0.9, liv: 'toy_mint' },
+    const spots: Array<{ x: number; z: number; yaw: number }> = [
+      { x: 96, z: -70, yaw: Math.PI * 0.48 },
+      { x: 102, z: 20, yaw: Math.PI * 0.52 },
+      { x: 108, z: 110, yaw: Math.PI * 0.45 },
+      { x: 126, z: 200, yaw: Math.PI * 0.85 },
+      { x: 132, z: 290, yaw: Math.PI * 0.92 },
     ];
 
     spots.forEach((s, idx) => {
       const ent = new AircraftEntity(
         `parked_${idx}`,
         spec,
-        LIVERIES[s.liv],
+        LIVERIES.ussr_classic,
         this.templateScene,
         { x: s.x, y: APRON_SURFACE_Y + 1.15, z: s.z },
         s.yaw,
@@ -62,40 +63,47 @@ export class AiFleetManager {
   private spawnFlyingPlanes(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
     const routes: Vec3[][] = [
-      // Harbor & Bridge patrol
+      // Harbor Bridge & Carrier Bay patrol
       [
-        { x: -350, y: 185, z: -720 },
-        { x: 350, y: 210, z: -860 },
-        { x: 760, y: 190, z: -120 },
-        { x: 50, y: 200, z: 240 },
+        { x: -240, y: 210, z: -1240 },
+        { x: -1480, y: 240, z: -1820 },
+        { x: 840, y: 220, z: -1840 },
+        { x: 90, y: 230, z: 420 },
       ],
-      // Coastal Town & Windmills loop
+      // Coastal Town & Western Windmills loop
       [
-        { x: -640, y: 240, z: -420 },
-        { x: -720, y: 280, z: 420 },
-        { x: -120, y: 230, z: 540 },
-        { x: -240, y: 210, z: -120 },
+        { x: -800, y: 250, z: -720 },
+        { x: -1150, y: 310, z: 820 },
+        { x: -240, y: 280, z: 1080 },
+        { x: -380, y: 240, z: -180 },
       ],
-      // Low airfield & lighthouse loop (easy to spot from runway!)
+      // Low airfield & Lighthouse close patrol (flies near runway for immediate dogfight!)
       [
-        { x: 15, y: 145, z: -550 },
-        { x: 480, y: 165, z: -980 },
-        { x: 780, y: 175, z: -320 },
-        { x: 120, y: 155, z: 320 },
+        { x: 20, y: 165, z: -850 },
+        { x: 840, y: 195, z: -1840 },
+        { x: 1320, y: 210, z: -480 },
+        { x: 180, y: 175, z: 540 },
       ],
-      // High canyon patrol
+      // Southern Castle & Snowy Observatory Alpine Patrol
       [
-        { x: 760, y: 340, z: -520 },
-        { x: 820, y: 360, z: 380 },
-        { x: 240, y: 380, z: 820 },
-        { x: -420, y: 320, z: 120 },
+        { x: 380, y: 420, z: 1480 },
+        { x: -360, y: 440, z: 1620 },
+        { x: 960, y: 410, z: 860 },
+        { x: -260, y: 350, z: 220 },
       ],
-      // Bay figure-8
+      // Hydro Dam, Reservoir & Canyon Viaduct patrol
       [
-        { x: -480, y: 260, z: -980 },
-        { x: 420, y: 290, z: -640 },
-        { x: -220, y: 250, z: -260 },
-        { x: -820, y: 270, z: -560 },
+        { x: 1320, y: 260, z: -180 },
+        { x: 1320, y: 290, z: 500 },
+        { x: 960, y: 250, z: 860 },
+        { x: 220, y: 240, z: 220 },
+      ],
+      // Far Western Bush Airstrip & Carrier Bay loop
+      [
+        { x: -1820, y: 240, z: 220 },
+        { x: -1480, y: 260, z: -1620 },
+        { x: -800, y: 250, z: -720 },
+        { x: -820, y: 270, z: 860 },
       ],
     ];
 
@@ -103,11 +111,10 @@ export class AiFleetManager {
       const start = wps[0];
       const next = wps[1];
       const yaw = Math.atan2(-(next.x - start.x), -(next.z - start.z));
-      const livId = AI_LIVERY_IDS[idx % AI_LIVERY_IDS.length];
       const ent = new AircraftEntity(
         `ai_${idx}`,
         spec,
-        LIVERIES[livId],
+        LIVERIES.ussr_classic,
         this.templateScene,
         start,
         yaw,
@@ -192,7 +199,7 @@ export class AiFleetManager {
 
       if (deadOrCrippled && !slot.killReported) {
         slot.killReported = true;
-        onAiKilled(ent.livery.nameRu);
+        onAiKilled(spec.nameRu);
       }
 
       // Update AI waypoint guidance if healthy enough to fly
@@ -210,11 +217,17 @@ export class AiFleetManager {
         slot.instructor.aimDir = v3Norm(v3Sub(targetPos, ent.flight.pos));
       }
 
-      const instCmd = slot.instructor.update(ent.flight, spec, ent.damage, {
-        roll: deadOrCrippled ? 0.35 : 0,
-        pitch: 0,
-        yaw: 0,
-      });
+      const instCmd = slot.instructor.update(
+        ent.flight,
+        spec,
+        ent.damage,
+        {
+          roll: deadOrCrippled ? 0.35 : 0,
+          pitch: 0,
+          yaw: 0,
+        },
+        dt,
+      );
 
       const subSteps = 2;
       const subDt = dt / subSteps;

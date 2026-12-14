@@ -20,7 +20,7 @@ export interface WeaponSpec {
 export const WEAPONS: Record<string, WeaponSpec> = {
   shkas_762: {
     id: 'shkas_762',
-    name: '7.62 мм ШКАС',
+    name: '7.62 mm ShKAS',
     caliberMm: 7.62,
     audioCategory: 'mg_762',
     audioPitch: 1.0,
@@ -35,7 +35,7 @@ export const WEAPONS: Record<string, WeaponSpec> = {
   // Ready-to-use caliber slots for future aircraft expansion
   ub_127: {
     id: 'ub_127',
-    name: '12.7 мм Березин УБ',
+    name: '12.7 mm Berezin UB',
     caliberMm: 12.7,
     audioCategory: 'mg_762',
     audioPitch: 0.72,
@@ -49,7 +49,7 @@ export const WEAPONS: Record<string, WeaponSpec> = {
   },
   shvak_20: {
     id: 'shvak_20',
-    name: '20 мм ШВАК',
+    name: '20 mm ShVAK',
     caliberMm: 20,
     audioCategory: 'cannon_20',
     audioPitch: 1.0,

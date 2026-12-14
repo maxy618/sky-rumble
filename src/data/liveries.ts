@@ -12,7 +12,7 @@ export interface LiverySpec {
 export const LIVERIES: Record<string, LiverySpec> = {
   ussr_classic: {
     id: 'ussr_classic',
-    nameRu: 'ВВС СССР',
+    nameRu: 'Soviet Air Force',
     bodyTopHex: 0x3b6e2c,
     bodyBottomHex: 0x7ab8e6,
     accentHex: 0xd93829,
@@ -22,7 +22,7 @@ export const LIVERIES: Record<string, LiverySpec> = {
   },
   toy_red: {
     id: 'toy_red',
-    nameRu: 'Алый вираж',
+    nameRu: 'Crimson Turner',
     bodyTopHex: 0xd93832,
     bodyBottomHex: 0xf6efe2,
     accentHex: 0xf6b93b,
@@ -32,7 +32,7 @@ export const LIVERIES: Record<string, LiverySpec> = {
   },
   toy_cobalt: {
     id: 'toy_cobalt',
-    nameRu: 'Небесный кобальт',
+    nameRu: 'Sky Cobalt',
     bodyTopHex: 0x2b7de9,
     bodyBottomHex: 0xcbe8ff,
     accentHex: 0xffcb3c,
@@ -42,7 +42,7 @@ export const LIVERIES: Record<string, LiverySpec> = {
   },
   toy_sunburst: {
     id: 'toy_sunburst',
-    nameRu: 'Солнечный ас',
+    nameRu: 'Solar Ace',
     bodyTopHex: 0xf29f24,
     bodyBottomHex: 0xfff2cc,
     accentHex: 0xd6362c,
@@ -52,7 +52,7 @@ export const LIVERIES: Record<string, LiverySpec> = {
   },
   toy_mint: {
     id: 'toy_mint',
-    nameRu: 'Морской бриз',
+    nameRu: 'Sea Breeze',
     bodyTopHex: 0x1ca898,
     bodyBottomHex: 0xd9fbf5,
     accentHex: 0xff6b57,

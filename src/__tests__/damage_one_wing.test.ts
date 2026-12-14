@@ -96,4 +96,24 @@ describe('One-Wing Structural Damage & Asymmetric Flight', () => {
     expect(damage.parts.propeller.detached).toBe(true);
     expect(evs.length).toBe(8);
   });
+
+  it('emits tiered War Thunder damage events (hit -> critical -> fatal) without 1-shot exploding', () => {
+    const flight = createFlightState('tiered', { x: 0, y: 400, z: 0 }, 0, 80, false);
+    const damage = createDamageState(spec);
+
+    // Light hit on wing -> 'hit' severity, aircraft stays intact
+    const evHit = applyPartDamage('tiered', spec, damage, 'wing_r', 20, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(evHit[0].severity).toBe('hit');
+    expect(damage.destroyed).toBe(false);
+
+    // Heavy damage crossing 45% threshold -> 'critical' severity
+    const evCrit = applyPartDamage('tiered', spec, damage, 'wing_r', 70, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(evCrit[0].severity).toBe('critical');
+    expect(damage.destroyed).toBe(false);
+
+    // Destroying fuselage -> 'fatal' severity
+    const evFatal = applyPartDamage('tiered', spec, damage, 'fuselage', 300, flight.pos, flight.quat, flight.vel, 'ballistic', 'player');
+    expect(evFatal[0].severity).toBe('fatal');
+    expect(damage.destroyed).toBe(true);
+  });
 });

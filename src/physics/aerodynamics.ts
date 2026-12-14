@@ -22,13 +22,12 @@ import {
   v3Sub,
 } from './math';
 
-export type FlapsStage = 0 | 1 | 2 | 3; // 0: Raised, 1: Combat, 2: Takeoff, 3: Landing
+export type FlapsStage = 0 | 1 | 2; // 0: Raised, 1: Combat, 2: Takeoff / Landing
 
 export const FLAPS_LABELS_RU: Record<FlapsStage, string> = {
-  0: 'УБРАНЫ',
-  1: 'БОЙ',
-  2: 'ВЗЛЁТ',
-  3: 'ПОСАДКА',
+  0: 'RAISED',
+  1: 'COMBAT',
+  2: 'LANDING',
 };
 
 export interface FlightControlsInput {
@@ -51,15 +50,28 @@ export interface FlightControlsInput {
 export interface FlightState {
   id: string;
   pos: Vec3;
+  prevPos: Vec3;
   vel: Vec3;
   quat: Quat;
+  prevQuat: Quat;
   angVel: Vec3; // body space: x=pitch rate (+up), y=yaw rate (-right/+left), z=roll rate (-right/+left)
   throttle: number;
   rpm: number;
   wepTemp: number; // 0..1 overheat gauge
+  engineTempC: number;
+  oilTempC: number;
+  fuelSec: number;
+  maxFuelSec: number;
+  gBlackout: number; // -1 redout .. 0 clear .. +1 blackout
   gearPos: number; // 0=up, 1=down
   flapsPos: number; // 0..1
   flapsStage: FlapsStage;
+  flapsDamaged: boolean;
+  flapsJustRipped: boolean;
+  gearOverspeedWarn: boolean;
+  gearOverspeedTimer: number;
+  flapsOverspeedWarn: boolean;
+  flapsOverspeedTimer: number;
   gearDown: boolean;
   brake: number;
   aileronDeflect: number;
@@ -95,15 +107,28 @@ export function createFlightState(
   return {
     id,
     pos: { ...pos },
+    prevPos: { ...pos },
     vel,
     quat,
+    prevQuat: { ...quat },
     angVel: v3(0, 0, 0),
     throttle: initialSpeedMs > 5 ? 0.85 : 0.0,
     rpm: initialSpeedMs > 5 ? 0.85 : 0.22,
     wepTemp: 0,
+    engineTempC: 74,
+    oilTempC: 62,
+    fuelSec: 1200,
+    maxFuelSec: 1200,
+    gBlackout: 0,
     gearPos: gearDown ? 1 : 0,
     flapsPos: 0,
     flapsStage: 0,
+    flapsDamaged: false,
+    flapsJustRipped: false,
+    gearOverspeedWarn: false,
+    gearOverspeedTimer: 0,
+    flapsOverspeedWarn: false,
+    flapsOverspeedTimer: 0,
     gearDown,
     brake: 0,
     aileronDeflect: 0,
@@ -161,8 +186,8 @@ const I16_PANELS: readonly AeroPanel[] = [
   },
   {
     partId: 'wing_l',
-    pos: { x: -2.05, y: -0.05, z: -0.05 },
-    aileronForcePos: { x: -3.25, y: -0.05, z: -0.05 },
+    pos: { x: -2.05, y: -0.05, z: 0.02 },
+    aileronForcePos: { x: -3.25, y: -0.05, z: 0.02 },
     normal: { x: 0.06, y: 0.9982, z: 0 }, // 3.4 deg dihedral
     area: 5.57,
     aspectRatio: 5.57,
@@ -178,8 +203,8 @@ const I16_PANELS: readonly AeroPanel[] = [
   },
   {
     partId: 'wing_r',
-    pos: { x: 2.05, y: -0.05, z: -0.05 },
-    aileronForcePos: { x: 3.25, y: -0.05, z: -0.05 },
+    pos: { x: 2.05, y: -0.05, z: 0.02 },
+    aileronForcePos: { x: 3.25, y: -0.05, z: 0.02 },
     normal: { x: -0.06, y: 0.9982, z: 0 },
     area: 5.57,
     aspectRatio: 5.57,
@@ -273,10 +298,15 @@ export function stepFlightPhysics(
   const events: DamageEvent[] = [];
   if (dt <= 0) return events;
 
+  // Save previous transform for 144+ Hz frame interpolation
+  state.prevPos = { ...state.pos };
+  state.prevQuat = { ...state.quat };
+  state.flapsJustRipped = false;
+
   // Smooth actuator rates
   state.throttle = clamp(input.throttle, 0, 1.1);
   state.gearDown = input.gearDown;
-  state.flapsStage = input.flapsStage;
+  state.flapsStage = state.flapsDamaged ? 0 : input.flapsStage;
   state.brake = clamp(input.brake, 0, 1);
 
   const gearTarget = state.gearDown ? 1 : 0;
@@ -287,9 +317,9 @@ export function stepFlightPhysics(
     state.gearPos += Math.sign(gearTarget - state.gearPos) * gearRate * dt;
   }
 
-  const flapTargets = [0, 0.25, 0.55, 1.0];
-  const flapTarget = flapTargets[state.flapsStage];
-  state.flapsPos = lerp(state.flapsPos, flapTarget, 1 - Math.exp(-5 * dt));
+  const flapTargets = [0, 0.48, 1.0];
+  const flapTarget = state.flapsDamaged ? 0 : flapTargets[state.flapsStage] ?? 0;
+  state.flapsPos = state.flapsDamaged ? 0 : lerp(state.flapsPos, flapTarget, 1 - Math.exp(-5 * dt));
 
   // Control surface deflections
   const aileronCmd = clamp(input.roll, -1, 1);
@@ -297,26 +327,59 @@ export function stepFlightPhysics(
   const rudderCmd = clamp(input.yaw, -1, 1);
 
   state.aileronDeflect = lerp(state.aileronDeflect, aileronCmd, 1 - Math.exp(-16 * dt));
-  state.elevatorDeflect = lerp(state.elevatorDeflect, elevatorCmd, 1 - Math.exp(-14 * dt));
+  state.elevatorDeflect = lerp(state.elevatorDeflect, elevatorCmd, 1 - Math.exp(-13 * dt));
   state.rudderDeflect = lerp(state.rudderDeflect, rudderCmd, 1 - Math.exp(-12 * dt));
 
-  // WEP heat management
-  if (state.throttle > 1.01 && !damage.engineDead) {
+  // WEP, Fuel Burn & Engine/Oil Thermal Management
+  const hasFuel = state.fuelSec > 0;
+  if (state.throttle > 1.01 && !damage.engineDead && hasFuel) {
     state.wepTemp = clamp(state.wepTemp + dt / spec.wepOverheatSec, 0, 1);
   } else {
     state.wepTemp = clamp(state.wepTemp - dt / (spec.wepOverheatSec * 0.7), 0, 1);
   }
 
+  const tempPowerScale = state.engineTempC > 124 ? 0.92 : 1.0;
   const effectiveThrottle =
-    damage.engineDead || damage.parts.propeller.detached
+    damage.engineDead || damage.parts.propeller.detached || !hasFuel
       ? 0
       : state.wepTemp >= 0.99
         ? Math.min(state.throttle, 1.0)
         : state.throttle;
 
-  const targetRpm = damage.engineDead ? 0 : Math.max(0.20, effectiveThrottle);
+  if (!damage.engineDead && !damage.parts.propeller.detached && state.fuelSec > 0) {
+    const burnRate = 0.18 + effectiveThrottle * 0.88 + (effectiveThrottle > 1.01 ? 0.48 : 0);
+    state.fuelSec = Math.max(0, state.fuelSec - burnRate * dt);
+  }
+
+  const targetTemp =
+    damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
+      ? 24
+      : state.throttle > 1.01
+        ? 130
+        : state.throttle > 0.94
+          ? 106
+          : 74 + state.throttle * 20;
+  const heatRate = targetTemp > state.engineTempC ? 0.045 : 0.065;
+  state.engineTempC = lerp(state.engineTempC, targetTemp, 1 - Math.exp(-heatRate * dt * 2.2));
+
+  const damagedEngineHeat = damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.6 ? 18 : 0;
+  const targetOil =
+    damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
+      ? 26
+      : 58 + (state.engineTempC - 68) * 0.82 + damagedEngineHeat;
+  const oilRate = targetOil > state.oilTempC ? 0.025 : 0.035;
+  state.oilTempC = lerp(state.oilTempC, targetOil, 1 - Math.exp(-oilRate * dt * 2.0));
+
+  if ((state.engineTempC > 127 || state.oilTempC > 112) && !damage.engineDead && !damage.destroyed) {
+    events.push(
+      ...applyPartDamage(state.id, spec, damage, 'fuselage', 3.5 * dt, state.pos, state.quat, state.vel, 'collision'),
+    );
+  }
+
+  const targetRpm =
+    damage.engineDead || state.fuelSec <= 0 ? 0.04 : Math.max(0.20, effectiveThrottle);
   state.rpm = lerp(state.rpm, targetRpm, 1 - Math.exp(-4.5 * dt));
-  state.propAngle = (state.propAngle + (8 + state.rpm * 62) * dt) % (Math.PI * 2);
+  state.propAngle = (state.propAngle + (state.fuelSec <= 0 ? state.rpm * 25 : 8 + state.rpm * 62) * dt) % (Math.PI * 2);
 
   const alt = Math.max(0, state.pos.y);
   const rho = airDensityAtAlt(alt);
@@ -340,8 +403,10 @@ export function stepFlightPhysics(
   let torqueBody = v3(0, 0, 0);
 
   // 1. Engine Thrust (M-25V supercharged up to optimalAltM)
-  if (!damage.engineDead && !damage.parts.propeller.detached) {
-    const hpBase = effectiveThrottle > 1.01 ? spec.wepPowerHp : spec.enginePowerHp * Math.pow(effectiveThrottle, 1.15);
+  if (!damage.engineDead && !damage.parts.propeller.detached && state.fuelSec > 0) {
+    const hpBase =
+      (effectiveThrottle > 1.01 ? spec.wepPowerHp : spec.enginePowerHp * Math.pow(effectiveThrottle, 1.15)) *
+      tempPowerScale;
     // Supercharger maintains rated power up to optimalAltM, then falls with density ratio
     const optRho = airDensityAtAlt(spec.optimalAltM);
     const altFactor = alt <= spec.optimalAltM ? 1.0 : rho / optRho;
@@ -393,8 +458,9 @@ export function stepFlightPhysics(
       alpha += state.flapsPos * 0.145 * panel.flapWeight;
     }
     if (panel.elevatorWeight > 0) {
-      // Pitch up (+1) -> tail pushes DOWN (-Y), so negative alpha shift on horizontal tail
-      alpha -= state.elevatorDeflect * 0.36 * spec.pitchAuthority;
+      // Pitch up (+1) -> tail pushes DOWN (-Y); crisp War Thunder elevator authority up to 430 km/h
+      const speedCompress = 1 / (1 + Math.pow(state.iasKmh / 430, 2));
+      alpha -= state.elevatorDeflect * 0.40 * spec.pitchAuthority * speedCompress;
     }
     if (panel.rudderWeight > 0) {
       // Yaw right (+1) -> tail pushes LEFT (-X), negative alpha shift on +X normal
@@ -454,25 +520,45 @@ export function stepFlightPhysics(
     forceBody.y += -vBody.y * Math.abs(vBody.y) * rho * 0.65;
   }
 
-  // Nimble War Thunder fighter angular damping (pitch / yaw / roll)
+  // Crisp, responsive War Thunder fighter angular damping (lets instructor snap nose cleanly to circle; wrecks tumble freely)
   const dampScale = (rho / 1.225) * Math.max(20, airspeed);
-  torqueBody.x += -state.angVel.x * dampScale * 10.5;
-  torqueBody.y += -state.angVel.y * dampScale * 19.0;
-  torqueBody.z += -state.angVel.z * dampScale * (intactWingCount === 2 ? 12.0 : intactWingCount === 1 ? 7.5 : 3.0);
+  if (!damage.destroyed) {
+    torqueBody.x += -state.angVel.x * dampScale * 5.2;
+    torqueBody.y += -state.angVel.y * dampScale * 7.5;
+    torqueBody.z += -state.angVel.z * dampScale * (intactWingCount === 2 ? 7.5 : intactWingCount === 1 ? 5.2 : 2.8);
+  } else {
+    torqueBody.x += -state.angVel.x * dampScale * 0.35;
+    torqueBody.y += -state.angVel.y * dampScale * 0.35;
+    torqueBody.z += -state.angVel.z * dampScale * 0.35;
+  }
 
   // Stall detection (only airborne with meaningful forward flow)
   const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
   state.isStalling = !state.isOnGround && airspeed > 12 && Math.abs(state.aoaDeg) > effectiveStallDeg;
-  if (state.isStalling) {
-    // Realistic wing-drop asymmetry in deep stall
-    const dropDir = damage.parts.wing_l.detached ? -1 : damage.parts.wing_r.detached ? 1 : Math.sin(state.pos.x * 0.7 + state.propAngle) >= 0 ? 1 : -1;
-    torqueBody.z += dropDir * 520;
+  if (state.isStalling && Math.abs(state.aoaDeg) > effectiveStallDeg + 3.5) {
+    // Smooth deterministic wing-drop in deep stall (no 30 Hz high-frequency jitter!)
+    const dropDir = damage.parts.wing_l.detached
+      ? -1
+      : damage.parts.wing_r.detached
+        ? 1
+        : state.aileronDeflect >= 0
+          ? 1
+          : -1;
+    torqueBody.z += dropDir * 240;
   }
 
-  // Convert body aero force to world space & compute G-load BEFORE gravity/ground
+  // Convert body aero force to world space & compute G-load + G-LOC tunnel vision
   const massKg = computeCurrentMassKg(spec, damage);
   const liftYBody = forceBody.y;
   state.gLoad = liftYBody / (massKg * 9.81);
+  const targetBlackout =
+    state.gLoad > 6.5
+      ? clamp((state.gLoad - 6.5) / 4.2, 0, 1)
+      : state.gLoad < -3.2
+        ? -clamp((-3.2 - state.gLoad) / 2.8, 0, 1)
+        : 0;
+  const gRate = Math.abs(targetBlackout) > Math.abs(state.gBlackout) ? 0.95 : 1.8;
+  state.gBlackout = lerp(state.gBlackout, targetBlackout, 1 - Math.exp(-gRate * dt));
 
   const forceWorld = qRotateVec(state.quat, forceBody);
   // Gravity in world space
@@ -495,20 +581,21 @@ export function stepFlightPhysics(
   const groundGearH = -1.50;
   const tailWheelH = -0.49;
   const contactPoints: Array<{ localPos: Vec3; partId: PartId; springK: number; dampC: number; isWheel: boolean }> = [
-    // Lower & aft belly
-    { localPos: { x: 0, y: -0.78, z: -0.45 }, partId: 'fuselage', springK: 115000, dampC: 24000, isWheel: false },
-    { localPos: { x: 0, y: -0.42, z: 2.15 }, partId: 'fuselage', springK: 85000, dampC: 19000, isWheel: false },
-    // Nose cowling bottom/top & spinner tip
-    { localPos: { x: 0, y: -0.66, z: -2.15 }, partId: 'fuselage', springK: 115000, dampC: 24000, isWheel: false },
-    { localPos: { x: 0, y: 0.66, z: -2.15 }, partId: 'fuselage', springK: 115000, dampC: 24000, isWheel: false },
-    { localPos: { x: 0, y: 0, z: -2.65 }, partId: 'propeller', springK: 115000, dampC: 24000, isWheel: false },
-    // Dorsal canopy & upper spine (prevents inverted fuselage from sinking!)
-    { localPos: { x: 0, y: 0.82, z: -0.15 }, partId: 'fuselage', springK: 115000, dampC: 24000, isWheel: false },
-    { localPos: { x: 0, y: 0.58, z: 1.45 }, partId: 'fuselage', springK: 95000, dampC: 21000, isWheel: false },
+    // Lower & aft belly (critically overdamped so crashes absorb energy instead of bouncing like rubber)
+    { localPos: { x: 0, y: -0.78, z: -0.45 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
+    { localPos: { x: 0, y: -0.42, z: 2.15 }, partId: 'fuselage', springK: 50000, dampC: 30000, isWheel: false },
+    // Nose cowling bottom/top & spinning propeller blade bottom tip
+    { localPos: { x: 0, y: -0.66, z: -2.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
+    { localPos: { x: 0, y: 0.66, z: -2.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
+    { localPos: { x: 0, y: 0, z: -2.65 }, partId: 'propeller', springK: 55000, dampC: 36000, isWheel: false },
+    { localPos: { x: 0, y: -1.18, z: -2.62 }, partId: 'propeller', springK: 50000, dampC: 32000, isWheel: false },
+    // Dorsal canopy & upper spine (inverted impact immediately breaks aircraft!)
+    { localPos: { x: 0, y: 0.82, z: -0.15 }, partId: 'fuselage', springK: 55000, dampC: 36000, isWheel: false },
+    { localPos: { x: 0, y: 0.58, z: 1.45 }, partId: 'fuselage', springK: 50000, dampC: 32000, isWheel: false },
   ];
 
   if (!damage.parts.tail_v.detached) {
-    contactPoints.push({ localPos: { x: 0, y: 1.25, z: 2.45 }, partId: 'tail_v', springK: 75000, dampC: 18000, isWheel: false });
+    contactPoints.push({ localPos: { x: 0, y: 1.25, z: 2.45 }, partId: 'tail_v', springK: 48000, dampC: 28000, isWheel: false });
   }
   if (!damage.parts.gear_l.detached && state.gearPos > 0.65) {
     contactPoints.push({ localPos: { x: -1.52, y: groundGearH * state.gearPos, z: -0.92 }, partId: 'gear_l', springK: 145000, dampC: 19500, isWheel: true });
@@ -520,12 +607,12 @@ export function stepFlightPhysics(
     contactPoints.push({ localPos: { x: 0, y: tailWheelH, z: 2.52 }, partId: 'fuselage', springK: 115000, dampC: 16000, isWheel: true });
   }
   if (!damage.parts.wing_l.detached) {
-    contactPoints.push({ localPos: { x: -2.15, y: -0.18, z: -0.35 }, partId: 'wing_l', springK: 95000, dampC: 20000, isWheel: false });
-    contactPoints.push({ localPos: { x: -4.25, y: 0.0, z: -0.15 }, partId: 'wing_l', springK: 80000, dampC: 18000, isWheel: false });
+    contactPoints.push({ localPos: { x: -2.15, y: -0.18, z: -0.35 }, partId: 'wing_l', springK: 55000, dampC: 32000, isWheel: false });
+    contactPoints.push({ localPos: { x: -4.25, y: 0.0, z: -0.15 }, partId: 'wing_l', springK: 52000, dampC: 28000, isWheel: false });
   }
   if (!damage.parts.wing_r.detached) {
-    contactPoints.push({ localPos: { x: 2.15, y: -0.18, z: -0.35 }, partId: 'wing_r', springK: 95000, dampC: 20000, isWheel: false });
-    contactPoints.push({ localPos: { x: 4.25, y: 0.0, z: -0.15 }, partId: 'wing_r', springK: 80000, dampC: 18000, isWheel: false });
+    contactPoints.push({ localPos: { x: 2.15, y: -0.18, z: -0.35 }, partId: 'wing_r', springK: 55000, dampC: 32000, isWheel: false });
+    contactPoints.push({ localPos: { x: 4.25, y: 0.0, z: -0.15 }, partId: 'wing_r', springK: 52000, dampC: 28000, isWheel: false });
   }
 
   const sampleTerrainNormal = (x: number, z: number, onRunway: boolean): Vec3 => {
@@ -539,6 +626,7 @@ export function stepFlightPhysics(
   };
 
   let fatalCrashImpact = false;
+  let offRunwayBellyGrind = false;
 
   for (const cp of contactPoints) {
     const worldOffset = qRotateVec(state.quat, cp.localPos);
@@ -554,40 +642,49 @@ export function stepFlightPhysics(
       const pointVel = v3Add(state.vel, v3Cross(angWorld, worldOffset));
       const sinkSpeed = -v3Dot(pointVel, surfaceNormal);
 
-      // Real structural impact damage (no rubber-ball bouncing!)
+      // Authentic destructive terrain & propeller collision physics
       if (!cp.isWheel) {
         if (cp.partId === 'wing_l' || cp.partId === 'wing_r') {
-          if (airspeed > 14 || sinkSpeed > 3.0) {
+          if (airspeed > 9 || sinkSpeed > 1.8) {
             events.push(
-              ...applyPartDamage(state.id, spec, damage, cp.partId, 160, state.pos, state.quat, state.vel, 'collision'),
+              ...applyPartDamage(state.id, spec, damage, cp.partId, 240, state.pos, state.quat, state.vel, 'collision'),
             );
-            torqueBody.z += cp.partId === 'wing_l' ? -4500 : 4500;
+            torqueBody.z += cp.partId === 'wing_l' ? -5200 : 5200;
+            torqueBody.y += cp.partId === 'wing_l' ? 3200 : -3200;
           }
         } else if (cp.partId === 'tail_v') {
-          if (airspeed > 14 || sinkSpeed > 3.0) {
+          if (airspeed > 10 || sinkSpeed > 2.2) {
             events.push(
-              ...applyPartDamage(state.id, spec, damage, 'tail_v', 130, state.pos, state.quat, state.vel, 'collision'),
+              ...applyPartDamage(state.id, spec, damage, 'tail_v', 180, state.pos, state.quat, state.vel, 'collision'),
             );
           }
         } else if (cp.partId === 'propeller') {
-          if (airspeed > 8 || sinkSpeed > 2.0) {
+          if (airspeed > 5 || sinkSpeed > 1.2) {
             events.push(
-              ...applyPartDamage(state.id, spec, damage, 'propeller', 90, state.pos, state.quat, state.vel, 'collision'),
+              ...applyPartDamage(state.id, spec, damage, 'propeller', 120, state.pos, state.quat, state.vel, 'collision'),
             );
+            if (airspeed > 30 && -pointVel.y > 9.5 && !damage.destroyed) {
+              fatalCrashImpact = true;
+            }
           }
         } else if (cp.partId === 'fuselage') {
-          const steepNoseHit = airspeed > 30 && (sinkSpeed > 8.5 || -pointVel.y > 10.5);
-          if (steepNoseHit && !damage.destroyed) {
+          const invertedHit = cp.localPos.y > 0.45 && (airspeed > 10 || sinkSpeed > 2.2);
+          const mountainHardHit = !tq.onRunway && (airspeed > 32 || (airspeed > 20 && (sinkSpeed > 5.0 || -pointVel.y > 6.2)));
+          const runwayHardHit = tq.onRunway && airspeed > 28 && (sinkSpeed > 7.5 || -pointVel.y > 8.8);
+          if ((invertedHit || mountainHardHit || runwayHardHit) && !damage.destroyed) {
             fatalCrashImpact = true;
+          } else if (!tq.onRunway && airspeed > 14) {
+            offRunwayBellyGrind = true;
           }
         }
-      } else if (sinkSpeed > 12.5) {
+      } else if (sinkSpeed > 11.5) {
         events.push(
-          ...applyPartDamage(state.id, spec, damage, cp.partId, (sinkSpeed - 11) * 20, state.pos, state.quat, state.vel, 'collision'),
+          ...applyPartDamage(state.id, spec, damage, cp.partId, (sinkSpeed - 10) * 24, state.pos, state.quat, state.vel, 'collision'),
         );
       }
 
-      const normalForce = Math.max(0, pen * cp.springK + sinkSpeed * cp.dampC);
+      const effDampC = damage.destroyed ? cp.dampC * 0.45 : cp.dampC;
+      const normalForce = Math.max(0, pen * cp.springK + sinkSpeed * effDampC);
       const normalVec = v3Scale(surfaceNormal, normalForce);
 
       // High-grip rubber tires & high-friction belly skids aligned to local ground slope tangent
@@ -602,10 +699,15 @@ export function stepFlightPhysics(
       const vFwd = v3Dot(vTan, fwdTan);
       const vSide = v3Dot(vTan, rightTan);
 
-      const muFwd = cp.isWheel ? 0.022 + state.brake * 0.65 : 0.78;
-      const muSide = cp.isWheel ? 1.65 : 1.35;
+      const muFwd = damage.destroyed ? 0.72 : cp.isWheel ? 0.022 + state.brake * 0.65 : tq.onRunway ? 0.95 : 1.45;
+      const muSide =
+        !damage.destroyed && cp.isWheel && Math.abs(state.rudderDeflect) > 0.05
+          ? 1.15
+          : cp.isWheel
+            ? 1.65
+            : 1.55;
 
-      const fFwd = -clamp(vFwd * (cp.isWheel ? 2200 : 4800), -normalForce * muFwd, normalForce * muFwd);
+      const fFwd = -clamp(vFwd * (cp.isWheel ? 2200 : 6200), -normalForce * muFwd, normalForce * muFwd);
       const fSide = -clamp(vSide * 15000, -normalForce * muSide, normalForce * muSide);
 
       const totalCpForce = {
@@ -619,23 +721,46 @@ export function stepFlightPhysics(
       forceWorld.z += totalCpForce.z;
 
       const localCpForce = qInvRotateVec(state.quat, totalCpForce);
-      torqueBody = v3Add(torqueBody, v3Cross(cp.localPos, localCpForce));
+      const leverPos =
+        cp.isWheel && !damage.destroyed && cp.localPos.z < 0
+          ? { x: cp.localPos.x, y: cp.localPos.y, z: cp.localPos.z * 0.15 }
+          : cp.localPos;
+      torqueBody = v3Add(torqueBody, v3Cross(leverPos, localCpForce));
 
-      if (cp.isWheel && cp.localPos.z > 1.5 && airspeed < 38) {
-        torqueBody.y += -state.rudderDeflect * Math.min(airspeed, 22) * 140;
+      if (cp.isWheel && !damage.destroyed && cp.localPos.z > 1.5 && airspeed > 0.8 && airspeed < 55) {
+        torqueBody.y += -state.rudderDeflect * clamp(airspeed, 6, 36) * 320;
       }
     }
   }
 
-  // Hard fuselage crash: kill upward bounce and break into scattered chunks!
+  // Rough off-runway mountain belly-skating destroys the airframe rapidly (zero infinite sledding!)
+  if (offRunwayBellyGrind && !damage.destroyed) {
+    const grindDmg = Math.max(85, (airspeed - 12) * 55) * dt;
+    events.push(
+      ...applyPartDamage(state.id, spec, damage, 'fuselage', grindDmg, state.pos, state.quat, state.vel, 'collision'),
+    );
+    if (damage.destroyed) {
+      fatalCrashImpact = true;
+    }
+  }
+
+  // Hard fuselage crash: shatter into physical debris chunks and pitch/cartwheel violently instead of stiffly sliding!
   if (fatalCrashImpact && !damage.destroyed) {
-    if (state.vel.y < 0) state.vel.y = 0;
-    state.vel.x *= 0.35;
-    state.vel.z *= 0.35;
-    forceWorld.y = Math.min(forceWorld.y, massKg * 9.81 * 0.2);
+    state.vel.x *= 0.48;
+    state.vel.z *= 0.48;
+    state.vel.y = Math.max(2.2, Math.min(6.5, airspeed * 0.14));
+    const spinSign = state.angVel.z >= 0 ? 1 : -1;
+    state.angVel.x += -clamp(airspeed * 0.12, 1.8, 5.2);
+    state.angVel.z += spinSign * clamp(airspeed * 0.14, 2.0, 5.5);
+    state.angVel.y += -spinSign * clamp(airspeed * 0.08, 1.2, 3.5);
     events.push(
       ...triggerFullBreakup(state.id, spec, damage, state.pos, state.quat, state.vel, 'collision'),
     );
+  }
+
+  if (state.isOnGround && !damage.destroyed) {
+    torqueBody.y += -state.angVel.y * 6500;
+    torqueBody.z += -state.angVel.z * 3200;
   }
 
   // Zero-creep static parking lock when idle on ground
@@ -649,18 +774,52 @@ export function stepFlightPhysics(
     }
   }
 
-  // 5. Structural Overspeed & Over-G checks
+  // 5. War Thunder Structural Limits: Airframe Vne, Over-G, Gear Overspeed & Flaps Overspeed
   state.isOverspeed = state.iasKmh > spec.vneKmh;
   if (state.isOverspeed) {
     state.overspeedTimer += dt;
-    if (state.overspeedTimer > 1.2) {
-      const targetWing: PartId = Math.random() < 0.5 ? 'wing_l' : 'wing_r';
+    if (state.overspeedTimer > 0.7) {
+      const targetWing: PartId = state.aileronDeflect >= 0 ? 'wing_r' : 'wing_l';
       events.push(
-        ...applyPartDamage(state.id, spec, damage, targetWing, 180 * dt, state.pos, state.quat, state.vel, 'overspeed'),
+        ...applyPartDamage(state.id, spec, damage, targetWing, 280 * dt, state.pos, state.quat, state.vel, 'overspeed'),
       );
     }
   } else {
     state.overspeedTimer = Math.max(0, state.overspeedTimer - dt);
+  }
+
+  // Retractable landing gear structural speed limit (~320 km/h rip, 265 km/h warning)
+  const hasIntactGear = !damage.parts.gear_l.detached || !damage.parts.gear_r.detached;
+  state.gearOverspeedWarn = !state.isOnGround && hasIntactGear && state.gearPos > 0.25 && state.iasKmh > 265;
+  if (!state.isOnGround && hasIntactGear && state.gearPos > 0.25 && state.iasKmh > 320) {
+    state.gearOverspeedTimer += dt;
+    if (state.gearOverspeedTimer > 1.2) {
+      events.push(
+        ...applyPartDamage(state.id, spec, damage, 'gear_l', 200, state.pos, state.quat, state.vel, 'overspeed'),
+        ...applyPartDamage(state.id, spec, damage, 'gear_r', 200, state.pos, state.quat, state.vel, 'overspeed'),
+      );
+      state.gearOverspeedTimer = 0;
+    }
+  } else {
+    state.gearOverspeedTimer = Math.max(0, state.gearOverspeedTimer - dt);
+  }
+
+  // Flaps structural speed limit (Stage 2 > 285 km/h rip / > 240 warn; Stage 1 > 390 km/h rip / > 340 warn)
+  const flapWarnLimit = state.flapsStage === 2 ? 240 : state.flapsStage === 1 ? 340 : 9999;
+  const flapRipLimit = state.flapsStage === 2 ? 285 : state.flapsStage === 1 ? 390 : 9999;
+  state.flapsOverspeedWarn = !state.isOnGround && !state.flapsDamaged && state.flapsStage > 0 && state.iasKmh > flapWarnLimit;
+  if (!state.isOnGround && !state.flapsDamaged && state.flapsStage > 0 && state.iasKmh > flapRipLimit) {
+    state.flapsOverspeedTimer += dt;
+    if (state.flapsOverspeedTimer > 1.3) {
+      state.flapsDamaged = true;
+      state.flapsJustRipped = true;
+      state.flapsStage = 0;
+      state.flapsPos = 0;
+      state.flapsOverspeedTimer = 0;
+      state.flapsOverspeedWarn = false;
+    }
+  } else {
+    state.flapsOverspeedTimer = Math.max(0, state.flapsOverspeedTimer - dt);
   }
 
   if (state.gLoad > spec.maxGLimit * 1.18 || state.gLoad < spec.minGLimit * 1.25) {
@@ -702,15 +861,19 @@ export function stepFlightPhysics(
     w: state.quat.w + 0.5 * dq.w * dt,
   });
 
-  // 7. Post-integration strict non-penetration projection (hull/wings/canopy NEVER sink underground!)
+  // 7. Post-integration strict non-penetration projection + swept impact detection
   const centerTq = terrainQuery(state.pos.x, state.pos.z);
   let maxRequiredLift = Math.max(0, centerTq.height + 0.78 - state.pos.y);
+  let touchedNonWheelPart: PartId | null = null;
   for (const cp of contactPoints) {
     const wp = v3Add(state.pos, qRotateVec(state.quat, cp.localPos));
     const tq = terrainQuery(wp.x, wp.z);
     const req = cp.isWheel
       ? Math.max(0, tq.height - (wp.y + 0.055))
       : Math.max(0, tq.height - (wp.y - 0.04));
+    if (req > 0 && !cp.isWheel && touchedNonWheelPart === null) {
+      touchedNonWheelPart = cp.partId;
+    }
     if (req > maxRequiredLift) {
       maxRequiredLift = req;
     }
@@ -723,15 +886,42 @@ export function stepFlightPhysics(
 
     const surfaceNormal = sampleTerrainNormal(state.pos.x, state.pos.z, centerTq.onRunway);
     const vn = v3Dot(state.vel, surfaceNormal);
-    if (vn < 0) {
+
+    let reboundedFromFatal = false;
+    if (!damage.destroyed && -vn > 8.5 && airspeed > 26 && (touchedNonWheelPart !== null || -vn > 12.5)) {
+      state.vel.x *= 0.48;
+      state.vel.z *= 0.48;
+      state.vel.y = Math.max(2.4, Math.min(6.5, airspeed * 0.14));
+      const spinSign = state.angVel.z >= 0 ? 1 : -1;
+      state.angVel.x += -clamp(airspeed * 0.12, 1.8, 5.2);
+      state.angVel.z += spinSign * clamp(airspeed * 0.14, 2.0, 5.5);
+      state.angVel.y += -spinSign * clamp(airspeed * 0.08, 1.2, 3.5);
+      events.push(
+        ...triggerFullBreakup(state.id, spec, damage, state.pos, state.quat, state.vel, 'collision'),
+      );
+      reboundedFromFatal = true;
+    } else if (!damage.destroyed && touchedNonWheelPart && (-vn > 2.2 || airspeed > 10)) {
+      if (touchedNonWheelPart === 'wing_l' || touchedNonWheelPart === 'wing_r' || touchedNonWheelPart === 'tail_v') {
+        events.push(
+          ...applyPartDamage(state.id, spec, damage, touchedNonWheelPart, 240, state.pos, state.quat, state.vel, 'collision'),
+        );
+      } else if (touchedNonWheelPart === 'propeller') {
+        events.push(
+          ...applyPartDamage(state.id, spec, damage, 'propeller', 120, state.pos, state.quat, state.vel, 'collision'),
+        );
+      }
+    }
+
+    if (!reboundedFromFatal && vn < 0) {
       state.vel = v3Sub(state.vel, v3Scale(surfaceNormal, vn));
     }
 
-    if (damage.destroyed) {
-      const wreckDamp = Math.exp(-6.0 * dt);
-      state.vel.x *= wreckDamp;
-      state.vel.z *= wreckDamp;
-      state.angVel = v3Scale(state.angVel, wreckDamp);
+    if (damage.destroyed && !reboundedFromFatal) {
+      const velDamp = Math.exp(-2.8 * dt);
+      const angDamp = airspeed > 4 ? Math.exp(-1.4 * dt) : Math.exp(-5.0 * dt);
+      state.vel.x *= velDamp;
+      state.vel.z *= velDamp;
+      state.angVel = v3Scale(state.angVel, angDamp);
     }
   }
 

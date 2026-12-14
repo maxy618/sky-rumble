@@ -136,6 +136,46 @@ export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
+export function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+export function qSlerp(a: Quat, b: Quat, t: number): Quat {
+  let bx = b.x;
+  let by = b.y;
+  let bz = b.z;
+  let bw = b.w;
+  let dot = a.x * bx + a.y * by + a.z * bz + a.w * bw;
+  if (dot < 0) {
+    bx = -bx;
+    by = -by;
+    bz = -bz;
+    bw = -bw;
+    dot = -dot;
+  }
+  if (dot > 0.9995) {
+    return qNorm({
+      x: a.x + (bx - a.x) * t,
+      y: a.y + (by - a.y) * t,
+      z: a.z + (bz - a.z) * t,
+      w: a.w + (bw - a.w) * t,
+    });
+  }
+  const theta0 = Math.acos(clamp(dot, -1, 1));
+  const theta = theta0 * t;
+  const sinTheta0 = Math.sin(theta0);
+  const sinTheta = Math.sin(theta);
+  const s0 = Math.cos(theta) - (dot * sinTheta) / sinTheta0;
+  const s1 = sinTheta / sinTheta0;
+  return {
+    x: s0 * a.x + s1 * bx,
+    y: s0 * a.y + s1 * by,
+    z: s0 * a.z + s1 * bz,
+    w: s0 * a.w + s1 * bw,
+  };
+}
+
 export function airDensityAtAlt(altM: number): number {
   const h = Math.max(0, altM);
   return 1.225 * Math.exp(-h / 8500);

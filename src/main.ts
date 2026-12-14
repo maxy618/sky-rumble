@@ -9,24 +9,30 @@ import { AiFleetManager } from './entities/aiPilot';
 import { InputManager } from './input/inputManager';
 import {
   GameSettings,
-  QualityPreset,
   TimeOfDay,
   WeatherMode,
   loadSettings,
   saveSettings,
 } from './input/settings';
 import { FlapsStage, stepFlightPhysics } from './physics/aerodynamics';
-import { BallisticsSystem } from './physics/ballistics';
+import {
+  BallisticsSystem,
+  getActiveMagAmmo,
+  getReloadRemaining,
+  getReserveAmmo,
+  getTotalAmmo,
+  triggerReload,
+} from './physics/ballistics';
 import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/damage';
 import { DebrisSystem } from './physics/debris';
 import { WarThunderInstructor } from './physics/instructor';
-import { qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Scale, v3Sub } from './physics/math';
+import { clamp, lerp, qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Scale, v3Sub } from './physics/math';
 import { CAMERA_LABELS_RU, CameraRig } from './render/cameraRig';
 import { SceneManager } from './render/sceneManager';
 import { SkyAtmosphere } from './render/skyAtmosphere';
 import { VfxSystem } from './render/vfx';
 import { StylizedWater } from './render/water';
-import { WEATHER_LABELS_RU, WeatherSystem, computeTurbulenceVector } from './render/weather';
+import { WeatherSystem, computeTurbulenceVector } from './render/weather';
 import { HudView } from './ui/hud';
 import { MenusView } from './ui/menus';
 import { MobileControls } from './ui/mobileControls';
@@ -85,7 +91,7 @@ async function bootstrap(): Promise<void> {
   const spec = AIRCRAFT_SPECS.i16_type10;
   const i16Template = await preloadI16Model(spec.modelPath);
 
-  const spawnPos = { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 345 };
+  const spawnPos = { x: 0, y: RUNWAY_SURFACE_Y + 1.16, z: 610 };
   const player = new AircraftEntity(
     'player',
     spec,
@@ -109,15 +115,18 @@ async function bootstrap(): Promise<void> {
   let playerSmokeTimer = 0;
   let runwayRepairTimer = 0;
   let respawnDelayTimer = 0;
+  let smoothedFps = 60;
 
   let hud!: HudView;
   let menus!: MenusView;
   const livingPropsRt = buildLivingProps(sceneMgr.scene, colliders, () => {
-    hud?.showToast('Воздушный шар сбит!');
+    hud?.showToast('Balloon shot down!');
     sound.playWingRip();
   });
 
   const input = new InputManager(canvas, settings, () => sound.unlock());
+  window.addEventListener('pointerdown', () => sound.unlock(), { passive: true });
+  window.addEventListener('keydown', () => sound.unlock(), { passive: true });
 
   // PWA install & update support
   let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
@@ -148,9 +157,6 @@ async function bootstrap(): Promise<void> {
       weather.state,
     );
     sound.setVolumes(next.sfxVolume, next.musicVolume, next.muted);
-    hud.setTimeOfDayIcon(next.timeOfDay);
-    hud.setWeatherIcon(next.weather);
-    hud.setMuteState(next.muted);
     menus?.setClockHour(sky.hour);
     document.body.classList.toggle('mobile-active', input.isTouchDevice() && mode === 'flight');
   };
@@ -158,7 +164,7 @@ async function bootstrap(): Promise<void> {
   const respawnPlayer = (airborne = false) => {
     debris.clear();
     if (airborne) {
-      player.reset({ x: 0, y: 220, z: 320 }, 0, 82, false);
+      player.reset({ x: 0, y: 260, z: 540 }, 0, 82, false);
       gearDown = false;
       flapsStage = 0;
       input.throttle = 0.85;
@@ -174,35 +180,6 @@ async function bootstrap(): Promise<void> {
   };
 
   hud = new HudView(hudRoot, {
-    onToggleTimeOfDay: () => {
-      const order: TimeOfDay[] = ['cycle', 'dawn', 'day', 'sunset', 'night'];
-      settings.timeOfDay = order[(order.indexOf(settings.timeOfDay) + 1) % order.length];
-      applySettings(settings);
-      menus.syncSettings(settings);
-      hud.showToast(
-        settings.timeOfDay === 'cycle'
-          ? `Цикл дня и ночи (${sky.formatClock()})`
-          : `Время: ${sky.getPhaseLabelRu()} (${sky.formatClock()})`,
-      );
-    },
-    onToggleWeather: () => {
-      const order: WeatherMode[] = ['auto', 'clear', 'cloudy', 'rain', 'storm'];
-      settings.weather = order[(order.indexOf(settings.weather) + 1) % order.length];
-      applySettings(settings);
-      menus.syncSettings(settings);
-      hud.showToast(`Погода: ${WEATHER_LABELS_RU[settings.weather]}`);
-    },
-    onCycleQuality: () => {
-      const order: QualityPreset[] = ['low', 'medium', 'high'];
-      settings.quality = order[(order.indexOf(settings.quality) + 1) % order.length];
-      applySettings(settings);
-      const qNames: Record<QualityPreset, string> = { low: 'Низкое', medium: 'Среднее', high: 'Высокое' };
-      hud.showToast(`Графика: ${qNames[settings.quality]}`);
-    },
-    onToggleMute: () => {
-      settings.muted = !settings.muted;
-      applySettings(settings);
-    },
     onOpenSettings: () => {
       mode = 'paused';
       input.setFlightActive(false);
@@ -211,7 +188,7 @@ async function bootstrap(): Promise<void> {
     },
     onRespawn: () => {
       respawnPlayer(false);
-      hud.showToast('И-16 на ВПП');
+      hud.showToast('I-16 on Runway');
     },
     onInstallPwa: triggerInstallPwa,
   });
@@ -229,7 +206,7 @@ async function bootstrap(): Promise<void> {
       cameraRig.resetToFlight(player.flight);
       input.requestPointerLockSafe();
       document.body.classList.toggle('mobile-active', input.isTouchDevice());
-      hud.showToast('Взлёт разрешён · Мышь — прицел, Alt — курсор, Колёсико — газ');
+      hud.showToast('Cleared for Takeoff · Mouse: Aim · RMB: Zoom · Alt: Cursor');
     },
     onResumeFlight: () => {
       mode = 'flight';
@@ -248,7 +225,6 @@ async function bootstrap(): Promise<void> {
       settings.timeOfDay = 'cycle';
       saveSettings(settings);
       sky.setHour(hour, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
-      hud.setTimeOfDayIcon('cycle');
     },
     onInstallPwa: triggerInstallPwa,
     onApplyPwaUpdate: () => {
@@ -296,17 +272,27 @@ async function bootstrap(): Promise<void> {
 
   const processDamageNotifications = (evs: DamageEvent[], isPlayerTarget: boolean) => {
     for (const ev of evs) {
-      vfx.spawnImpactSparks(ev.worldPos);
+      if (ev.wasDetached || ev.severity !== 'hit' || Math.random() < 0.35) {
+        vfx.spawnImpactSparks(ev.worldPos);
+      }
       if (ev.wasDetached) {
         sound.playWingRip();
         cameraRig.addShake(isPlayerTarget ? 0.75 : 0.25);
         if (isPlayerTarget) {
-          hud.showToast(`Оторвано: ${spec.parts[ev.partId].labelRu}`);
+          hud.showToast(`Detached: ${spec.parts[ev.partId].labelRu}`);
         }
       }
       if (ev.attackerId === 'player') {
-        hud.triggerHitMarker();
-        sound.playHitConfirm();
+        hud.triggerHitMarker(ev.severity);
+        if (ev.severity === 'fatal') {
+          sound.playKillConfirm();
+          hud.showToast(`AIRCRAFT DESTROYED · ${spec.nameRu}`, 3.2);
+        } else if (ev.severity === 'critical') {
+          sound.playCriticalHit();
+          hud.showToast(`CRITICAL HIT: ${spec.parts[ev.partId].labelRu}`, 2.4);
+        } else {
+          sound.playHitConfirm();
+        }
       }
     }
   };
@@ -326,7 +312,6 @@ async function bootstrap(): Promise<void> {
       settings.timeOfDay = 'cycle';
       saveSettings(settings);
       sky.setHour(h, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
-      hud.setTimeOfDayIcon('cycle');
       menus.syncSettings(settings);
     },
     setWeather: (w: WeatherMode) => {
@@ -345,6 +330,7 @@ async function bootstrap(): Promise<void> {
     setAimDir: (x: number, y: number, z: number) => {
       const len = Math.hypot(x, y, z) || 1;
       instructor.aimDir = { x: x / len, y: y / len, z: z / len };
+      instructor.aimUp = { x: 0, y: 1, z: 0 };
     },
     ripPlayerWing: (side: 'wing_l' | 'wing_r' = 'wing_l') => {
       const evs = applyPartDamage(
@@ -368,6 +354,15 @@ async function bootstrap(): Promise<void> {
       throttle: player.flight.throttle,
       gearDown,
       flapsStage,
+      flapsDamaged: player.flight.flapsDamaged,
+      gearOverspeedWarn: player.flight.gearOverspeedWarn,
+      flapsOverspeedWarn: player.flight.flapsOverspeedWarn,
+      engineTempC: Math.round(player.flight.engineTempC),
+      oilTempC: Math.round(player.flight.oilTempC),
+      fuelSec: Math.round(player.flight.fuelSec),
+      magAmmo: getActiveMagAmmo(player.guns, player.damage),
+      reserveAmmo: getReserveAmmo(player.guns, player.damage),
+      reloadSec: Number(getReloadRemaining(player.guns).toFixed(2)),
       wingLDetached: player.damage.parts.wing_l.detached,
       wingRDetached: player.damage.parts.wing_r.detached,
       destroyed: player.damage.destroyed,
@@ -376,6 +371,10 @@ async function bootstrap(): Promise<void> {
       hour: Number(sky.hour.toFixed(2)),
       weather: weather.state.effective,
       rainIntensity: weather.state.rainIntensity,
+      audioLoaded: sound.getLoadedCount(),
+      audioState: sound.getContextState(),
+      fps: Math.round(smoothedFps),
+      zooming: input.zooming,
     }),
   };
 
@@ -390,6 +389,7 @@ async function bootstrap(): Promise<void> {
     const frameDt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsedTime += frameDt;
+    smoothedFps = lerp(smoothedFps, 1 / frameDt, 0.08);
 
     const actions = input.sample(frameDt);
 
@@ -416,54 +416,63 @@ async function bootstrap(): Promise<void> {
         () => {},
       );
       cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt);
+      for (const s of aiFleet.flying) s.entity.setOutlineHighlighted(false);
+      for (const p of aiFleet.parked) p.setOutlineHighlighted(false);
       sound.updateFlightAudio(0.22, 0, true, false);
     } else if (mode === 'flight') {
       if (actions.toggleGearPressed) {
         gearDown = !gearDown;
         sound.playGearOrFlaps();
-        hud.showToast(gearDown ? 'Шасси выпущены' : 'Шасси убраны', 1.6);
+        hud.showToast(gearDown ? 'Landing Gear: Down' : 'Landing Gear: Up', 1.6);
       }
       if (actions.cycleFlapsPressed) {
-        flapsStage = ((flapsStage + 1) % 4) as FlapsStage;
-        sound.playGearOrFlaps();
-        const fLabels = ['Убраны', 'Бой', 'Взлёт', 'Посадка'];
-        hud.showToast(`Закрылки: ${fLabels[flapsStage]}`, 1.6);
+        if (player.flight.flapsDamaged) {
+          hud.showToast('Flaps Ripped · Return to Runway', 1.8);
+        } else {
+          flapsStage = ((flapsStage + 1) % 3) as FlapsStage;
+          sound.playGearOrFlaps();
+          const fLabels = ['Raised', 'Combat', 'Landing'];
+          hud.showToast(`Flaps: ${fLabels[flapsStage]}`, 1.6);
+        }
       }
       if (actions.cycleCameraPressed) {
         const camMode = cameraRig.cycleMode();
-        hud.showToast(`Камера: ${CAMERA_LABELS_RU[camMode]}`, 1.5);
+        hud.showToast(`Camera: ${CAMERA_LABELS_RU[camMode]}`, 1.5);
+      }
+      if (actions.reloadPressed) {
+        if (triggerReload(player.guns, player.damage)) {
+          sound.playReloadClick();
+          hud.showToast('Reloading Belts…', 2.0);
+        }
       }
       if (actions.respawnPressed) {
         respawnPlayer(false);
-        hud.showToast('И-16 на ВПП');
+        hud.showToast('I-16 on Runway');
       }
 
       if (!actions.freeLook && !actions.altCursorMode) {
-        if (actions.usingCursorScreenAim && actions.hasCursorPos) {
-          // Circle-first unlocked Mouse Aim: white circle tracks mouse cursor 1:1 on screen!
-          const rayVec = new THREE.Vector3(actions.cursorNdcX, actions.cursorNdcY, 0.5)
-            .unproject(sceneMgr.camera)
-            .sub(sceneMgr.camera.position)
-            .normalize();
-          instructor.aimDir = { x: rayVec.x, y: rayVec.y, z: rayVec.z };
-        } else {
-          // Pointer-Lock / Touch delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP)
-          instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
-        }
+        // Unlimited 360° War Thunder delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP)
+        instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
       }
 
-      // 120 Hz Flight Physics + Ballistics
+      // 120 Hz Flight Physics + Ballistics (interpolated smoothly to 144+ Hz monitor refresh!)
       physAccum += frameDt;
       const allTargets = [player, ...aiFleet.getAllTargetable()];
 
       while (physAccum >= fixedDt) {
         physAccum -= fixedDt;
 
-        const instCmd = instructor.update(player.flight, spec, player.damage, {
-          roll: actions.roll,
-          pitch: actions.pitch,
-          yaw: actions.yaw,
-        });
+        const instCmd = instructor.update(
+          player.flight,
+          spec,
+          player.damage,
+          {
+            roll: actions.roll,
+            pitch: actions.pitch,
+            yaw: actions.yaw,
+          },
+          fixedDt,
+        );
 
         const turbulence = computeTurbulenceVector(elapsedTime, weather.state.turbulence);
         const pEvs = stepFlightPhysics(
@@ -483,6 +492,12 @@ async function bootstrap(): Promise<void> {
           queryTerrainForPhysics,
           turbulence,
         );
+        if (player.flight.flapsJustRipped) {
+          flapsStage = 0;
+          sound.playWingRip();
+          cameraRig.addShake(0.45);
+          hud.showToast('Flaps Ripped by Airflow!');
+        }
         player.handleDamageEvents(pEvs, debris);
         processDamageNotifications(pEvs, true);
 
@@ -690,13 +705,18 @@ async function bootstrap(): Promise<void> {
         !player.damage.destroyed &&
         (player.damage.parts.wing_l.detached ||
           player.damage.parts.wing_r.detached ||
+          player.flight.flapsDamaged ||
+          getTotalAmmo(player.guns) < 3100 ||
+          player.flight.fuelSec < player.flight.maxFuelSec * 0.95 ||
           player.damage.parts.fuselage.hp < player.damage.parts.fuselage.maxHp)
       ) {
         runwayRepairTimer += frameDt;
         if (runwayRepairTimer > 2.0) {
           player.repairAndReload();
+          player.flight.flapsDamaged = false;
+          sound.playReloadClick();
           runwayRepairTimer = 0;
-          hud.showToast('Ремонт и перезарядка на ВПП завершены!');
+          hud.showToast('Runway Repair & Rearm Complete!');
         }
       } else {
         runwayRepairTimer = 0;
@@ -706,24 +726,25 @@ async function bootstrap(): Promise<void> {
       if (player.damage.destroyed) {
         respawnDelayTimer += frameDt;
         if (respawnDelayTimer === frameDt) {
-          hud.showToast('Самолёт разрушен · Возврат на ВПП…', 2.8);
+          hud.showToast('Aircraft Destroyed · Returning to Runway…', 2.8);
         }
         if (respawnDelayTimer > 3.2) {
           respawnPlayer(false);
         }
       }
 
+      const interpAlpha = clamp(physAccum / fixedDt, 0, 1);
       player.updateMuzzleFlashes(frameDt);
-      player.syncVisuals();
+      player.syncVisuals(interpAlpha);
       aiFleet.step(
         frameDt,
         queryTerrainForPhysics,
         debris,
         (pos) => vfx.spawnEngineSmoke(pos),
-        (nameRu) => hud.showToast(`Сбит противник: ${nameRu}!`, 3.0),
+        (nameRu) => hud.showToast(`Enemy Shot Down: ${nameRu}!`, 3.0),
       );
 
-      // Flyby audio cue when passing close to an AI plane
+      // Highlight red outline only for non-destroyed AI targets within 1000 m, plus flyby audio cue
       for (const slot of aiFleet.flying) {
         if (slot.respawnTimer > 0) continue;
         const d = v3Len({
@@ -731,19 +752,30 @@ async function bootstrap(): Promise<void> {
           y: slot.entity.flight.pos.y - player.flight.pos.y,
           z: slot.entity.flight.pos.z - player.flight.pos.z,
         });
+        slot.entity.setOutlineHighlighted(!slot.entity.damage.destroyed && d <= 1000);
         if (d < 130) {
           sound.playFlyby(d);
         }
+      }
+      for (const p of aiFleet.parked) {
+        const d = v3Len({
+          x: p.flight.pos.x - player.flight.pos.x,
+          y: p.flight.pos.y - player.flight.pos.y,
+          z: p.flight.pos.z - player.flight.pos.z,
+        });
+        p.setOutlineHighlighted(!p.damage.destroyed && d <= 1000);
       }
 
       cameraRig.updateFlight(
         sceneMgr.camera,
         player.flight,
         instructor.aimDir,
+        instructor.aimUp,
         actions.freeLook,
         actions.freeLookYawDelta,
         actions.freeLookPitchDelta,
-        actions.usingCursorScreenAim,
+        actions.zooming,
+        interpAlpha,
         frameDt,
       );
 
@@ -754,11 +786,22 @@ async function bootstrap(): Promise<void> {
         true,
       );
 
-      hud.update(frameDt, player, instructor.aimDir, sceneMgr.camera, aiFleet.getAllTargetable(), actions.freeLook);
+      hud.update(
+        frameDt,
+        player,
+        instructor.aimDir,
+        sceneMgr.camera,
+        aiFleet.getAllTargetable(),
+        actions.freeLook,
+        actions.zooming,
+        smoothedFps,
+        settings.showFps,
+        interpAlpha,
+      );
       mobileControls.sync(input.isTouchDevice(), input.throttle);
     }
 
-    // Always animate living world, weather, debris, clouds, water, shadows
+    // Always animate living world, weather, debris, clouds, water, shafts & shadows
     weather.update(frameDt, sceneMgr.camera.position);
     debris.update(frameDt, getVisualTerrainHeight, (x, z) => vfx.spawnWaterSplash(x, z), colliders);
     vfx.update(frameDt, ballistics.projectiles);
@@ -768,6 +811,7 @@ async function bootstrap(): Promise<void> {
     townRt.update(frameDt, sky.currentTheme.nightFactor);
     livingPropsRt.update(frameDt, sky.currentTheme.nightFactor);
     sceneMgr.updateShadowCenter(new THREE.Vector3(player.flight.pos.x, 0, player.flight.pos.z));
+    sceneMgr.updateAtmospherePostFx(sky.currentTheme, weather.state.overcast, weather.state.lightningFlash);
     sceneMgr.render();
   };
 

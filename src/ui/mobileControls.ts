@@ -42,7 +42,7 @@ export class MobileControls {
       <div class="touch-aim-pad" id="touch-aim-pad"></div>
 
       <!-- Left vertical throttle slider -->
-      <div class="touch-throttle" id="touch-throttle" aria-label="Газ">
+      <div class="touch-throttle" id="touch-throttle" aria-label="Throttle">
         <div class="touch-throttle-wep"></div>
         <div class="touch-throttle-fill" id="touch-thr-fill"></div>
         <div class="touch-throttle-knob" id="touch-thr-knob"></div>
@@ -50,29 +50,29 @@ export class MobileControls {
 
       <!-- Compact left-bottom roll icons -->
       <div class="touch-roll-cluster">
-        <button class="toy-icon-btn" id="m-roll-l" aria-label="Крен влево">
+        <button class="toy-icon-btn" id="m-roll-l" aria-label="Roll Left">
           <svg viewBox="0 0 24 24"><path d="M9 14l-4-4 4-4"/><path d="M5 10h9a5 5 0 0 1 0 10h-2"/></svg>
         </button>
-        <button class="toy-icon-btn" id="m-roll-r" aria-label="Крен вправо">
+        <button class="toy-icon-btn" id="m-roll-r" aria-label="Roll Right">
           <svg viewBox="0 0 24 24"><path d="M15 14l4-4-4-4"/><path d="M19 10h-9a5 5 0 0 0 0 10h2"/></svg>
         </button>
       </div>
 
       <!-- Compact bottom-center utility icons -->
       <div class="touch-util-cluster">
-        <button class="toy-icon-btn toy-icon-sm" id="m-gear" aria-label="Шасси">
+        <button class="toy-icon-btn toy-icon-sm" id="m-gear" aria-label="Landing Gear">
           <svg viewBox="0 0 24 24"><path d="M12 4v8"/><circle cx="12" cy="17" r="3.5"/><path d="M7 10l5 3 5-3"/></svg>
         </button>
-        <button class="toy-icon-btn toy-icon-sm" id="m-flaps" aria-label="Закрылки">
+        <button class="toy-icon-btn toy-icon-sm" id="m-flaps" aria-label="Flaps">
           <svg viewBox="0 0 24 24"><path d="M4 11h11l5 6H9z"/><path d="M4 11l3-4h8"/></svg>
         </button>
-        <button class="toy-icon-btn toy-icon-sm" id="m-cam" aria-label="Камера">
+        <button class="toy-icon-btn toy-icon-sm" id="m-cam" aria-label="Camera">
           <svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
         </button>
       </div>
 
       <!-- Right-thumb Fire icon button (drag-to-aim + fire!) -->
-      <button class="toy-fire-btn" id="m-fire" aria-label="Огонь">
+      <button class="toy-fire-btn" id="m-fire" aria-label="Fire">
         <svg viewBox="0 0 32 32">
           <circle cx="16" cy="16" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/>
           <path d="M16 3v6M16 23v6M3 16h6M23 16h6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>

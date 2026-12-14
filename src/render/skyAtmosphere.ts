@@ -384,14 +384,14 @@ export class SkyAtmosphere {
     this.cloudMesh = new THREE.InstancedMesh(puffGeo, this.cloudMat, this.cloudPuffCount);
     this.cloudMesh.frustumCulled = false;
 
-    const clusterCount = 40;
+    const clusterCount = 52;
     for (let i = 0; i < clusterCount; i++) {
       this.clouds.push({
-        x: (Math.random() - 0.5) * 5600,
-        y: 260 + Math.random() * 520,
-        z: (Math.random() - 0.5) * 5600,
+        x: (Math.random() - 0.5) * 9000,
+        y: 280 + Math.random() * 580,
+        z: (Math.random() - 0.5) * 9000,
         speed: 4 + Math.random() * 6,
-        scale: 28 + Math.random() * 34,
+        scale: 30 + Math.random() * 38,
       });
     }
     this.updateCloudMatrices(1.0);
@@ -406,12 +406,12 @@ export class SkyAtmosphere {
 
   public getPhaseLabelRu(): string {
     const h = this.hour;
-    if (h < 5.0 || h >= 21.0) return 'Ночь';
-    if (h < 7.5) return 'Рассвет';
-    if (h < 11.5) return 'Утро';
-    if (h < 17.0) return 'День';
-    if (h < 19.6) return 'Закат';
-    return 'Сумерки';
+    if (h < 5.0 || h >= 21.0) return 'Night';
+    if (h < 7.5) return 'Dawn';
+    if (h < 11.5) return 'Morning';
+    if (h < 17.0) return 'Day';
+    if (h < 19.6) return 'Sunset';
+    return 'Dusk';
   }
 
   public setTimeMode(
@@ -536,7 +536,7 @@ export class SkyAtmosphere {
 
     for (const c of this.clouds) {
       c.x += c.speed * windSpeedMul * dt;
-      if (c.x > 3300) c.x = -3300;
+      if (c.x > 4700) c.x = -4700;
     }
     if (Math.abs(scaleMul - this.lastOvercastScale) > 0.01 || true) {
       this.lastOvercastScale = scaleMul;

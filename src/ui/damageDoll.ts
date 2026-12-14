@@ -24,7 +24,7 @@ export class DamageDoll {
     this.root = document.createElement('div');
     this.root.className = 'damage-doll';
     this.root.innerHTML = `
-      <svg viewBox="0 0 120 110" width="94" height="86" aria-label="Схема повреждений">
+      <svg viewBox="0 0 120 110" width="94" height="86" aria-label="Damage diagram">
         <g stroke-width="1.6" stroke-linejoin="round">
           <!-- Propeller -->
           <rect id="doll-propeller" x="42" y="8" width="36" height="5" rx="2.5" />
