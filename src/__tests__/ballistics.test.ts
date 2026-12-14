@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { AIRCRAFT_SPECS } from '../data/aircraft';
+import { createFlightState } from '../physics/aerodynamics';
+import { BallisticsSystem, createGunRuntimes, getTotalAmmo } from '../physics/ballistics';
+import { applyPartDamage, createDamageState } from '../physics/damage';
+
+describe('4x ShKAS 7.62mm Ballistics & Hit Detection', () => {
+  const spec = AIRCRAFT_SPECS.i16_type10;
+
+  it('fires 4 guns at 1800 RPM, decrements ammo, and drops wing gun when wing detaches', () => {
+    const shooterFlight = createFlightState('player', { x: 0, y: 300, z: 0 }, 0, 80, false);
+    const shooterDmg = createDamageState(spec);
+    const guns = createGunRuntimes(spec);
+    const ballistics = new BallisticsSystem();
+
+    expect(getTotalAmmo(guns)).toBe(3100);
+
+    const audioEvs = ballistics.fireGuns('player', shooterFlight, shooterDmg, guns, true, 0.08);
+    expect(audioEvs.length).toBeGreaterThan(4);
+    expect(getTotalAmmo(guns)).toBeLessThan(3100);
+
+    // Detach left wing -> wing_l ShKAS must stop firing
+    applyPartDamage('player', spec, shooterDmg, 'wing_l', 200, shooterFlight.pos, shooterFlight.quat, shooterFlight.vel, 'collision');
+    const wingLGun = guns.find((g) => g.attachedTo === 'wing_l')!;
+    const ammoBefore = wingLGun.ammo;
+    ballistics.fireGuns('player', shooterFlight, shooterDmg, guns, true, 0.1);
+    expect(wingLGun.ammo).toBe(ammoBefore);
+  });
+
+  it('hits a target aircraft wing and detaches it upon sustained bursts', () => {
+    const shooter = createFlightState('player', { x: 0, y: 300, z: 0 }, 0, 80, false);
+    const shooterDmg = createDamageState(spec);
+    const guns = createGunRuntimes(spec);
+
+    // Place target 120m ahead, offset slightly so bullets strike right wing (+X)
+    const targetFlight = createFlightState('ai_0', { x: -2.4, y: 300, z: -115 }, 0, 80, false);
+    const targetDmg = createDamageState(spec);
+
+    const ballistics = new BallisticsSystem();
+    let detachedWingR = false;
+
+    for (let step = 0; step < 120; step++) {
+      ballistics.fireGuns('player', shooter, shooterDmg, guns, true, 1 / 120);
+      const res = ballistics.step(1 / 120, [{ id: 'ai_0', spec, flight: targetFlight, damage: targetDmg }]);
+      if (res.damageEvents.some((e) => e.partId === 'wing_r' && e.wasDetached)) {
+        detachedWingR = true;
+        break;
+      }
+    }
+
+    expect(detachedWingR).toBe(true);
+    expect(targetDmg.parts.wing_r.detached).toBe(true);
+  });
+});

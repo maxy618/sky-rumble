@@ -1,0 +1,111 @@
+import * as THREE from 'three';
+import { AtmosphereTheme } from './skyAtmosphere';
+
+export class StylizedWater {
+  public readonly mesh: THREE.Mesh;
+  private uniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uDeepColor: { value: THREE.Color };
+    uShallowColor: { value: THREE.Color };
+    uFogColor: { value: THREE.Color };
+    uFogDensity: { value: number };
+  };
+
+  constructor(scene: THREE.Scene) {
+    const geo = new THREE.PlaneGeometry(18000, 18000, 96, 96);
+    geo.rotateX(-Math.PI / 2);
+
+    this.uniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.5).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff4d8) },
+      uDeepColor: { value: new THREE.Color(0x0f5f9c) },
+      uShallowColor: { value: new THREE.Color(0x28b8c5) },
+      uFogColor: { value: new THREE.Color(0x9ed8fc) },
+      uFogDensity: { value: 0.00017 },
+    };
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: `
+        uniform float uTime;
+        varying vec3 vWorldPos;
+        varying float vWave;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float w = sin(wp.x * 0.035 + uTime * 1.4) * 0.35 + cos(wp.z * 0.042 + uTime * 1.1) * 0.35;
+          wp.y += w;
+          vWave = w;
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uFogColor;
+        uniform float uFogDensity;
+        varying vec3 vWorldPos;
+        varying float vWave;
+
+        void main() {
+          float distFromCenter = length(vWorldPos.xz);
+          float shallowMix = 1.0 - smoothstep(450.0, 2200.0, distFromCenter);
+          vec3 waterCol = mix(uDeepColor, uShallowColor, shallowMix);
+
+          // Organic multi-angle wave normal (no regular grid moire at distance!)
+          float dFade = 1.0 - smoothstep(400.0, 3200.0, length(cameraPosition - vWorldPos));
+          float w1 = cos(vWorldPos.x * 0.047 + vWorldPos.z * 0.031 + uTime * 1.45);
+          float w2 = sin(vWorldPos.x * -0.029 + vWorldPos.z * 0.053 - uTime * 1.15);
+          float w3 = cos(vWorldPos.x * 0.019 - vWorldPos.z * 0.024 + uTime * 0.85);
+          float nx = (w1 * 0.065 + w2 * 0.045 + w3 * 0.035) * (0.25 + 0.75 * dFade);
+          float nz = (w2 * 0.065 - w1 * 0.042 + w3 * 0.038) * (0.25 + 0.75 * dFade);
+          vec3 n = normalize(vec3(nx, 1.0, nz));
+
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
+          float spec = pow(max(dot(n, halfVec), 0.0), 72.0);
+          float sparkle = smoothstep(0.26, 0.45, spec) * 0.8 + spec * 0.6;
+
+          float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+          vec3 col = mix(waterCol, uFogColor * 0.92, fresnel * 0.42);
+          col += uSunColor * sparkle * 0.78;
+          // Subtle crest foam lines
+          col += vec3(0.86, 0.97, 1.0) * smoothstep(0.42, 0.68, vWave) * 0.12 * dFade;
+
+          float camDist = length(cameraPosition - vWorldPos);
+          float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * camDist * camDist);
+          col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.position.y = 0;
+    this.mesh.receiveShadow = false;
+    scene.add(this.mesh);
+  }
+
+  public update(dt: number, theme: AtmosphereTheme, nightFactor: number): void {
+    this.uniforms.uTime.value += dt;
+    this.uniforms.uSunDir.value.copy(theme.sunDir);
+    this.uniforms.uSunColor.value.copy(theme.sunColor);
+    this.uniforms.uFogColor.value.copy(theme.fogColor);
+    this.uniforms.uFogDensity.value = theme.fogDensity;
+
+    const dayDeep = new THREE.Color(0x0f5f9c);
+    const duskDeep = new THREE.Color(0x091d3b);
+    this.uniforms.uDeepColor.value.copy(dayDeep).lerp(duskDeep, nightFactor);
+
+    const dayShallow = new THREE.Color(0x28b8c5);
+    const duskShallow = new THREE.Color(0x16415c);
+    this.uniforms.uShallowColor.value.copy(dayShallow).lerp(duskShallow, nightFactor);
+  }
+}

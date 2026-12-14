@@ -1,0 +1,308 @@
+import {
+  DEFAULT_KEYBINDS,
+  GameSettings,
+  KEYBIND_LABELS_RU,
+  Keybinds,
+  QualityPreset,
+  TimeOfDay,
+  TouchMode,
+  formatKeyCode,
+} from '../input/settings';
+
+export interface MenuCallbacks {
+  onStartFlight: () => void;
+  onResumeFlight: () => void;
+  onRespawn: () => void;
+  onSettingsChanged: (settings: GameSettings) => void;
+  onInstallPwa: () => void;
+  onApplyPwaUpdate: () => void;
+}
+
+export class MenusView {
+  private readonly root: HTMLElement;
+  private readonly titleOverlay: HTMLElement;
+  private readonly settingsModal: HTMLElement;
+  private readonly updateBanner: HTMLElement;
+  private readonly installTitleBtn: HTMLButtonElement;
+
+  private settings: GameSettings;
+  private callbacks: MenuCallbacks;
+  private isPausedMode = false;
+  private listeningKey: keyof Keybinds | null = null;
+
+  constructor(container: HTMLElement, initialSettings: GameSettings, callbacks: MenuCallbacks) {
+    this.settings = initialSettings;
+    this.callbacks = callbacks;
+
+    this.root = document.createElement('div');
+    this.root.className = 'menu-layer';
+    this.root.innerHTML = `
+      <!-- Live 3D Airfield Title Overlay -->
+      <div class="title-overlay" id="title-overlay">
+        <div class="title-header">
+          <div class="title-badge">СССР · I РАНГ · БР 1.7</div>
+          <h1 class="game-logo">SKY RUMBLE</h1>
+          <div class="plane-subtitle">И-16 тип 10 «Ишачок» · 4 × 7.62 мм ШКАС</div>
+        </div>
+
+        <div class="title-actions">
+          <button class="fly-btn" id="btn-fly">В ПОЛЁТ</button>
+          <div class="title-sub-icons">
+            <button class="icon-pill icon-pill-lg" id="btn-title-tod" title="Время суток">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>
+            </button>
+            <button class="icon-pill icon-pill-lg" id="btn-title-settings" title="Настройки и управление">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
+            </button>
+            <button class="icon-pill icon-pill-lg hidden" id="btn-title-install" title="Установить приложение">
+              <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings / Pause Overlay -->
+      <div class="settings-modal hidden" id="settings-modal">
+        <div class="settings-card">
+          <div class="settings-head">
+            <h2 id="settings-title">Настройки</h2>
+            <button class="close-x" id="btn-close-settings" aria-label="Закрыть">✕</button>
+          </div>
+
+          <div class="settings-body">
+            <div class="set-row">
+              <span>Время суток</span>
+              <div class="seg-group" id="seg-tod">
+                <button data-val="day">День</button>
+                <button data-val="sunset">Закат</button>
+                <button data-val="dusk">Вечер</button>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <span>Графика</span>
+              <div class="seg-group" id="seg-qual">
+                <button data-val="low">Низкая</button>
+                <button data-val="medium">Средняя</button>
+                <button data-val="high">Высокая</button>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <span>Сенсорный HUD</span>
+              <div class="seg-group" id="seg-touch">
+                <button data-val="auto">Авто</button>
+                <button data-val="on">Вкл</button>
+                <button data-val="off">Выкл</button>
+              </div>
+            </div>
+
+            <div class="set-row">
+              <span>Громкость эффектов</span>
+              <input type="range" id="rng-sfx" min="0" max="100" />
+            </div>
+
+            <div class="set-row">
+              <span>Музыка</span>
+              <input type="range" id="rng-music" min="0" max="100" />
+            </div>
+
+            <div class="set-row">
+              <span>Чувствительность прицела</span>
+              <input type="range" id="rng-sens" min="30" max="220" />
+            </div>
+
+            <div class="set-row">
+              <span>Инверсия мыши (Y)</span>
+              <label class="toggle-chip">
+                <input type="checkbox" id="chk-inv-y" />
+                <span>Инвертировать</span>
+              </label>
+            </div>
+
+            <div class="keybinds-section">
+              <div class="keybinds-head">
+                <span>Управление ПК (нажмите для смены клавиши)</span>
+                <button class="text-link" id="btn-reset-keys">Сброс</button>
+              </div>
+              <div class="keybinds-grid" id="keybinds-grid"></div>
+              <div class="keybinds-hint">Газ: Колёсико мыши (~10% шаг до WEP) · Огонь: ЛКМ</div>
+            </div>
+          </div>
+
+          <div class="settings-foot">
+            <button class="sec-btn hidden" id="btn-modal-respawn">На ВПП</button>
+            <button class="fly-btn fly-btn-sm" id="btn-resume">Продолжить</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PWA Update Toast -->
+      <div class="pwa-update hidden" id="pwa-update">
+        <span>Доступна новая версия Sky Rumble</span>
+        <button id="btn-pwa-reload">Обновить</button>
+      </div>
+    `;
+    container.appendChild(this.root);
+
+    this.titleOverlay = this.root.querySelector('#title-overlay')!;
+    this.settingsModal = this.root.querySelector('#settings-modal')!;
+    this.updateBanner = this.root.querySelector('#pwa-update')!;
+    this.installTitleBtn = this.root.querySelector('#btn-title-install')!;
+
+    this.bindEvents();
+    this.syncInputs();
+  }
+
+  private bindEvents(): void {
+    this.root.querySelector('#btn-fly')!.addEventListener('click', () => {
+      this.callbacks.onStartFlight();
+    });
+
+    this.root.querySelector('#btn-title-settings')!.addEventListener('click', () => {
+      this.openSettings(false);
+    });
+
+    this.root.querySelector('#btn-title-tod')!.addEventListener('click', () => {
+      const order: TimeOfDay[] = ['day', 'sunset', 'dusk'];
+      const next = order[(order.indexOf(this.settings.timeOfDay) + 1) % order.length];
+      this.settings.timeOfDay = next;
+      this.syncInputs();
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+
+    this.installTitleBtn.addEventListener('click', () => this.callbacks.onInstallPwa());
+    this.root.querySelector('#btn-pwa-reload')!.addEventListener('click', () => this.callbacks.onApplyPwaUpdate());
+
+    this.root.querySelector('#btn-close-settings')!.addEventListener('click', () => this.closeSettings());
+    this.root.querySelector('#btn-resume')!.addEventListener('click', () => this.closeSettings());
+    this.root.querySelector('#btn-modal-respawn')!.addEventListener('click', () => {
+      this.closeSettings();
+      this.callbacks.onRespawn();
+    });
+
+    const bindSeg = <T extends string>(selector: string, apply: (val: T) => void) => {
+      const el = this.root.querySelector(selector)!;
+      el.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          apply(btn.dataset.val as T);
+          this.syncInputs();
+          this.callbacks.onSettingsChanged(this.settings);
+        });
+      });
+    };
+
+    bindSeg<TimeOfDay>('#seg-tod', (v) => (this.settings.timeOfDay = v));
+    bindSeg<QualityPreset>('#seg-qual', (v) => (this.settings.quality = v));
+    bindSeg<TouchMode>('#seg-touch', (v) => (this.settings.touchMode = v));
+
+    this.root.querySelector('#rng-sfx')!.addEventListener('input', (e) => {
+      this.settings.sfxVolume = Number((e.target as HTMLInputElement).value) / 100;
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+    this.root.querySelector('#rng-music')!.addEventListener('input', (e) => {
+      this.settings.musicVolume = Number((e.target as HTMLInputElement).value) / 100;
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+    this.root.querySelector('#rng-sens')!.addEventListener('input', (e) => {
+      this.settings.mouseSensitivity = Number((e.target as HTMLInputElement).value) / 100;
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+    this.root.querySelector('#chk-inv-y')!.addEventListener('change', (e) => {
+      this.settings.invertMouseY = (e.target as HTMLInputElement).checked;
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+
+    this.root.querySelector('#btn-reset-keys')!.addEventListener('click', () => {
+      this.settings.keybinds = { ...DEFAULT_KEYBINDS };
+      this.renderKeybinds();
+      this.callbacks.onSettingsChanged(this.settings);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (!this.listeningKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== 'Escape') {
+        this.settings.keybinds[this.listeningKey] = e.code;
+        this.callbacks.onSettingsChanged(this.settings);
+      }
+      this.listeningKey = null;
+      this.renderKeybinds();
+    }, true);
+  }
+
+  public setTitleVisible(visible: boolean): void {
+    this.titleOverlay.classList.toggle('hidden', !visible);
+  }
+
+  public openSettings(inFlightPause: boolean): void {
+    this.isPausedMode = inFlightPause;
+    this.root.querySelector('#settings-title')!.textContent = inFlightPause ? 'Пауза и настройки' : 'Настройки';
+    this.root.querySelector('#btn-modal-respawn')!.classList.toggle('hidden', !inFlightPause);
+    this.syncInputs();
+    this.renderKeybinds();
+    this.settingsModal.classList.remove('hidden');
+  }
+
+  public closeSettings(): void {
+    this.listeningKey = null;
+    this.settingsModal.classList.add('hidden');
+    if (this.isPausedMode) {
+      this.callbacks.onResumeFlight();
+    }
+  }
+
+  public isSettingsOpen(): boolean {
+    return !this.settingsModal.classList.contains('hidden');
+  }
+
+  public setInstallAvailable(avail: boolean): void {
+    this.installTitleBtn.classList.toggle('hidden', !avail);
+  }
+
+  public showUpdateBanner(): void {
+    this.updateBanner.classList.remove('hidden');
+  }
+
+  public syncSettings(settings: GameSettings): void {
+    this.settings = settings;
+    this.syncInputs();
+  }
+
+  private syncInputs(): void {
+    const syncSeg = (selector: string, val: string) => {
+      this.root.querySelectorAll(`${selector} button`).forEach((b) => {
+        b.classList.toggle('active', (b as HTMLButtonElement).dataset.val === val);
+      });
+    };
+    syncSeg('#seg-tod', this.settings.timeOfDay);
+    syncSeg('#seg-qual', this.settings.quality);
+    syncSeg('#seg-touch', this.settings.touchMode);
+
+    (this.root.querySelector('#rng-sfx') as HTMLInputElement).value = String(Math.round(this.settings.sfxVolume * 100));
+    (this.root.querySelector('#rng-music') as HTMLInputElement).value = String(Math.round(this.settings.musicVolume * 100));
+    (this.root.querySelector('#rng-sens') as HTMLInputElement).value = String(Math.round(this.settings.mouseSensitivity * 100));
+    (this.root.querySelector('#chk-inv-y') as HTMLInputElement).checked = this.settings.invertMouseY;
+  }
+
+  private renderKeybinds(): void {
+    const grid = this.root.querySelector('#keybinds-grid')!;
+    grid.innerHTML = '';
+    for (const key of Object.keys(KEYBIND_LABELS_RU) as Array<keyof Keybinds>) {
+      const row = document.createElement('div');
+      row.className = 'kb-item';
+      const lbl = document.createElement('span');
+      lbl.textContent = KEYBIND_LABELS_RU[key];
+      const btn = document.createElement('button');
+      btn.className = 'kb-btn' + (this.listeningKey === key ? ' listening' : '');
+      btn.textContent = this.listeningKey === key ? 'Нажмите…' : formatKeyCode(this.settings.keybinds[key]);
+      btn.addEventListener('click', () => {
+        this.listeningKey = key;
+        this.renderKeybinds();
+      });
+      row.append(lbl, btn);
+      grid.appendChild(row);
+    }
+  }
+}

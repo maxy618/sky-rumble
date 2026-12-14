@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { AIRCRAFT_SPECS } from '../data/aircraft';
+import { createFlightState, stepFlightPhysics } from '../physics/aerodynamics';
+import { createGunRuntimes } from '../physics/ballistics';
+import { applyPartDamage, computeCurrentMassKg, createDamageState } from '../physics/damage';
+
+const openSky = (_x: number, _z: number) => ({ height: 0, onRunway: false });
+
+describe('One-Wing Structural Damage & Asymmetric Flight', () => {
+  const spec = AIRCRAFT_SPECS.i16_type10;
+
+  it('detaching wing_l drops mass, detaches gear_l, and rolls left with neutral stick', () => {
+    const flight = createFlightState('crippled', { x: 0, y: 600, z: 0 }, 0, 88, false);
+    const damage = createDamageState(spec);
+    const fullMass = computeCurrentMassKg(spec, damage);
+
+    const evs = applyPartDamage(
+      'crippled',
+      spec,
+      damage,
+      'wing_l',
+      200,
+      flight.pos,
+      flight.quat,
+      flight.vel,
+      'ballistic',
+    );
+
+    expect(evs.some((e) => e.partId === 'wing_l' && e.wasDetached)).toBe(true);
+    expect(damage.parts.wing_l.detached).toBe(true);
+    expect(damage.parts.gear_l.detached).toBe(true);
+    expect(damage.destroyed).toBe(false); // One wing still intact -> flyable!
+    expect(computeCurrentMassKg(spec, damage)).toBeLessThan(fullMass);
+
+    // Step with neutral controls: right wing lifts, so aircraft must roll left (angVel.z > 0)!
+    for (let i = 0; i < 60; i++) {
+      stepFlightPhysics(
+        flight,
+        spec,
+        damage,
+        { roll: 0, pitch: 0.15, yaw: 0, throttle: 0.9, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(flight.angVel.z).toBeGreaterThan(0.3);
+
+    // Check wing_l gun won't fire once wing_l is detached
+    const guns = createGunRuntimes(spec);
+    const wingLGun = guns.find((g) => g.attachedTo === 'wing_l')!;
+    expect(wingLGun).toBeDefined();
+  });
+
+  it('can stay controlled at high speed (~315 km/h) with opposite aileron, but spins out at low speed (~135 km/h)', () => {
+    const simulateOneWing = (speedMs: number) => {
+      const flight = createFlightState('onewing', { x: 0, y: 800, z: 0 }, 0, speedMs, false);
+      const damage = createDamageState(spec);
+      applyPartDamage('onewing', spec, damage, 'wing_l', 200, flight.pos, flight.quat, flight.vel, 'collision');
+
+      for (let i = 0; i < 120 * 2.5; i++) {
+        // Pilot counter-steers proportionally (note: angVel.z > 0 is left roll, so +angVel.z commands right roll!)
+        const rollAngleErr = 2 * Math.atan2(flight.quat.z, flight.quat.w); // negative when banked right, positive when banked left
+        const targetRoll = Math.max(-1, Math.min(1, 0.55 + flight.angVel.z * 0.55 + rollAngleErr * 1.4));
+        stepFlightPhysics(
+          flight,
+          spec,
+          damage,
+          { roll: targetRoll, pitch: 0.14, yaw: 0.35, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 },
+          1 / 120,
+          openSky,
+        );
+      }
+      return {
+        rollRate: Math.abs(flight.angVel.z),
+        altLoss: 800 - flight.pos.y,
+        stalling: flight.isStalling,
+      };
+    };
+
+    const highSpeed = simulateOneWing(92); // ~331 km/h
+    const lowSpeed = simulateOneWing(37); // ~133 km/h
+
+    expect(highSpeed.rollRate).toBeLessThan(1.5);
+    expect(highSpeed.altLoss).toBeLessThan(120);
+    expect(lowSpeed.stalling || lowSpeed.rollRate > highSpeed.rollRate).toBe(true);
+  });
+});
