@@ -211,7 +211,11 @@ export class SceneManager {
       this.sunGlowMat.opacity = opacity;
     }
 
-    this.renderer.toneMappingExposure = 1.12 + lightningFlash * 0.22;
+    // Exposure follows the day/night cycle: full 1.12 by day, easing down to
+    // 0.82 at deep night so moonlit scenes stay dark instead of reading as
+    // "day with a black sky" (user report at dusk+storm).
+    const nightDim = 1.12 - theme.nightFactor * 0.30;
+    this.renderer.toneMappingExposure = nightDim + lightningFlash * 0.22;
   }
 
   public updateShadowCenter(targetPos: THREE.Vector3, dt = 1 / 60): void {

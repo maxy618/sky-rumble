@@ -16,9 +16,10 @@ describe('Mobile Throttle WEP Detent Stop', () => {
     expect(mapTouchRatioToThrottle((THROTTLE_STOP_LOW + THROTTLE_STOP_HIGH) * 0.5)).toBeCloseTo(1.0, 4);
     expect(mapTouchRatioToThrottle(THROTTLE_STOP_HIGH - 0.002)).toBeCloseTo(1.0, 4);
 
-    // Deliberately pulling into the upper WEP zone crosses cleanly > 1.01
-    expect(mapTouchRatioToThrottle(THROTTLE_STOP_HIGH)).toBeGreaterThan(1.03);
-    expect(mapTouchRatioToThrottle(1.0)).toBeCloseTo(1.1, 4);
+    // Deliberately pulling into the upper zone now stays at 100% (1.0):
+    // WEP lives on the separate flame button, never on the slider.
+    expect(mapTouchRatioToThrottle(THROTTLE_STOP_HIGH)).toBeCloseTo(1.0, 4);
+    expect(mapTouchRatioToThrottle(1.0)).toBeCloseTo(1.0, 4);
 
     // Inverse mapping round-trips smoothly
     expect(mapThrottleToTouchRatio(0.5)).toBeCloseTo(THROTTLE_STOP_LOW * 0.5, 4);

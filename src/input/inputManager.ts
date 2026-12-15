@@ -38,6 +38,10 @@ export class InputManager {
   public throttle = 0.0;
   public mouseFiring = false;
   public touchFiring = false;
+  /** Mobile hold-to-bailout (feeds respawnHeld, same 2 s hold-J logic). */
+  public touchBailout = false;
+  /** Mobile hold free-look (same as holding C on keyboard). */
+  public touchFreeLook = false;
   public touchRoll = 0;
   public zooming = false;
   public pointerLocked = false;
@@ -348,7 +352,7 @@ export class InputManager {
       throttle: this.throttle,
       firing: (this.mouseFiring || this.touchFiring || this.keys.has('Space')) && !this.altCursorMode,
       zooming: this.zooming && !this.altCursorMode,
-      freeLook: this.keys.has(kb.freeLook),
+      freeLook: this.keys.has(kb.freeLook) || this.touchFreeLook,
       freeLookYawDelta: this.freeLookDeltaX * freeSens,
       freeLookPitchDelta: this.freeLookDeltaY * freeSens * (this.settings.invertMouseY ? -1 : 1),
       aimYawDelta: this.aimDeltaX * sens,
@@ -364,7 +368,7 @@ export class InputManager {
       cycleCameraPressed: this.cycleCameraQueued,
       reloadPressed: this.reloadQueued,
       respawnPressed: this.respawnQueued,
-      respawnHeld: this.keys.has(kb.respawn),
+      respawnHeld: this.keys.has(kb.respawn) || this.touchBailout,
       pausePressed: this.pauseQueued,
     };
 

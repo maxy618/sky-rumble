@@ -73,7 +73,10 @@ export class CameraRig {
   }
 
   public addShake(amount: number): void {
-    this.shakeIntensity = Math.min(1.0, this.shakeIntensity + amount);
+    // Soft ceiling: repeated kicks (e.g. gunfire) keep the initial realistic
+    // jolt but can never saturate into a violent rattle.
+    const softened = this.shakeIntensity > 0.22 ? amount * 0.22 : amount;
+    this.shakeIntensity = Math.min(1.0, this.shakeIntensity + softened);
   }
 
   public resetToFlight(flight: FlightState): void {
@@ -163,7 +166,7 @@ export class CameraRig {
       }
 
       const cosP = Math.cos(this.hoodHeadPitch);
-      this.tmpDesiredPos.set(0, 1.015, 0.22).applyQuaternion(q).add(planePos);
+      this.tmpDesiredPos.set(0, 1.0, 0.17).applyQuaternion(q).add(planePos);
       // Forward view in aircraft local frame (-Z forward, +X right)
       this.tmpRight
         .set(

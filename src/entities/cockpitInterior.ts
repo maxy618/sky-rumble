@@ -190,9 +190,9 @@ export function createCockpitInterior(): CockpitInteriorRig {
   const staticGeos: THREE.BufferGeometry[] = [
     // Opaque interior floor & bulkhead baffle sealing bottom gap against see-through fuselage backface
     makeColoredBox(0.72, 0.03, 0.46, 0, 0.725, -0.13, 0x161a1d),
-    makeColoredBox(0.68, 0.16, 0.04, 0, 0.775, -0.32, 0x181c20),
+    makeColoredBox(0.68, 0.16, 0.04, 0, 0.735, -0.32, 0x181c20),
     // Dashboard surround & recessed housing tilted comfortably into pilot sightline
-    makeColoredBox(0.62, 0.21, 0.048, 0, 0.855, -0.255, 0x2a3136, 0.16, 0, 0),
+    makeColoredBox(0.62, 0.21, 0.048, 0, 0.865, -0.255, 0x2a3136, 0.28, 0, 0),
     // Slim anti-glare upper coaming lip over gauges (keeps all 6 dials cleanly visible!)
     makeColoredBox(0.64, 0.022, 0.072, 0, 0.946, -0.275, 0x1c2125, -0.05, 0, 0),
     // Left & right cockpit upper side consoles / leather coaming sills
@@ -206,8 +206,8 @@ export function createCockpitInterior(): CockpitInteriorRig {
     makeBeamBetween(WIND_TL, WIND_TR, 0.016, 0x262d33, 0.018),
     // Left throttle quadrant housing
     makeColoredBox(0.055, 0.075, 0.16, -0.275, 0.81, -0.09, 0x1a1e22),
-    // Stick rubber dust boot & base bracket on center console
-    makeColoredBox(0.085, 0.038, 0.085, 0, 0.765, -0.03, 0x171a1d),
+    // Stick rubber dust boot & base bracket on center console (low, between the knees)
+    makeColoredBox(0.085, 0.038, 0.085, 0, 0.722, -0.03, 0x171a1d),
     // Right trim wheel & map box
     makeColoredBox(0.04, 0.075, 0.14, 0.29, 0.805, -0.10, 0x22292e),
     // OP-1 Reflector gunsight pedestal base (bore-aligned to eye (0, 1.015, 0.22))
@@ -231,8 +231,8 @@ export function createCockpitInterior(): CockpitInteriorRig {
     new THREE.PlaneGeometry(0.56, 0.185),
     new THREE.MeshBasicMaterial({ map: getGaugePanelTexture() }),
   );
-  dialPlane.position.set(0, 0.86, -0.228);
-  dialPlane.rotation.x = 0.16;
+  dialPlane.position.set(0, 0.87, -0.224);
+  dialPlane.rotation.x = 0.28;
   group.add(dialPlane);
 
   // Live Gauge Needles (local panel space anchored to dialPlane transform!)
@@ -275,12 +275,12 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
   // Animated Control Stick (РУС / Joystick — raised into crisp lower-center sightline)
   const stickPivot = new THREE.Group();
-  stickPivot.position.set(0, 0.765, -0.03);
+  stickPivot.position.set(0, 0.72, -0.03);
   const stickParts: THREE.BufferGeometry[] = [
-    makeColoredBox(0.03, 0.19, 0.03, 0, 0.095, 0, 0x6b7681), // steel shaft (lighter metal: reads against the dark panel)
-    makeColoredBox(0.045, 0.075, 0.048, 0, 0.218, 0.004, 0x3a3f46), // grip (lighter than pure black)
-    makeColoredBox(0.02, 0.018, 0.014, 0, 0.248, -0.008, 0xd83b2d), // red trigger button
-    makeColoredBox(0.014, 0.026, 0.02, 0, 0.226, -0.022, 0xc79a3b), // brass trigger
+    makeColoredBox(0.028, 0.115, 0.028, 0, 0.058, 0, 0x6b7681), // steel shaft (short/low: grip stays well below the sight line)
+    makeColoredBox(0.042, 0.055, 0.045, 0, 0.132, 0.004, 0x3a3f46), // grip
+    makeColoredBox(0.02, 0.018, 0.014, 0, 0.162, -0.008, 0xd83b2d), // red trigger button
+    makeColoredBox(0.014, 0.024, 0.02, 0, 0.142, -0.022, 0xc79a3b), // brass trigger
   ];
   const mergedStick = mergeGeometries(stickParts, false);
   for (const g of stickParts) g.dispose();
@@ -306,9 +306,9 @@ export function createCockpitInterior(): CockpitInteriorRig {
   // Animated Rudder Pedals
   const pedalL = new THREE.Mesh(
     new THREE.BoxGeometry(0.12, 0.08, 0.02),
-    getSharedToyMaterial({ color: 0x8b96a1, roughness: 0.45 }),
+    getSharedToyMaterial({ color: 0xc7d2dd, roughness: 0.4 }),
   );
-  pedalL.position.set(-0.13, 0.79, -0.22);
+  pedalL.position.set(-0.13, 0.66, -0.30);
   const pedalR = pedalL.clone();
   pedalR.position.x = 0.13;
   group.add(pedalL, pedalR);
@@ -409,7 +409,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
       // Fore-aft throw is along the view axis (foreshortened), so it needs a
       // larger angle than roll to read clearly from the pilot seat. Pivot
       // sits aft of the panel; at full push the grip stops well short of it.
-      stickPivot.rotation.x = smoothPitch * 0.52;
+      stickPivot.rotation.x = smoothPitch * 0.46;
       stickPivot.rotation.z = -smoothRoll * 0.36;
 
       // 2. Left Throttle Lever (tilts aft at 0%, upright ~50%, forward to WEP)
@@ -418,8 +418,8 @@ export function createCockpitInterior(): CockpitInteriorRig {
       // 3. Rudder Pedals shift forward/back
       // Rudder pedals: travel + tilt so rudder input reads at a glance
       // (yaw right -> right pedal forward/down, left pedal back/up).
-      pedalL.position.z = -0.22 + smoothRud * 0.075;
-      pedalR.position.z = -0.22 - smoothRud * 0.075;
+      pedalL.position.z = -0.30 + smoothRud * 0.075;
+      pedalR.position.z = -0.30 - smoothRud * 0.075;
       pedalL.rotation.x = -smoothRud * 0.5;
       pedalR.rotation.x = smoothRud * 0.5;
 

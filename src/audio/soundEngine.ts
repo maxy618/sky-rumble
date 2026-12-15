@@ -133,28 +133,36 @@ export class SoundEngine {
       src.buffer = engBuf;
       src.loop = true;
 
-      // 3-stage warm radial piston filter chain (zero whistling overtone, rich deep prop body)
+      // Warm radial chain: deep lowshelf body, gentle presence dip (no harsh
+      // notch honk), lowpass that opens with RPM so the engine breathes.
       const lowShelf = this.ctx.createBiquadFilter();
       lowShelf.type = 'lowshelf';
       lowShelf.frequency.value = 115;
-      lowShelf.gain.value = 7.2;
+      lowShelf.gain.value = 5.0;
 
       const notch = this.ctx.createBiquadFilter();
       notch.type = 'peaking';
       notch.frequency.value = 1200;
-      notch.Q.value = 0.8;
-      notch.gain.value = -12.0;
+      notch.Q.value = 0.5;
+      notch.gain.value = -4.0;
+
+      const warmth = this.ctx.createBiquadFilter();
+      warmth.type = 'peaking';
+      warmth.frequency.value = 240;
+      warmth.Q.value = 0.7;
+      warmth.gain.value = 3.0;
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.value = 0.55;
-      filter.frequency.value = 460;
+      filter.Q.value = 0.4;
+      filter.frequency.value = 520;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
 
       src.connect(lowShelf);
-      lowShelf.connect(notch);
+      lowShelf.connect(warmth);
+      warmth.connect(notch);
       notch.connect(filter);
       filter.connect(gain);
       gain.connect(this.sfxGain);
@@ -222,9 +230,9 @@ export class SoundEngine {
       if (!engineAlive) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
-        const rate = clamp(0.54 + rpm * 0.62 + Math.sin(now * 3.1) * 0.015, 0.52, 1.24);
+        const rate = clamp(0.62 + rpm * 0.78 + Math.sin(now * 3.1) * 0.015, 0.6, 1.48);
         this.engineSource.playbackRate.setTargetAtTime(rate, now, 0.08);
-        this.engineFilter.frequency.setTargetAtTime(220 + rpm * 440, now, 0.08);
+        this.engineFilter.frequency.setTargetAtTime(340 + rpm * 850, now, 0.08);
         if (this.engineNotch && this.engineLowShelf) {
           this.engineNotch.frequency.setTargetAtTime(1180 * clamp(rate, 0.75, 1.15), now, 0.1);
         }

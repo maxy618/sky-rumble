@@ -289,6 +289,9 @@ export function buildRoadNetwork(
     // 1. Allied Alpha (0,2150) -> South Suburbs (-180,1180) -> Downtown/Industrial (140,-110)
     //    Final leg rides the x=-160 / x=140 avenues instead of cutting diagonally
     //    through downtown blocks (survey tile_r04_c05: road through buildings).
+    //    Single straight road north from the runway threshold; the castle lane
+    //    (Hwy13) branches off it at (-60,1700) — the old design forked two
+    //    ribbons at the threshold itself into a crooked Y (user screenshot).
     { pts: [[0, 2150], [-60, 1700], [-180, 1180], [-160, 600], [140, 160], [140, -110]], w: 18 },
     // 2. Allied Motor Pool (-520,1480) -> South Suburbs -> Downtown southwest corner
     { pts: [[-520, 1480], [-360, 1180], [-180, 1180], [-300, 500], [-460, 160]], w: 16 },
@@ -319,13 +322,15 @@ export function buildRoadNetwork(
     // 12. Allied Bravo (-2650,1050) -> West Valley Hamlet (-1820,720) -> Harbor
     { pts: [[-2650, 1050], [-2250, 880], [-1820, 720], [-1400, 420], [-1050, -220]], w: 17 },
     // 13. Allied Alpha (0,2150) -> SE Alpine Chalets (1020,1780) & Castle (1480,2380)
-    { pts: [[0, 2150], [520, 2000], [1020, 1780], [1280, 2100], [1480, 2380]], w: 15 },
+    //     Branches off Hwy1 at (-60,1700) instead of forking at the runway
+    //     threshold — one clean junction disc there, no crooked Y at spawn.
+    { pts: [[-60, 1700], [520, 2000], [1020, 1780], [1280, 2100], [1480, 2380]], w: 15 },
     // 14. Enemy Alpha (0,-2300) -> NW Coastal Village (-1250,-3100) -> Northern City (-710,-1850)
     //     Extra waypoints soften the village hairpin (survey tile_r01_c02:
     //     CatmullRom looped back on itself at the sharp turn).
     { pts: [[0, -2300], [-650, -2750], [-1250, -3100], [-1080, -2820], [-1150, -2450], [-950, -2150], [-710, -1850]], w: 15 },
-    // 15. West Coastal Highway: Harbor (-1050,-220) -> West Coast (-2600,-350) -> Allied Bravo (-2650,1050)
-    { pts: [[-1050, -220], [-1750, -300], [-2550, -280], [-2650, 420], [-2650, 1050]], w: 15 },
+    // 15. West Coastal Highway: Harbor (-1050,-220) -> West Coast (-2600,-350) -> branch off Hwy12 at (-2250,880)
+    { pts: [[-1050, -220], [-1750, -300], [-2550, -280], [-2650, 420], [-2650, 760], [-2400, 840], [-2250, 880]], w: 15 },
     // 16. Harbor Cathedral & Stadium Connector Avenues + South Motor Pool Link.
     //     Stadium bypass runs on the EAST side (x=-620): the old line passed
     //     straight through the stadium bowl at (-740,240) (survey tile_r05_c04).
@@ -335,7 +340,7 @@ export function buildRoadNetwork(
     // Central Park lake (center -240,-340, r=48) on a smooth arc at r=104 so
     // the road is continuous W->E with zero stubs ending in the lawn.
     { pts: [[-460, -580], [420, -580]], w: 22 },
-    { pts: [[-460, -340], [-360, -340], [-318, -386], [-240, -444], [-162, -386], [-120, -340], [-138, -340], [420, -340]], w: 22 },
+    { pts: [[-460, -340], [-360, -340], [-318, -386], [-240, -444], [-162, -386], [-120, -340], [420, -340]], w: 22 },
     { pts: [[-460, -110], [420, -110]], w: 22 },
     { pts: [[-460, 160], [420, 160]], w: 22 },
     { pts: [[-460, 160], [-460, -580]], w: 22 },
@@ -350,7 +355,7 @@ export function buildRoadNetwork(
     // Canyon Viaduct east rim (1820,-180) -> East Bay Village (2750,-400) -> Lighthouse (3180,-1720)
     { pts: [[1820, -180], [2280, -320], [2750, -400], [2880, -1100], [3180, -1720]], w: 13 },
     // SW Farmstead Valley -> Windmill Highland Ridge (-2300,1500) -> SW Loop
-    { pts: [[-520, 1480], [-1000, 1200], [-1500, 1100], [-1900, 1300], [-2300, 1500], [-2650, 1050]], w: 13 },
+    { pts: [[-520, 1480], [-1000, 1200], [-1500, 1100], [-1900, 1300], [-2300, 1500], [-2350, 1150], [-2250, 880]], w: 13 },
     // Harbor south suburbs -> SW farm valley
     { pts: [[-1050, -220], [-960, 220], [-1100, 650], [-1500, 1100]], w: 13 },
     // Alpine chalet lane: Crossroads -> Saddle (1020,1780)
@@ -424,15 +429,24 @@ export function buildRoadNetwork(
   }
 
   // Junction discs where two ribbons meet at a sharp fork but neither has a
-  // centreline node to blend through (Allied Alpha threshold: Hwy1 north +
-  // Hwy13 NE). Without the disc the two ribbon ends leave a grass wedge
-  // notch at the fork apex — the "broken road right before the airfield".
+  // centreline node to blend through. The castle lane branches off Hwy1 at
+  // (-60,1700) with a clean disc; without it the two ribbon ends leave a
+  // grass wedge notch at the fork apex.
   const junctionSpots: Array<[number, number, number]> = [
-    [0, 2150, 17],
+    [-60, 1700, 16],
+    [-2250, 880, 15],
   ];
   for (const [jx, jz, jr] of junctionSpots) {
     const jy = getVisualTerrainHeight(jx, jz);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(jr, 24), asphaltMat);
+    const discGeo = new THREE.CircleGeometry(jr, 24);
+    // Rescale UVs so asphalt density matches the ribbons (CircleGeometry
+    // ships 0..1 UVs — unscaled, the texture stretched over the whole disc).
+    const uv = discGeo.getAttribute('uv');
+    const uvScale = (jr * 2) / 26;
+    for (let vi = 0; vi < uv.count; vi++) {
+      uv.setXY(vi, uv.getX(vi) * uvScale, uv.getY(vi) * uvScale);
+    }
+    const disc = new THREE.Mesh(discGeo, asphaltMat);
     disc.rotation.x = -Math.PI / 2;
     disc.position.set(jx, jy + 0.95, jz);
     disc.receiveShadow = true;

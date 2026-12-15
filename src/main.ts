@@ -677,7 +677,9 @@ async function bootstrap(): Promise<void> {
       sound.updateFlightAudio(0.22, 0, true, false);
     } else if (mode === 'flight') {
       if (actions.toggleGearPressed) {
-        if (player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached) {
+        if (player.flight.isOnGround) {
+          hud.showToast('Landing Gear Locked on Ground', 1.6, 'danger');
+        } else if (player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached) {
           hud.showToast('Landing Gear Ripped · Return to Runway', 2.0, 'danger');
         } else {
           gearDown = !gearDown;

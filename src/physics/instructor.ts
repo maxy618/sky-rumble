@@ -259,13 +259,13 @@ export class WarThunderInstructor {
     const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
     // Conscious greyout/blackout retains reactive turn control with progressive physical arm-heaviness
     const absBlackout = Math.abs(state.gBlackout);
-    const gAuthority = 1.0 - 0.52 * smoothstep(0.35, 0.95, absBlackout);
+    const gAuthority = 1.0 - 0.78 * smoothstep(0.3, 0.9, absBlackout);
 
     // 1. Roll Alignment First (zero deadzone bank-to-turn, holds plane locked during manual W/S/Q/E)
     let rollErr = 0;
     let rollCmd = 0;
     if (manualRollActive) {
-      rollCmd = manual.roll * lerp(1.0, gAuthority, 0.6);
+      rollCmd = manual.roll * lerp(1.0, gAuthority, 0.85);
     } else if (manualPitchActive || manualYawActive) {
       // FULL MANUAL OVERRIDE: while S/W/Q/E is held the mouse aim is ignored
       // completely — no mouse-steer roll blend, no aim-driven bank. Wings stay
@@ -430,7 +430,7 @@ export class WarThunderInstructor {
     // 3. Fine-Aim Gated Rudder (eliminates 180° yaw thrashing + damps sideslip in clean vertical/banked turns)
     let yawCmd = 0;
     if (manualYawActive) {
-      yawCmd = manual.yaw;
+      yawCmd = manual.yaw * gAuthority;
       this.yawTrimI *= Math.exp(-3.0 * dt);
     } else if (manualPitchActive) {
       yawCmd = clamp(state.angVel.y * 0.90 + beta * 1.25, -0.65, 0.65);

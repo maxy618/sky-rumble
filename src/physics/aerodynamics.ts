@@ -641,7 +641,7 @@ export function stepFlightPhysics(
     state.gStamina = clamp(state.gStamina + stamRecRate * dt, 0, 1);
   }
 
-  const posThresh = lerp(4.2, 5.8, state.gStamina);
+  const posThresh = lerp(4.2, 5.4, state.gStamina);
   const negThresh = lerp(-1.8, -2.7, state.gStamina);
   if (state.gLoad > posThresh) {
     const rate = (state.gLoad - posThresh) * 0.17 + Math.max(0, state.gLoad - 7.4) * 0.14;

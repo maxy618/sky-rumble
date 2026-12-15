@@ -129,10 +129,10 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     fog: 0x16294f,
     fogDensity: 0.00023,
     lightCol: 0x8ab6fc,
-    lightInt: 0.62,
+    lightInt: 0.42,
     hemiSky: 0x2f4876,
     hemiGround: 0x0c1120,
-    hemiInt: 0.39,
+    hemiInt: 0.30,
     godRay: 0.25,
     cloud: 0x314366,
     night: 0.96,
@@ -629,12 +629,12 @@ export class SkyAtmosphere {
     sunLight.intensity = t.sunIntensity * lightFade + flash * 2.2;
     sunLight.position.copy(activeDir).multiplyScalar(1800);
 
-    this.tmpStormHemi.setHex(0x5d6a7a).lerp(this.tmpNightLerp.setHex(0x182130), t.nightFactor);
+    this.tmpStormHemi.setHex(0x46536a).lerp(this.tmpNightLerp.setHex(0x101826), t.nightFactor);
     hemiLight.color.copy(t.hemiSky).lerp(this.tmpStormHemi, overcast * 0.65);
     hemiLight.groundColor.copy(t.hemiGround);
     hemiLight.intensity = t.hemiIntensity * (1 - overcast * 0.25) + flash * 0.9;
 
-    this.tmpStormFog.setHex(0x738294).lerp(this.tmpNightLerp.setHex(0x151e2e), t.nightFactor);
+    this.tmpStormFog.setHex(0x4a5568).lerp(this.tmpNightLerp.setHex(0x0d1420), t.nightFactor);
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(t.fogColor).lerp(this.tmpStormFog, overcast * 0.78);
       scene.fog.density = t.fogDensity * fogMul;
@@ -643,7 +643,7 @@ export class SkyAtmosphere {
     // the horizon seam can never reappear in any weather/time combination.
     this.skyUniforms.uHorizonColor.value.copy(scene.fog instanceof THREE.FogExp2 ? scene.fog.color : t.horizonColor);
 
-    this.tmpStormCloud.setHex(0x6b7788).lerp(this.tmpNightLerp.setHex(0x161c28), t.nightFactor);
+    this.tmpStormCloud.setHex(0x4c586c).lerp(this.tmpNightLerp.setHex(0x0e141f), t.nightFactor);
     this.cloudMat.color.copy(t.cloudTint).lerp(this.tmpStormCloud, overcast * 0.78);
     this.tmpFlashCol.setHex(0xbad4ff);
     this.cloudMat.emissive.copy(this.cloudMat.color).lerp(this.tmpFlashCol, flash * 0.8);

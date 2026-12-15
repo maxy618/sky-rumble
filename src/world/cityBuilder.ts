@@ -715,7 +715,7 @@ export function buildOrganicCities(
             partner.position.set(offX, offY, offZ);
             partner.rotation.y = yaw + 0.15;
             rawGroup.add(partner);
-            colliders.addBoxOriented(`wcity_partner_${bSerial}`, offX, offZ, 13 * 0.5 + 0.6, 14 * 0.5 + 0.6, yaw + 0.15, offY - 2, offY + (11 + (bSerial % 6)) + 6);
+            colliders.addBoxOriented(`wcity_partner_${bSerial}`, offX, offZ, 13 * 0.5 + 0.95, 14 * 0.5 + 0.95, yaw + 0.15, offY - 2, offY + (11 + (bSerial % 6)) + Math.max(3.6, 13 * 0.44) - 0.3);
           }
         }
 
@@ -1052,7 +1052,8 @@ export function buildOrganicCities(
     chapel.position.set(chX, chY, chZ);
     chapel.rotation.y = -0.7;
     rawGroup.add(chapel);
-    colliders.addBoxOriented('crossroads_chapel', chX, chZ, 14 * 0.5 + 0.6, 22 * 0.5 + 0.6, -0.7, chY - 2, chY + 30);
+    colliders.addBoxOriented('crossroads_chapel', chX, chZ, 14 * 0.5 + 0.95, 22 * 0.5 + 0.95, -0.7, chY - 2, chY + 12 + Math.max(3.6, 14 * 0.44) - 0.3);
+    colliders.addCylinder('crossroads_chapel_steeple', chX, chZ, 4.4, chY + 14, chY + 30, 'building');
     const steeple = new THREE.Mesh(new THREE.ConeGeometry(4.2, 16, 4), copperDomeMat);
     steeple.rotation.y = Math.PI / 4;
     steeple.position.set(chX, chY + 22, chZ);
@@ -1356,7 +1357,7 @@ export function buildOrganicCities(
       dummy.position.y = dtY + tw.h * 1.16 + 3.0;
     });
     towers.forEach((tw, i) => {
-      colliders.addBoxOriented(`downtown_tower_${i}`, tw.x, tw.z, (tw.w + 5) * 0.5 + 0.6, (tw.d + 5) * 0.5 + 0.6, tw.yaw, dtY - 4, dtY + tw.h * 1.16 + 6);
+      colliders.addBoxOriented(`downtown_tower_${i}`, tw.x, tw.z, (tw.w + 5) * 0.5 + 0.15, (tw.d + 5) * 0.5 + 0.15, tw.yaw, dtY - 4, dtY + tw.h * 1.16 + 3.0);
     });
   }
 

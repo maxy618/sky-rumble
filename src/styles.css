@@ -495,7 +495,7 @@ body.flight-cursor-hidden * {
 .quick-icons {
   display: flex;
   gap: 6px;
-  pointer-events: none;
+  pointer-events: auto;
   opacity: 0.72;
   transition: opacity 0.15s ease;
 }
@@ -504,6 +504,11 @@ body.alt-cursor-active .quick-icons,
 body.mobile-active .quick-icons {
   pointer-events: auto;
   opacity: 1;
+}
+
+/* The quick-icon buttons themselves must always receive clicks. */
+.quick-icons button {
+  pointer-events: auto;
 }
 
 .quick-icons button {
@@ -690,6 +695,14 @@ body.mobile-active .quick-icons {
   z-index: 1;
 }
 
+/* On small landscape phones the aim pad must not swallow the left column
+   (throttle / WEP / stick): shrink it to the right 55% there. */
+@media (max-width: 900px) {
+  .touch-aim-pad {
+    left: 45%;
+  }
+}
+
 .touch-throttle {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
@@ -725,7 +738,7 @@ body.mobile-active .quick-icons {
 
 .touch-throttle-stop {
   position: absolute;
-  top: 12%;
+  top: 0;
   left: 0;
   right: 0;
   height: 12%;
@@ -764,6 +777,76 @@ body.mobile-active .quick-icons {
   background: #ffffff;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   z-index: 3;
+}
+
+/* WEP flame button — sits right above the throttle track, same toy style */
+.touch-wep-btn {
+  position: fixed;
+  left: max(54px, calc(env(safe-area-inset-left) + 48px));
+  top: max(96px, calc(env(safe-area-inset-top) + 90px));
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: rgba(14, 26, 42, 0.48);
+  border: 1.5px solid rgba(255, 255, 255, 0.30);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 7;
+  opacity: 0.38;
+  filter: grayscale(0.7);
+  transition: opacity 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.touch-wep-btn svg {
+  width: 30px;
+  height: 30px;
+  pointer-events: none;
+}
+
+.touch-wep-btn.is-armed {
+  opacity: 1;
+  filter: none;
+  border-color: rgba(255, 176, 92, 0.85);
+}
+
+.touch-wep-btn.is-on {
+  opacity: 1;
+  filter: none;
+  background: rgba(255, 122, 26, 0.55);
+  border-color: #ffb347;
+  box-shadow: 0 0 14px rgba(255, 138, 43, 0.75);
+}
+
+/* Compact aim joystick — height matches the throttle track (max 215px) */
+.touch-stick {
+  position: fixed;
+  left: max(62px, calc(env(safe-area-inset-left) + 56px));
+  bottom: max(82px, calc(env(safe-area-inset-bottom) + 76px));
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(14, 26, 42, 0.42);
+  border: 1.5px solid rgba(255, 255, 255, 0.30);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  z-index: 3;
+  touch-action: none;
+}
+
+.touch-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffffff, #b9c6d4 70%, #8fa3b8);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .touch-roll-cluster {
@@ -935,7 +1018,7 @@ body.mobile-active .quick-icons {
 
 .mobile-active .hud-top-right {
   top: max(8px, env(safe-area-inset-top));
-  right: max(10px, env(safe-area-inset-right));
+  right: max(26px, env(safe-area-inset-right));
   gap: 5px;
 }
 
