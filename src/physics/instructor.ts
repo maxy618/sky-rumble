@@ -2,6 +2,7 @@ import { AircraftSpec } from '../data/aircraft';
 import { FlightState } from './aerodynamics';
 import { DamageModelState } from './damage';
 import {
+  Quat,
   Vec3,
   clamp,
   lerp,
@@ -59,6 +60,19 @@ export class WarThunderInstructor {
    *  correct rotation direction to complete the loop instead of reversing. */
   private lastLoopDirSign = 0;
   private lastLoopDirAgeSec = 99;
+  /** Seconds spent continuously under heavy G (greyout/blackout zone). Control
+   *  authority degrades with exposure time on top of the instant blackout
+   *  level: a sustained hard pull progressively heavies the stick far beyond
+   *  what the momentary blackout value alone would suggest. */
+  private gExposureSec = 0;
+  /** Last aircraft attitude seen by update()/syncToNose(); lets the soft
+   *  aim-radius limit in rotateAimByDelta measure the nose-to-circle angle
+   *  between physics steps. */
+  private lastQuat: Quat = { x: 0, y: 0, z: 0, w: 1 };
+  /** Soft aim-radius limit applies ONLY in cockpit view (set by main.ts from
+   *  the camera mode); chase/tight keep the free WT-style circle. */
+  public softLimitEnabled = false;
+  private lastSoftLimitMs = 0;
 
   constructor(initialDir: Vec3 = { x: 0, y: 0, z: -1 }) {
     this.aimDir = v3Norm(initialDir);
@@ -80,6 +94,7 @@ export class WarThunderInstructor {
   }
 
   public syncToNose(state: FlightState): void {
+    this.lastQuat = { ...state.quat };
     this.aimDir = v3Norm(qRotateVec(state.quat, { x: 0, y: 0, z: -1 }));
     if (Math.abs(this.aimDir.y) < 0.85) {
       const targetUp = v3Norm({
@@ -118,6 +133,31 @@ export class WarThunderInstructor {
     this.aimDir = v3Norm(v3Add(v3Scale(dirYaw, cosP), v3Scale(this.aimUp, sinP)));
     this.aimUp = v3Norm(v3Sub(v3Scale(this.aimUp, cosP), v3Scale(dirYaw, sinP)));
     this.reorthogonalizeUp();
+
+    // Soft screen-radius limit (cockpit view only, user request): past ~52 deg
+    // off the nose the circle meets gentle springy resistance and drifts back
+    // toward the nose when the pilot stops pushing. It must never fight an
+    // active drag (loops!) — the spring only acts on the excess the pilot is
+    // NOT currently adding, scaled by real elapsed time, not per-call.
+    if (this.softLimitEnabled) {
+      const nowMs = performance.now();
+      const dtCall = Math.min(0.05, Math.max(0, (nowMs - this.lastSoftLimitMs) / 1000));
+      this.lastSoftLimitMs = nowMs;
+      const noseLocal = qInvRotateVec(this.lastQuat, this.aimDir);
+      const offAngle = Math.acos(clamp(-noseLocal.z, -1, 1));
+      const SOFT = 0.91; // ~52 deg: resistance starts
+      const HARD = 1.22; // ~70 deg: spring is strong
+      if (offAngle > SOFT && dtCall > 0) {
+        const excess = Math.min(offAngle - SOFT, HARD - SOFT);
+        const pull = excess * excess * 2.2; // rad/s spring (gentle), grows quadratically
+        const noseWorld = qRotateVec(this.lastQuat, { x: 0, y: 0, z: -1 });
+        const toAim = v3Norm(v3Sub(this.aimDir, v3Scale(noseWorld, v3Dot(this.aimDir, noseWorld))));
+        const stepRad = pull * dtCall;
+        const moved = v3Norm(v3Add(v3Scale(this.aimDir, Math.cos(stepRad)), v3Scale(toAim, -Math.sin(stepRad))));
+        this.aimDir = moved;
+        this.reorthogonalizeUp();
+      }
+    }
   }
 
   public update(
@@ -132,6 +172,7 @@ export class WarThunderInstructor {
     }
 
     // Seconds since the wheels last touched: drives the takeoff assist below.
+    this.lastQuat = { ...state.quat };
     if (state.isOnGround) this.sinceGroundSec = 0;
     else this.sinceGroundSec += dt;
 
@@ -262,15 +303,29 @@ export class WarThunderInstructor {
     }
 
     const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
-    // Conscious greyout/blackout retains reactive turn control with progressive physical arm-heaviness
+    // Conscious greyout/blackout: authority degrades with BOTH the instant
+    // blackout level AND continuous exposure time under load. The longer the
+    // hard pull lasts, the heavier the stick gets (down to ~8% authority),
+    // recovering over ~1.5 s once the G comes off.
     const absBlackout = Math.abs(state.gBlackout);
-    const gAuthority = 1.0 - 0.78 * smoothstep(0.3, 0.9, absBlackout);
+    if (absBlackout > 0.2) this.gExposureSec += dt;
+    else this.gExposureSec = Math.max(0, this.gExposureSec - dt * 0.7);
+    const exposureFade = clamp(this.gExposureSec / 2.5, 0, 1);
+    const gAuthority =
+      1.0 -
+      0.95 * Math.max(smoothstep(0.15, 0.75, absBlackout), exposureFade * smoothstep(0.08, 0.45, absBlackout));
+    // Pitch keeps a hard authority floor: even fully blacked out the pilot
+    // must still be able to rotate the nose through vertical (a loop pulls
+    // 8-10 G at entry, so a ~0.05 authority would freeze the loop; probe:
+    // 0.35 stalls the nose at fwdY -0.89 just short of inverted, 0.5
+    // completes it). Roll and yaw take the full degradation.
+    const pitchAuthority = Math.max(gAuthority, 0.5);
 
     // 1. Roll Alignment First (zero deadzone bank-to-turn, holds plane locked during manual W/S/Q/E)
     let rollErr = 0;
     let rollCmd = 0;
     if (manualRollActive) {
-      rollCmd = manual.roll * lerp(1.0, gAuthority, 0.85);
+      rollCmd = manual.roll * lerp(1.0, gAuthority, 0.92);
     } else if (manualPitchActive || manualYawActive) {
       // FULL MANUAL OVERRIDE: while S/W/Q/E is held the mouse aim is ignored
       // completely — no mouse-steer roll blend, no aim-driven bank. Wings stay
@@ -360,8 +415,8 @@ export class WarThunderInstructor {
     this.smoothPosLimScale = lerp(this.smoothPosLimScale, rawPosLim, 1 - Math.exp(-5 * dt));
     this.smoothNegLimScale = lerp(this.smoothNegLimScale, rawNegLim, 1 - Math.exp(-5 * dt));
 
-    const maxPosRate = 1.42 * this.smoothPosLimScale * gAuthority;
-    const maxNegRate = 1.28 * this.smoothNegLimScale * gAuthority;
+    const maxPosRate = 1.42 * this.smoothPosLimScale * pitchAuthority;
+    const maxNegRate = 1.28 * this.smoothNegLimScale * pitchAuthority;
 
     let pitchCmd: number;
     if (manualPitchActive) {
@@ -380,7 +435,7 @@ export class WarThunderInstructor {
       // gentler feedforward and a reachable rate target — never saturates.
       const negFF = manual.pitch < 0 ? 0.60 : 0.65;
       const negRate = manual.pitch < 0 ? 0.95 : 1.1;
-      const desRate = manual.pitch * negRate * gAuthority;
+      const desRate = manual.pitch * negRate * pitchAuthority;
       this.pitchTrimI *= Math.exp(-2.5 * dt);
       pitchCmd = clamp(negFF * manual.pitch + (desRate - state.angVel.x) * 0.26, -1, 1);
       const aoaCapPos = smoothstep(effectiveStallDeg * 0.68, effectiveStallDeg * 0.98, state.aoaDeg);
@@ -427,7 +482,11 @@ export class WarThunderInstructor {
         const minFloor = aimRate > 0.25 && angleOff > 0.8 ? 0.55 : 0;
         const mag =
           dir > 0 ? Math.max(chaseMag, minFloor) : Math.min(Math.max(chaseMag, minFloor), negCap);
-        const floor = state.isStalling ? mag * 0.62 : mag;
+        // Stall unload keeps the nose from hanging stalled through the top,
+        // but only mildly: at 0.62 the loop-top nose stalls at fwdY -0.89
+        // and never reaches inverted (probe-verified). 0.85 still unloads
+        // while letting the rotation complete.
+        const floor = state.isStalling ? mag * 0.85 : mag;
         pitchCmd = dir > 0 ? Math.max(pitchCmd, floor) : Math.min(pitchCmd, -floor);
       }
       if (

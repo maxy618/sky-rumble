@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { AIRCRAFT_SPECS } from '../data/aircraft';
+import { AIRCRAFT_SPECS, PartId } from '../data/aircraft';
 import { LIVERIES } from '../data/liveries';
 import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
 import {
@@ -10,7 +10,8 @@ import {
 import { DebrisSystem } from '../physics/debris';
 import { resolveBuildingCollisions } from '../physics/buildingCollision';
 import { WarThunderInstructor } from '../physics/instructor';
-import { Vec3, clamp, qRotateVec, v3DistSq, v3Dot, v3Len, v3Norm, v3Sub } from '../physics/math';
+import { Vec3, clamp, qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Norm, v3Sub } from '../physics/math';
+import { applyPartDamage, triggerFullBreakup } from '../physics/damage';
 import { AIRFIELDS, getVisualTerrainHeight } from '../world/islandTerrain';
 import { ColliderWorld } from '../world/colliderWorld';
 import { AircraftEntity } from './aircraftEntity';
@@ -27,6 +28,10 @@ export interface AiSlot {
   targetId: string | null;
   evadeTimer: number;
   respawnTimer: number;
+  /** Seconds of post-spawn collision grace left (no collision damage while
+   *  > 0): fresh spawns at the airfields must not ram each other in the
+   *  first seconds of the match / after respawn. */
+  spawnGraceSec: number;
   smokeTimer: number;
   fuelLeakTimer: number;
   thinkTimer: number;
@@ -191,6 +196,7 @@ export class AiFleetManager {
         throttleCmd: 0.88,
         triggerHeld: false,
         killReported: false,
+        spawnGraceSec: 8,
       });
     }
 
@@ -266,6 +272,7 @@ export class AiFleetManager {
         throttleCmd: 0.88,
         triggerHeld: false,
         killReported: false,
+        spawnGraceSec: 8,
       });
     }
   }
@@ -395,6 +402,7 @@ export class AiFleetManager {
       slot.targetId = null;
       slot.evadeTimer = 0;
       slot.respawnTimer = 0;
+      slot.spawnGraceSec = 8;
       slot.smokeTimer = 0;
       slot.fuelLeakTimer = 0;
       slot.killReported = false;
@@ -443,9 +451,12 @@ export class AiFleetManager {
           slot.evadeTimer = 0;
           slot.killReported = false;
           slot.triggerHeld = false;
+          slot.spawnGraceSec = 8;
         }
         continue;
       }
+
+      if (slot.spawnGraceSec > 0) slot.spawnGraceSec = Math.max(0, slot.spawnGraceSec - dt);
 
       const deadOrCrippled =
         ent.damage.destroyed ||
@@ -689,6 +700,55 @@ export class AiFleetManager {
       }
 
       ent.syncVisuals();
+    }
+
+    // AI <-> AI mid-air collisions: sphere checks between flying slots
+    // (player collisions are handled in main.ts). Spawn-grace slots pass
+    // through each other harmlessly so fresh airfield spawns never ram.
+    const aliveSlots = this.flying.filter(
+      (s) => s.respawnTimer <= 0 && !s.entity.damage.destroyed && !s.entity.damage.pilotDead,
+    );
+    for (let i = 0; i < aliveSlots.length; i++) {
+      const a = aliveSlots[i];
+      for (let j = i + 1; j < aliveSlots.length; j++) {
+        const b = aliveSlots[j];
+        if (a.spawnGraceSec > 0 || b.spawnGraceSec > 0) continue;
+        const ea = a.entity;
+        const eb = b.entity;
+        if (v3DistSq(ea.flight.pos, eb.flight.pos) > 100) continue;
+        let collided = false;
+        const partsA: Array<{ partId: PartId; offset: [number, number, number]; r: number }> = [
+          { partId: 'fuselage', offset: [0, 0, -0.3], r: 1.05 },
+          { partId: 'wing_l', offset: [-2.8, 0, -0.2], r: 1.25 },
+          { partId: 'wing_r', offset: [2.8, 0, -0.2], r: 1.25 },
+        ];
+        outer: for (const pa of partsA) {
+          if (ea.damage.parts[pa.partId].detached) continue;
+          const wa = v3Add(ea.flight.pos, qRotateVec(ea.flight.quat, { x: pa.offset[0], y: pa.offset[1], z: pa.offset[2] }));
+          for (const pbId of ['fuselage', 'wing_l', 'wing_r'] as PartId[]) {
+            if (eb.damage.parts[pbId].detached) continue;
+            const opSpec = eb.spec.parts[pbId];
+            const wb = v3Add(eb.flight.pos, qRotateVec(eb.flight.quat, { x: opSpec.localPos[0], y: opSpec.localPos[1], z: opSpec.localPos[2] }));
+            const rSum = pa.r + opSpec.hitRadius * 0.8;
+            if (v3DistSq(wa, wb) <= rSum * rSum) {
+              collided = true;
+              if (pa.partId === 'fuselage' && pbId === 'fuselage') {
+                const evA = triggerFullBreakup(ea.id, ea.spec, ea.damage, ea.flight.pos, ea.flight.quat, ea.flight.vel, 'collision', eb.id);
+                const evB = triggerFullBreakup(eb.id, eb.spec, eb.damage, eb.flight.pos, eb.flight.quat, eb.flight.vel, 'collision', ea.id);
+                ea.handleDamageEvents(evA, debris);
+                eb.handleDamageEvents(evB, debris);
+              } else {
+                const evA = applyPartDamage(ea.id, ea.spec, ea.damage, pa.partId, 260, ea.flight.pos, ea.flight.quat, ea.flight.vel, 'collision', eb.id);
+                const evB = applyPartDamage(eb.id, eb.spec, eb.damage, pbId, 260, eb.flight.pos, eb.flight.quat, eb.flight.vel, 'collision', ea.id);
+                ea.handleDamageEvents(evA, debris);
+                eb.handleDamageEvents(evB, debris);
+              }
+              break outer;
+            }
+          }
+        }
+        void collided;
+      }
     }
   }
 }

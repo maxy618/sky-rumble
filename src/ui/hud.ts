@@ -63,7 +63,10 @@ export class HudView {
   private readonly gVignetteEl: HTMLElement;
   private readonly cursorCircle: HTMLElement;
   private readonly noseCross: HTMLElement;
-  private readonly leadPip: HTMLElement;
+  /** Up to 3 lead circles + dotted lines (user request): nearest enemies in
+   *  the look cone that pass the ballistic checks each get one. */
+  private readonly leadPips: HTMLElement[] = [];
+  private readonly leadDotGroups: SVGGElement[] = [];
   private readonly hitMarker: HTMLElement;
   private readonly radarCanvas: HTMLCanvasElement;
   private readonly radarCtx: CanvasRenderingContext2D;
@@ -78,6 +81,7 @@ export class HudView {
   private toastTimer = 0;
   private toastPriority = 0;
   private hitTimer = 0;
+  private stallLampOn = false;
   private killFeedEntries: KillFeedEntry[] = [];
   private projVec = new THREE.Vector3();
   private tmpPos = new THREE.Vector3();
@@ -154,6 +158,13 @@ export class HudView {
         </svg>
       </div>
       <div class="reticle-lead hidden" id="reticle-lead"></div>
+      <div class="reticle-lead hidden" id="reticle-lead-2"></div>
+      <div class="reticle-lead hidden" id="reticle-lead-3"></div>
+      <svg id="lead-dots" width="100%" height="100%" style="position:fixed;inset:0;pointer-events:none;overflow:visible;">
+        <g id="lead-dots-1"></g>
+        <g id="lead-dots-2"></g>
+        <g id="lead-dots-3"></g>
+      </svg>
       <div class="reticle-hit hidden" id="reticle-hit">
         <svg viewBox="0 0 28 28" width="28" height="28">
           <path d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
@@ -172,7 +183,17 @@ export class HudView {
     this.fpsEl = this.root.querySelector('#hud-fps')!;
     this.cursorCircle = this.root.querySelector('#reticle-cursor')!;
     this.noseCross = this.root.querySelector('#reticle-nose')!;
-    this.leadPip = this.root.querySelector('#reticle-lead')!;
+    // (single #reticle-lead pip retired: leadPips[] pool below covers it)
+    this.leadPips.push(
+      this.root.querySelector('#reticle-lead')!,
+      this.root.querySelector('#reticle-lead-2')!,
+      this.root.querySelector('#reticle-lead-3')!,
+    );
+    this.leadDotGroups.push(
+      this.root.querySelector('#lead-dots-1')!,
+      this.root.querySelector('#lead-dots-2')!,
+      this.root.querySelector('#lead-dots-3')!,
+    );
     this.hitMarker = this.root.querySelector('#reticle-hit')!;
     this.toastEl = this.root.querySelector('#hud-toast')!;
     this.radarCanvas = this.root.querySelector('.mini-radar')!;
@@ -328,14 +349,16 @@ export class HudView {
     }
 
     // 1. War Thunder G-LOC Tunnel Vision & Redout -> Pitch-Black Unconsciousness
+    // Progressive tunnel: grey veil from ~0.25, edges close in steadily, center
+    // goes fully black well before full blackout. Redout = blood-red veil.
     const absG = Math.abs(f.gBlackout);
     if (absG > 0.03) {
       const rgb = f.gBlackout >= 0 ? '0, 0, 0' : '135, 8, 8';
-      const innerPct = Math.max(0, (1 - absG * 1.18) * 58);
-      const midPct = Math.min(100, innerPct + 24);
-      const edgeAlpha = clamp(absG * 1.16, 0, 1);
-      const centerAlpha = f.gBlackout >= 0 ? clamp((absG - 0.72) / 0.25, 0, 0.96) : clamp((absG - 0.8) / 0.2, 0, 0.45);
-      this.gVignetteEl.style.background = `radial-gradient(circle at center, rgba(${rgb}, ${centerAlpha.toFixed(2)}) ${innerPct.toFixed(1)}%, rgba(${rgb}, ${(edgeAlpha * 0.88).toFixed(2)}) ${midPct.toFixed(1)}%, rgba(${rgb}, ${edgeAlpha.toFixed(2)}) 100%)`;
+      const innerPct = Math.max(0, (1 - absG * 1.35) * 62);
+      const midPct = Math.min(100, innerPct + 20);
+      const edgeAlpha = clamp(absG * 1.45, 0, 1);
+      const centerAlpha = f.gBlackout >= 0 ? clamp((absG - 0.38) / 0.42, 0, 0.98) : clamp((absG - 0.45) / 0.4, 0, 0.6);
+      this.gVignetteEl.style.background = `radial-gradient(circle at center, rgba(${rgb}, ${centerAlpha.toFixed(2)}) ${innerPct.toFixed(1)}%, rgba(${rgb}, ${(edgeAlpha * 0.92).toFixed(2)}) ${midPct.toFixed(1)}%, rgba(${rgb}, ${edgeAlpha.toFixed(2)}) 100%)`;
       this.gVignetteEl.style.opacity = '1';
     } else {
       this.gVignetteEl.style.opacity = '0';
@@ -400,9 +423,6 @@ export class HudView {
     if (magAmmo === 0 && reserveAmmo === 0 && reloadSec <= 0) {
       tags.push(`<div class="wt-tag wt-tag-danger">NO AMMO · RTB</div>`);
     }
-    if (player.damage.engineDead) {
-      tags.push(`<div class="wt-tag wt-tag-danger">ENGINE DEAD</div>`);
-    }
     if (player.damage.fuelLeakRate > 0) {
       tags.push(`<div class="wt-tag wt-tag-warn">FUEL LEAK</div>`);
     }
@@ -445,7 +465,12 @@ export class HudView {
         `<div class="center-warn ${Math.abs(f.gLoad) > 7.2 ? 'warn-red' : 'warn-amber'}">OVERLOAD ${gTxt}G</div>`,
       );
     }
-    if (f.isStalling) {
+    // STALL lamp with hysteresis: lights below 175 km/h in a genuine stall,
+    // clears above 205. The old flat <230 gate flickered during takeoff
+    // rotation (~140 km/h, high AoA by design) - playtest nit.
+    if (f.isStalling && f.iasKmh < 175) this.stallLampOn = true;
+    else if (f.iasKmh > 205 || !f.isStalling) this.stallLampOn = false;
+    if (this.stallLampOn) {
       centerWarns.push(`<div class="center-warn warn-amber">STALL</div>`);
     }
     if (f.gearOverspeedWarn) {
@@ -457,17 +482,11 @@ export class HudView {
     if (f.isOverspeed) {
       centerWarns.push(`<div class="center-warn warn-red">OVERSPEED! REDUCE SPEED</div>`);
     }
-    if (!player.damage.engineDead && !player.damage.destroyed) {
-      if (f.engineTempC > 125) {
-        centerWarns.push(`<div class="center-warn warn-red">ENGINE OVERHEATED! REDUCE THROTTLE</div>`);
-      } else if (f.oilTempC > 110) {
-        centerWarns.push(`<div class="center-warn warn-red">OIL OVERHEATED! REDUCE THROTTLE</div>`);
-      } else if (f.engineTempC > 118 || f.oilTempC > 103) {
-        centerWarns.push(`<div class="center-warn warn-amber">ENGINE OVERHEATING</div>`);
-      }
-    }
+    // Overheat + engine-dead warnings intentionally not shown here: ENG/OIL
+    // telemetry colors, the blinking yellow / solid red engine lamp and the
+    // damage doll carry this state.
     if (player.damage.engineDead && !player.damage.destroyed) {
-      centerWarns.push(`<div class="center-warn warn-red">ENGINE DEAD</div>`);
+      // (no top-center banner by design)
     } else if (f.fuelSec <= 0 && !player.damage.destroyed) {
       centerWarns.push(`<div class="center-warn warn-red">OUT OF FUEL</div>`);
     } else if (f.fuelSec < 90 && !player.damage.destroyed) {
@@ -554,8 +573,7 @@ export class HudView {
 
     // 6. Pooled Slim Team & Enemy Aircraft Labels (NO diamond, strict <= 1000 m, velocity/weapon-aware lead pip)
     let activeCount = 0;
-    let bestTarget: AircraftEntity | null = null;
-    let bestScore = Infinity;
+    const leadCandidates: Array<{ t: AircraftEntity; score: number }> = [];
 
     const noseDirWorld = {
       x: this.tmpNose.x - this.tmpPos.x,
@@ -580,10 +598,7 @@ export class HudView {
         // Require target inside wide forward cone so enemies behind/beside never hijack lead reticle
         if (alignDot > 0.45) {
           const score = (1 - alignDot) * 900 + d * 0.35;
-          if (score < bestScore) {
-            bestScore = score;
-            bestTarget = t;
-          }
+          leadCandidates.push({ t, score });
         }
       }
 
@@ -611,36 +626,73 @@ export class HudView {
       }
     }
 
-    if (bestTarget && !freeLook) {
+    // Lead circles: up to 3 nearest enemies inside the look cone that pass
+    // the ballistic checks (user request). Each gets a circle at the lead
+    // point plus a sparse dotted grey line from the aircraft to the circle,
+    // stopping short of both ends.
+    let leadShown = 0;
+    if (!freeLook && leadCandidates.length > 0) {
+      leadCandidates.sort((a, b) => a.score - b.score);
       const activeGun =
         player.guns.find((g) => !player.damage.parts[g.attachedTo].detached) ?? player.guns[0];
-      const interpTargetPos = {
-        x: lerp(bestTarget.flight.prevPos.x, bestTarget.flight.pos.x, alpha),
-        y: lerp(bestTarget.flight.prevPos.y, bestTarget.flight.pos.y, alpha),
-        z: lerp(bestTarget.flight.prevPos.z, bestTarget.flight.pos.z, alpha),
-      };
-      const leadRes = computeBallisticLeadPoint(
-        this.tmpPos,
-        f.vel,
-        interpTargetPos,
-        bestTarget.flight.vel,
-        activeGun.weapon,
-      );
-      // Project lead point on the EXACT 800 m sphere as nose crosshair -> zero chase camera parallax!
-      this.tmpLead.set(
-        this.tmpPos.x + leadRes.aimDir.x * 800,
-        this.tmpPos.y + leadRes.aimDir.y * 800,
-        this.tmpPos.z + leadRes.aimDir.z * 800,
-      );
-      const leadScreen = this.projectToScreen(this.tmpLead, camera, w, h);
-      if (leadScreen) {
-        this.leadPip.classList.remove('hidden');
-        this.leadPip.style.transform = `translate3d(${leadScreen.x.toFixed(1)}px, ${leadScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
-      } else {
-        this.leadPip.classList.add('hidden');
+      for (const cand of leadCandidates) {
+        if (leadShown >= 3) break;
+        const tgt = cand.t;
+        const interpTargetPos = {
+          x: lerp(tgt.flight.prevPos.x, tgt.flight.pos.x, alpha),
+          y: lerp(tgt.flight.prevPos.y, tgt.flight.pos.y, alpha),
+          z: lerp(tgt.flight.prevPos.z, tgt.flight.pos.z, alpha),
+        };
+        const leadRes = computeBallisticLeadPoint(
+          this.tmpPos,
+          f.vel,
+          interpTargetPos,
+          tgt.flight.vel,
+          activeGun.weapon,
+        );
+        // Project lead point on the EXACT 800 m sphere as nose crosshair -> zero chase camera parallax!
+        this.tmpLead.set(
+          this.tmpPos.x + leadRes.aimDir.x * 800,
+          this.tmpPos.y + leadRes.aimDir.y * 800,
+          this.tmpPos.z + leadRes.aimDir.z * 800,
+        );
+        const leadScreen = this.projectToScreen(this.tmpLead, camera, w, h);
+        if (!leadScreen) continue;
+        const pip = this.leadPips[leadShown];
+        pip.classList.remove('hidden');
+        pip.style.transform = `translate3d(${leadScreen.x.toFixed(1)}px, ${leadScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        // Dotted line: enemy screen pos -> lead circle, sparse thick grey dots,
+        // inset ~34 px from the aircraft and ~26 px from the circle.
+        const tgtScreen = this.projectToScreen(this.tmpLead.set(interpTargetPos.x, interpTargetPos.y, interpTargetPos.z), camera, w, h);
+        const dots = this.leadDotGroups[leadShown];
+        while (dots.firstChild) dots.removeChild(dots.firstChild);
+        if (tgtScreen) {
+          const dx = leadScreen.x - tgtScreen.x;
+          const dy = leadScreen.y - tgtScreen.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 90) {
+            const ux = dx / len;
+            const uy = dy / len;
+            const start = 34;
+            const end = len - 26;
+            const spacing = 26;
+            for (let s = start; s <= end; s += spacing) {
+              const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+              c.setAttribute('cx', (tgtScreen.x + ux * s).toFixed(1));
+              c.setAttribute('cy', (tgtScreen.y + uy * s).toFixed(1));
+              c.setAttribute('r', '3.2');
+              c.setAttribute('fill', 'rgba(200,205,215,0.55)');
+              dots.appendChild(c);
+            }
+          }
+        }
+        leadShown++;
       }
-    } else {
-      this.leadPip.classList.add('hidden');
+    }
+    for (let i = leadShown; i < this.leadPips.length; i++) {
+      this.leadPips[i].classList.add('hidden');
+      const dots = this.leadDotGroups[i];
+      while (dots.firstChild) dots.removeChild(dots.firstChild);
     }
 
     // 7. Damage Paper-Doll & Throttled ~24 Hz Radar

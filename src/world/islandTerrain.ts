@@ -621,6 +621,11 @@ export function getTerrainHeight(x: number, z: number): number {
   const wTownFlat = 1 - smoothstep(0, 150, Math.hypot(Math.max(0, Math.abs(x + 1050) - 430), Math.max(0, Math.abs(z + 220) - 390)));
   h = h * (1 - wTownFlat) + 14.0 * wTownFlat;
 
+  // City Football Stadium pad (-740,240): fully flat bench wider than the stadium
+  // footprint so the pitch never sinks into the harbor-town falloff slope.
+  const stadFlat = 1 - smoothstep(70, 150, Math.hypot(x + 740, z - 240));
+  h = h * (1 - stadFlat) + 14.0 * stadFlat;
+
   // Northern City -> 14.0m
   const nTownFlat = 1 - smoothstep(0, 140, Math.hypot(Math.max(0, Math.abs(x + 710) - 280), Math.max(0, Math.abs(z + 1850) - 340)));
   h = h * (1 - nTownFlat) + 14.0 * nTownFlat;

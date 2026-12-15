@@ -43,33 +43,33 @@ interface SkyKeyframe {
 const KEYFRAMES: readonly SkyKeyframe[] = [
   {
     hour: 0.0,
-    top: 0x030714,
-    mid: 0x08132a,
-    horizon: 0x11203e,
-    fog: 0x11203e,
-    fogDensity: 0.00023,
-    lightCol: 0x86b4fc,
-    lightInt: 0.58,
-    hemiSky: 0x2b4470,
-    hemiGround: 0x0a0f1c,
-    hemiInt: 0.36,
+    top: 0x02040c,
+    mid: 0x060d20,
+    horizon: 0x0d1a33,
+    fog: 0x0d1a33,
+    fogDensity: 0.00045,
+    lightCol: 0x8ab6fc,
+    lightInt: 0.34,
+    hemiSky: 0x22365c,
+    hemiGround: 0x070b14,
+    hemiInt: 0.16,
     godRay: 0.24,
     cloud: 0x2a3b5c,
     night: 1.0,
   },
   {
     hour: 5.75,
-    top: 0x2c4882,
-    mid: 0xd9808a,
-    horizon: 0xffb778,
-    fog: 0xffb778,
+    top: 0x33477e,
+    mid: 0xc98a9b,
+    horizon: 0xf2b183,
+    fog: 0xf2b183,
     fogDensity: 0.00021,
-    lightCol: 0xffc088,
-    lightInt: 1.95,
+    lightCol: 0xffc9a3,
+    lightInt: 2.2,
     hemiSky: 0xffc2a3,
     hemiGround: 0x4c4854,
-    hemiInt: 0.84,
-    godRay: 0.88,
+    hemiInt: 0.72,
+    godRay: 1.0,
     cloud: 0xffdcc8,
     night: 0.35,
   },
@@ -81,10 +81,10 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     fog: 0xb6e4ff,
     fogDensity: 0.00016,
     lightCol: 0xfff3d8,
-    lightInt: 2.35,
+    lightInt: 2.5,
     hemiSky: 0x9ed4ff,
     hemiGround: 0x5c7246,
-    hemiInt: 0.98,
+    hemiInt: 1.05,
     godRay: 0.45,
     cloud: 0xffffff,
     night: 0.0,
@@ -107,18 +107,18 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
   },
   {
     hour: 18.5,
-    top: 0x2d3770,
-    mid: 0xc46d7b,
-    horizon: 0xff9f59,
-    fog: 0xff9f59,
-    fogDensity: 0.00022,
-    lightCol: 0xffa85c,
-    lightInt: 2.65,
+    top: 0x1e2a63,
+    mid: 0xb85a63,
+    horizon: 0xff8b3d,
+    fog: 0xff8b3d,
+    fogDensity: 0.00024,
+    lightCol: 0xff9e4a,
+    lightInt: 2.9,
     hemiSky: 0xd8889e,
     hemiGround: 0x3b3346,
-    hemiInt: 0.85,
+    hemiInt: 0.7,
     godRay: 1.0,
-    cloud: 0xffd2b3,
+    cloud: 0xffc9a3,
     night: 0.40,
   },
   {
@@ -127,12 +127,12 @@ const KEYFRAMES: readonly SkyKeyframe[] = [
     mid: 0x0b1834,
     horizon: 0x16294f,
     fog: 0x16294f,
-    fogDensity: 0.00023,
+    fogDensity: 0.00045,
     lightCol: 0x8ab6fc,
-    lightInt: 0.42,
-    hemiSky: 0x2f4876,
-    hemiGround: 0x0c1120,
-    hemiInt: 0.30,
+    lightInt: 0.3,
+    hemiSky: 0x243a63,
+    hemiGround: 0x080c16,
+    hemiInt: 0.14,
     godRay: 0.25,
     cloud: 0x314366,
     night: 0.96,
@@ -251,17 +251,18 @@ function createSculptedCloudGeometry(): THREE.BufferGeometry {
     const z = pos.getZ(i);
 
     // Organic asymmetric cumulus cauliflower lobes (elongated span + puffy crown + flat condensation base)
+    // Stronger billow + taller crown: reads as a volume, never a flat disc/UFO.
     const billow =
       1.0 +
-      0.26 * Math.sin(x * 2.5 + 0.4) * Math.cos(z * 2.1 - 0.3) +
-      0.16 * Math.cos((x + y) * 3.4 - 0.7) +
-      0.12 * Math.sin((z - y) * 4.2 + 1.1);
+      0.34 * Math.sin(x * 2.5 + 0.4) * Math.cos(z * 2.1 - 0.3) +
+      0.22 * Math.cos((x + y) * 3.4 - 0.7) +
+      0.16 * Math.sin((z - y) * 4.2 + 1.1);
 
     let nx = x * 1.95 * billow;
     let nz = z * 1.38 * billow;
     // Central high cumulus dome
     const dome = Math.max(0, 1.0 - (x * x * 0.55 + z * z * 0.65));
-    let ny = y * (0.72 + 0.48 * dome) * billow;
+    let ny = y * (0.95 + 0.75 * dome) * billow;
 
     // Gently flatten underside condensation deck while keeping soft rounded skirts
     if (ny < -0.22) {
@@ -388,23 +389,26 @@ export class SkyAtmosphere {
           vec3 sDir = normalize(uSunDir);
           vec3 mDir = normalize(uMoonDir);
 
-          float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.26, h));
+          float h = dir.y; // signed: below-horizon dome must stay fog color, not mid-sky (seam!)
+          vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.42, h)); // wider horizon blend: no hard seam line
           col = mix(col, uTopColor, smoothstep(0.20, 0.86, h));
 
           // Rayleigh/Mie horizon haze band blends land/ocean into sky with zero harsh seam
           float horizonBand = pow(max(1e-4, 1.0 - h), 5.5);
-          col = mix(col, uHorizonColor * 1.06, horizonBand * 0.42);
+          col = mix(col, uHorizonColor, horizonBand * 0.30); // exactly fog color at h=0
+          if (h < 0.0) col = uHorizonColor; // below-horizon dome == fog color: terrain/water edge meets sky seamlessly
 
-          vec3 stormSky = mix(vec3(0.32, 0.39, 0.47), vec3(0.08, 0.11, 0.17), uNightFactor);
-          col = mix(col, stormSky, uOvercast * 0.85);
+          vec3 stormSky = mix(vec3(0.20, 0.24, 0.30), vec3(0.05, 0.07, 0.11), uNightFactor);
+          col = mix(col, stormSky, uOvercast * 0.92);
+          float lum = dot(col, vec3(0.333));
+          col = mix(col, vec3(lum) * vec3(0.92, 0.98, 1.08), uOvercast * 0.38);
 
           // CRITICAL: at the horizon the SKY must equal the FOG color exactly,
           // otherwise fully-fogged terrain meets a differently-colored sky and
           // a hard horizontal seam/stripe appears (the reported storm bug).
           // Blend the sky toward the horizon(=fog) color as overcast rises,
           // strongest near h=0 so terrain, fog and sky form one seamless field.
-          float fogBlend = uOvercast * smoothstep(0.34, 0.0, h);
+          float fogBlend = uOvercast * smoothstep(0.50, 0.0, h);
           col = mix(col, uHorizonColor, fogBlend * 0.92);
 
           float clearVis = 1.0 - smoothstep(0.28, 0.90, uOvercast);
@@ -416,14 +420,11 @@ export class SkyAtmosphere {
 
             col += uSunColor * pow(sunPosDot, 7.0) * 0.36 * sunHorizonFade * (1.0 - uOvercast * 0.82);
 
-            // Crepuscular radial sun rays in upper/horizon sky (0 extra post-FX cost!)
-            vec3 refUp = abs(sDir.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-            vec3 sRight = normalize(cross(refUp, sDir));
-            vec3 sUp = cross(sDir, sRight);
-            float ang = atan(dot(dir, sUp), dot(dir, sRight));
-            float rayPattern = 0.5 + 0.5 * sin(ang * 7.0 + uTime * 0.12) * cos(ang * 4.0 - 0.6);
-            float rayCone = pow(sunPosDot, 4.5) * (1.0 - smoothstep(0.991, 0.999, sunDot));
-            col += uSunColor * rayPattern * rayCone * uGodRayStrength * 0.42  * sunHorizonFade * clearVis;
+            // Soft radial sun glow only. The earlier angular ray pattern
+            // (sin/cos of azimuth) read as hard vertical streaks across the
+            // whole sky at dawn/sunset — removed; glow + disc + bloom carry it.
+            float rayCone = pow(sunPosDot, 14.0) * (1.0 - smoothstep(0.996, 0.999, sunDot));
+            col += uSunColor * rayCone * uGodRayStrength * 0.22 * sunHorizonFade * clearVis;
 
             float sunDisc = smoothstep(0.9985, 0.9992, sunDot) * sunHorizonFade * clearVis;
             col = mix(col, uSunColor * 1.65, sunDisc);
@@ -520,6 +521,7 @@ export class SkyAtmosphere {
     this.cloudMat.customProgramCacheKey = () => 'cloud-sculpted-cumulus-v4';
     this.cloudMesh = new THREE.InstancedMesh(cloudGeo, this.cloudMat, this.cloudPuffCount);
     this.cloudMesh.frustumCulled = false;
+    this.cloudMesh.renderOrder = 1; // transparent pass early: cockpit glass/reticle (order 10) always draw after clouds
 
     const clusterCount = 50;
     for (let i = 0; i < clusterCount; i++) {
@@ -634,10 +636,10 @@ export class SkyAtmosphere {
     hemiLight.groundColor.copy(t.hemiGround);
     hemiLight.intensity = t.hemiIntensity * (1 - overcast * 0.25) + flash * 0.9;
 
-    this.tmpStormFog.setHex(0x4a5568).lerp(this.tmpNightLerp.setHex(0x0d1420), t.nightFactor);
+    this.tmpStormFog.setHex(0x323b47).lerp(this.tmpNightLerp.setHex(0x111a2a), t.nightFactor); // closer to night horizon: no dark seam vs sky
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(t.fogColor).lerp(this.tmpStormFog, overcast * 0.78);
-      scene.fog.density = t.fogDensity * fogMul;
+      scene.fog.color.copy(t.fogColor).lerp(this.tmpStormFog, overcast * 0.88);
+      scene.fog.density = t.fogDensity * fogMul * (1 + overcast * t.nightFactor * 0.9); // night storm: terrain dissolves fully before its edge
     }
     // Keep the sky horizon locked to the (possibly storm-blended) fog color so
     // the horizon seam can never reappear in any weather/time combination.

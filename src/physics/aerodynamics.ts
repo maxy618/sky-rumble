@@ -382,12 +382,16 @@ export function stepFlightPhysics(
     damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
       ? 24
       : state.throttle > 1.01
-        ? 112
+        ? 138
         : state.throttle > 0.94
           ? 102
-          : 74 + state.throttle * 20;
-  const heatRate = targetTemp > state.engineTempC ? 0.045 : 0.065;
-  state.engineTempC = lerp(state.engineTempC, targetTemp, 1 - Math.exp(-heatRate * dt * 2.2));
+          : 74 + effectiveThrottle * 20;
+  // Direct °C/s approach toward target (frame-rate independent at any physics
+  // substep rate): WEP heats ~0.9°C/s so sustained boost cooks the engine in
+  // ~60-90 s, normal throttle settles warm, idle cools slowly.
+  const tempDelta = targetTemp - state.engineTempC;
+  const tempRate = tempDelta > 0 ? (state.throttle > 1.01 ? 1.4 : 0.35) : 0.9; // chop-throttle cooldown clears overheat in ~30-45s (playtest: 0.5 felt frozen)
+  state.engineTempC += clamp(tempDelta, -tempRate * dt, tempRate * dt);
 
   const damagedEngineHeat =
     (damage.parts.fuselage.hp < damage.parts.fuselage.maxHp * 0.6 ? 14 : 0) + damage.oilLeakRate * 28;
@@ -395,17 +399,23 @@ export function stepFlightPhysics(
     damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
       ? 26
       : 58 + (state.engineTempC - 68) * 0.82 + damagedEngineHeat;
-  const oilRate = (targetOil > state.oilTempC ? 0.025 : 0.035) * (damage.oilLeakRate > 0 ? 2.2 : 1.0);
+  const oilRate = (targetOil > state.oilTempC ? 0.14 : 0.18) * (damage.oilLeakRate > 0 ? 2.2 : 1.0); // oil tracks coolant within ~10-20s, both ways
   state.oilTempC = lerp(state.oilTempC, targetOil, 1 - Math.exp(-oilRate * dt * 2.0));
 
-  if ((state.engineTempC > 135 || state.oilTempC > 118) && !damage.engineDead && !damage.destroyed) {
+  // Overheat damage is progressive with excess temperature: hovering just
+  // past the limit cooks slowly (and chopping throttle saves the engine),
+  // only a deep excursion toward 150C kills quickly. Was a flat 2.2/s that
+  // executed the engine ~40s after the first 135C touch even at idle.
+  const overheatExcess = Math.max(0, state.engineTempC - 135, (state.oilTempC - 118) * 1.4);
+  if (overheatExcess > 0 && !damage.engineDead && !damage.destroyed) {
+    const overheatDmg = (0.25 + overheatExcess * overheatExcess * 0.06) * dt;
     events.push(
-      ...applyPartDamage(state.id, spec, damage, 'engine', 2.2 * dt, state.pos, state.quat, state.vel, 'overheat'),
+      ...applyPartDamage(state.id, spec, damage, 'engine', overheatDmg, state.pos, state.quat, state.vel, 'overheat'),
     );
   }
 
   const targetRpm =
-    damage.engineDead || state.fuelSec <= 0 ? 0.04 : Math.max(0.20, effectiveThrottle);
+    damage.engineDead || state.fuelSec <= 0 ? 0 : 0.08 + effectiveThrottle * 0.92;
   state.rpm = lerp(state.rpm, targetRpm, 1 - Math.exp(-4.5 * dt));
 
   const alt = Math.max(0, state.pos.y);
@@ -614,6 +624,25 @@ export function stepFlightPhysics(
     torqueBody.z += -state.angVel.z * dampScale * 0.35;
   }
 
+  // Instructor stabilization: with sticks centered the aircraft holds wings-
+  // level / level pitch gently (counters engine torque roll + hands-off drift
+  // into bank/climb). Fades out proportionally as the pilot deflects.
+  if (!state.isOnGround && !damage.destroyed) {
+    const rollFade = 1 - Math.abs(aileronCmd);
+    const pitchFade = 1 - Math.abs(elevatorCmd);
+    if (rollFade > 0.05 || pitchFade > 0.05) {
+      const upBody = qInvRotateVec(state.quat, v3(0, 1, 0));
+      const bank = Math.asin(clamp(upBody.x, -1, 1));
+      const pitchErr = Math.asin(clamp(upBody.z, -1, 1));
+      // Only stabilize near level flight: never fight loops/rolls/verticals.
+      // upBody.y is cos(total tilt): ~1 level, ~-1 inverted (asin measures read 0 there!).
+      const upFade = clamp((upBody.y - 0.55) / 0.45, 0, 1);
+      const levelFade = clamp(1 - (Math.abs(bank) + Math.abs(pitchErr)) / 0.6, 0, 1) * upFade;
+      torqueBody.z += (-bank * 2600 - state.angVel.z * 900) * rollFade * levelFade;
+      torqueBody.x += (-pitchErr * 700 - state.angVel.x * 150) * pitchFade * levelFade;
+    }
+  }
+
   // Stall detection (only airborne with meaningful forward flow)
   const effectiveStallDeg = lerp(spec.stallAngleDeg, spec.stallAngleDeg + 2.5, state.flapsPos);
   state.isStalling = !state.isOnGround && airspeed > 12 && Math.abs(state.aoaDeg) > effectiveStallDeg;
@@ -637,7 +666,7 @@ export function stepFlightPhysics(
   } else if (state.gLoad < -1.8) {
     state.gStamina = clamp(state.gStamina - (-1.8 - state.gLoad) * 0.13 * dt, 0, 1);
   } else if (state.gLoad <= 3.6 && state.gLoad >= -1.2) {
-    const stamRecRate = Math.abs(state.gLoad) < 2.2 ? 0.13 : 0.06;
+    const stamRecRate = Math.abs(state.gLoad) < 2.2 ? 0.09 : 0.04;
     state.gStamina = clamp(state.gStamina + stamRecRate * dt, 0, 1);
   }
 
@@ -650,7 +679,7 @@ export function stepFlightPhysics(
     const rate = (negThresh - state.gLoad) * 0.25;
     state.gBlackout = clamp(state.gBlackout - rate * dt, -1, 1);
   } else {
-    const recRate = state.gLocActive ? 0.8 : 0.62;
+    const recRate = state.gLocActive ? 0.8 : 0.34;
     if (Math.abs(state.gBlackout) <= recRate * dt) {
       state.gBlackout = 0;
     } else {
@@ -787,7 +816,11 @@ export function stepFlightPhysics(
             );
           }
         } else if (cp.partId === 'propeller') {
-          if (airspeed > 5 || sinkSpeed > 1.2) {
+          // Real prop strike only: hard sink rate or genuine forward speed.
+          // A gentle graze (brake hold, slight nose-down settle, taxi bumps)
+          // must never one-shot the prop (HP 75 vs 120 dmg) - playtest
+          // blocker: engine died within ~1s of every mobile brake hold.
+          if (sinkSpeed > 3.2 || airspeed > 22) {
             events.push(
               ...applyPartDamage(state.id, spec, damage, 'propeller', 120, state.pos, state.quat, state.vel, 'collision'),
             );
@@ -831,7 +864,7 @@ export function stepFlightPhysics(
       const vFwd = v3Dot(vTan, fwdTan);
       const vSide = v3Dot(vTan, rightTan);
 
-      const muFwd = damage.destroyed ? 0.72 : cp.isWheel ? 0.022 + rawBrake * 0.68 : tq.onRunway ? 0.95 : 1.45;
+      const muFwd = damage.destroyed ? 0.72 : cp.isWheel ? 0.022 + rawBrake * 1.08 : tq.onRunway ? 0.95 : 1.45; // full brake holds even at full throttle
       const muSide =
         !damage.destroyed && cp.isWheel && Math.abs(state.rudderDeflect) > 0.05
           ? 1.15
@@ -1070,9 +1103,13 @@ export function stepFlightPhysics(
           ...applyPartDamage(state.id, spec, damage, touchedNonWheelPart, 240, state.pos, state.quat, state.vel, 'collision'),
         );
       } else if (touchedNonWheelPart === 'propeller') {
-        events.push(
-          ...applyPartDamage(state.id, spec, damage, 'propeller', 120, state.pos, state.quat, state.vel, 'collision'),
-        );
+        // Post-integration projection touch: same strike rule as the contact
+        // loop above - only a hard arrival damages the prop.
+        if (-vn > 3.2 || airspeed > 22) {
+          events.push(
+            ...applyPartDamage(state.id, spec, damage, 'propeller', 120, state.pos, state.quat, state.vel, 'collision'),
+          );
+        }
       }
     }
 

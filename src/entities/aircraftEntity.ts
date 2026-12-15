@@ -864,7 +864,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       this.nodes.gear_r.rotation.z = this.gearRBaseRotZ - retractAngle;
     }
     if (this.cockpitInterior?.group.visible) {
-      this.cockpitInterior.update(this.flight, dt);
+      this.cockpitInterior.update(this.flight, dt, this.damage.engineDead);
     }
   }
 }

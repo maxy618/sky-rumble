@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createToyMaterial } from '../render/toonPbrMaterial';
-import { buildToyHouse, getRunwayAsphaltTex } from './architecture';
+import { buildToyHouse, getApronConcreteTex, getRunwayAsphaltTex } from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
 import { AIRFIELDS, AirfieldSpec } from './islandTerrain';
@@ -23,11 +23,14 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   rwyMat.polygonOffset = true;
   rwyMat.polygonOffsetFactor = -1;
   rwyMat.polygonOffsetUnits = -2;
-  const apronMat = createToyMaterial({ color: 0x4a525d, roughness: 0.92, rimStrength: 0.03 });
+  const apronTex = getApronConcreteTex();
+  apronTex.repeat.set(9, 30);
+  const apronMat = createToyMaterial({ color: 0xffffff, roughness: 0.92, rimStrength: 0.03, map: apronTex });
   apronMat.polygonOffset = true;
   apronMat.polygonOffsetFactor = -1;
   apronMat.polygonOffsetUnits = -2;
   const paintMat = createToyMaterial({ color: 0xe6e8eb, roughness: 0.92, metalness: 0.0, rimStrength: 0.04 });
+  // (yellow taxi paint reuses paintMat via a second InstancedMesh tint below)
   paintMat.polygonOffset = true;
   paintMat.polygonOffsetFactor = -3;
   paintMat.polygonOffsetUnits = -5;
@@ -66,7 +69,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   const towerMat = createToyMaterial({ color: 0xf4efe3, roughness: 0.55 });
   const tankMat = createToyMaterial({ color: 0xf4f2ec, roughness: 0.44 });
   const cradleMat = createToyMaterial({ color: 0x626b75, roughness: 0.8 });
-  const poleMat = createToyMaterial({ color: 0xe6eaef });
+  const poleMat = paintMat; // windsock pole shares the white paint material (budget)
   const crateMat = createToyMaterial({ color: 0x5f7444, roughness: 0.78 });
   const truckMat = createToyMaterial({ color: 0xf2a922 });
   const bunkerMat = createToyMaterial({ color: 0x7a8086, roughness: 0.86 });
@@ -81,10 +84,22 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   let mIdx = 0;
   const addMark = (mx: number, mz: number, mw: number, md: number) => {
     if (mIdx >= 360) return;
-    markDummy.position.set(mx, y + 0.17, mz);
+    markDummy.position.set(mx, y + 0.30, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     markMesh.setMatrixAt(mIdx++, markDummy.matrix);
+  };
+
+  const taxiMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), paintMat, 220);
+  { const yc = new THREE.Color(0xf7c948); for (let i = 0; i < 220; i++) taxiMesh.setColorAt(i, yc); }
+  taxiMesh.receiveShadow = true;
+  let tIdx = 0;
+  const addTaxiMark = (mx: number, mz: number, mw: number, md: number) => {
+    if (tIdx >= 220) return;
+    markDummy.position.set(mx, y + 0.42, mz);
+    markDummy.scale.set(mw, 1, md);
+    markDummy.updateMatrix();
+    taxiMesh.setMatrixAt(tIdx++, markDummy.matrix);
   };
 
   const edgeMesh = new THREE.InstancedMesh(lightGeo, edgeLightMat, 280);
@@ -110,19 +125,22 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     rwy.receiveShadow = true;
     rawGroup.add(rwy);
 
-    const apron = new THREE.Mesh(new THREE.BoxGeometry(162, 0.22, 560), apronMat);
-    apron.position.set(L(119), y - 0.05, centerZ);
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(176, 0.22, 560), apronMat);
+    apron.position.set(L(116), y - 0.05, centerZ);
     apron.receiveShadow = true;
     rawGroup.add(apron);
 
     const taxiway = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, len - 110), apronMat);
-    taxiway.position.set(L(54), y - 0.05, centerZ);
+    taxiway.position.set(L(54), y + 0.14, centerZ);
     taxiway.receiveShadow = true;
     rawGroup.add(taxiway);
 
     for (const cz of [minZ + 90, centerZ, maxZ - 90]) {
-      const conn = new THREE.Mesh(new THREE.BoxGeometry(44, 0.22, 18), apronMat);
-      conn.position.set(L(34), y - 0.03, cz);
+      // Connector spans only the gap between runway edge (local 28) and
+      // taxiway edge (local 46): overlapping the runway/taxiway boxes put
+      // near-coplanar top faces over them (z-fighting flicker).
+      const conn = new THREE.Mesh(new THREE.BoxGeometry(18, 0.22, 18), apronMat);
+      conn.position.set(L(37), y + 0.14, cz);
       conn.receiveShadow = true;
       rawGroup.add(conn);
     }
@@ -135,6 +153,20 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     }
     for (const tz of [minZ + 22, maxZ - 22]) {
       for (let x = -22; x <= 22; x += 6.2) addMark(cx + x, tz, 3.0, 26);
+    }
+
+    // Apron/taxi paint: yellow centerline + parking stand boxes (the bare
+    // concrete slab read as an empty grey void from the cockpit)
+    for (let z = minZ + 60; z <= maxZ - 60; z += 26) addTaxiMark(L(54), z, 0.7, 13);
+    for (let z = centerZ - 270; z <= centerZ + 270; z += 26) addTaxiMark(L(112), z, 0.7, 13);
+    for (let i = 0; i < 4; i++) {
+      const hz = centerZ - 165 + i * 108;
+      const sx = L(150);
+      addTaxiMark(sx, hz - 15, 26, 0.8); // stand box edges
+      addTaxiMark(sx, hz + 15, 26, 0.8);
+      addTaxiMark(L(137), hz, 0.8, 30);
+      addTaxiMark(L(163), hz, 0.8, 30);
+      addTaxiMark(sx, hz, 0.7, 12); // nose-in lead line stub
     }
 
     // Edge Lights & Threshold Strobes
@@ -370,7 +402,9 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   markMesh.instanceMatrix.needsUpdate = true;
   edgeMesh.count = lIdx;
   edgeMesh.instanceMatrix.needsUpdate = true;
-  rawGroup.add(markMesh, edgeMesh);
+  taxiMesh.count = tIdx;
+  taxiMesh.instanceMatrix.needsUpdate = true;
+  rawGroup.add(markMesh, edgeMesh, taxiMesh);
 
   // Merge all static airfield meshes into <15 draw calls for 144+ FPS!
   const batchedGroup = mergeStaticGroup(rawGroup, 'airfields_batched');

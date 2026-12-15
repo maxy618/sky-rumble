@@ -30,7 +30,7 @@ import { resolveBuildingCollisions } from './physics/buildingCollision';
 import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/damage';
 import { DebrisSystem } from './physics/debris';
 import { WarThunderInstructor } from './physics/instructor';
-import { clamp, lerp, qRotateVec, v3Add, v3DistSq, v3Len, v3Sub } from './physics/math';
+import { clamp, lerp, qInvRotateVec, qRotateVec, v3, v3Add, v3DistSq, v3Len, v3Sub } from './physics/math';
 import { CAMERA_LABELS_RU, CameraMode, CameraRig } from './render/cameraRig';
 import { SceneManager } from './render/sceneManager';
 import { SkyAtmosphere } from './render/skyAtmosphere';
@@ -143,6 +143,9 @@ async function bootstrap(): Promise<void> {
   let bellyScrapeSfxTimer = 0;
   let runwayRepairTimer = 0;
   let respawnDelayTimer = 0;
+/** Post-spawn collision grace for the player (seconds): no collision damage
+ *  in the first moments after (re)spawn so takeoffs never ram each other. */
+let playerSpawnGraceSec = 0;
   let bailHoldSec = 0;
   let deathCounted = false;
   let crashExploded = false;
@@ -281,6 +284,7 @@ async function bootstrap(): Promise<void> {
     cameraRig.resetToFlight(player.flight);
     player.setCockpitView(mode !== 'title' && cameraRig.mode === 'hood');
     respawnDelayTimer = 0;
+    playerSpawnGraceSec = 8;
   };
 
   hud = new HudView(hudRoot, {
@@ -480,7 +484,17 @@ async function bootstrap(): Promise<void> {
     startFlight: () => {
       (document.getElementById('btn-fly') as HTMLButtonElement | null)?.click();
     },
-    setTimeOfDay: (t: TimeOfDay) => {
+    setTimeOfDay: (t: TimeOfDay | number) => {
+      // Numeric arg = explicit hour (diagnostic convenience): route through
+      // setHour so sky.hour can never become undefined via a preset lookup.
+      if (typeof t === 'number') {
+        settings.customHour = t;
+        settings.timeOfDay = 'cycle';
+        saveSettings(settings);
+        sky.setHour(t, sceneMgr.sunLight, sceneMgr.hemiLight, sceneMgr.scene, weather.state);
+        menus.syncSettings(settings);
+        return;
+      }
       settings.timeOfDay = t;
       applySettings(settings);
       menus.syncSettings(settings);
@@ -511,6 +525,19 @@ async function bootstrap(): Promise<void> {
       player.setCockpitView(mode !== 'title' && cameraRig.mode === 'hood');
     },
     getCameraDebug: () => cameraRig.getDebugState(),
+    getSkyDebug: () => ({
+      hour: sky.hour,
+      mode: sky.currentMode,
+      night: sky.currentTheme.nightFactor,
+      sunI: sky.currentTheme.sunIntensity,
+      hemiI: sky.currentTheme.hemiIntensity,
+      sunDir: sky.currentTheme.sunDir ? { x: sky.currentTheme.sunDir.x, y: sky.currentTheme.sunDir.y, z: sky.currentTheme.sunDir.z } : null,
+      horizon: sky.currentTheme.horizonColor ? '#' + sky.currentTheme.horizonColor.getHexString() : null,
+      cloudImmersion: sky.cloudImmersion,
+      exposure: sceneMgr.renderer.toneMappingExposure,
+      themeType: typeof sky.currentTheme,
+      themeKeys: Object.keys(sky.currentTheme),
+    }),
     setOverviewCamera: (x: number | null, y = 680, z = 0, noFog = false) => {
       overviewCam = x === null ? null : { x, y, z, noFog };
       if (!overviewCam) {
@@ -575,6 +602,8 @@ async function bootstrap(): Promise<void> {
       gearLDetached: player.damage.parts.gear_l.detached,
       gearRDetached: player.damage.parts.gear_r.detached,
       gLoad: Number(player.flight.gLoad.toFixed(2)),
+      bankDeg: Number(((Math.asin(clamp(qInvRotateVec(player.flight.quat, v3(0, 1, 0)).x, -1, 1)) * 180) / Math.PI).toFixed(1)),
+      pitchDeg: Number(((-Math.asin(clamp(qInvRotateVec(player.flight.quat, v3(0, 1, 0)).z, -1, 1)) * 180) / Math.PI).toFixed(1)), // + = nose up (up-vector tilts toward tail when nose rises)
       gBlackout: Number(player.flight.gBlackout.toFixed(3)),
       gLocActive: player.flight.gLocActive,
       bellyScraping: player.flight.bellyScraping,
@@ -589,6 +618,10 @@ async function bootstrap(): Promise<void> {
       engineTempC: Math.round(player.flight.engineTempC),
       oilTempC: Math.round(player.flight.oilTempC),
       fuelSec: Math.round(player.flight.fuelSec),
+      fuelSecRaw: Number(player.flight.fuelSec.toFixed(2)),
+      engineTempRaw: Number(player.flight.engineTempC.toFixed(2)),
+      wepTemp: Number(player.flight.wepTemp.toFixed(3)),
+      elapsed: Number(elapsedTime.toFixed(2)),
       magAmmo: getActiveMagAmmo(player.guns, player.damage),
       reserveAmmo: getReserveAmmo(player.guns, player.damage),
       reloadSec: Number(getReloadRemaining(player.guns).toFixed(2)),
@@ -611,6 +644,14 @@ async function bootstrap(): Promise<void> {
       drawCalls: sceneMgr.lastDrawCalls,
       triangles: sceneMgr.lastTriangles,
       hour: Number(sky.hour.toFixed(2)),
+      skyTheme: {
+        night: sky.currentTheme.nightFactor,
+        sunI: sky.currentTheme.sunIntensity,
+        hemiI: sky.currentTheme.hemiIntensity,
+        sunDir: { x: sky.currentTheme.sunDir?.x, y: sky.currentTheme.sunDir?.y, z: sky.currentTheme.sunDir?.z },
+        horizon: sky.currentTheme.horizonColor ? '#' + sky.currentTheme.horizonColor.getHexString() : null,
+        exposure: sceneMgr.renderer.toneMappingExposure,
+      },
       weather: weather.state.effective,
       rainIntensity: weather.state.rainIntensity,
       audioLoaded: sound.getLoadedCount(),
@@ -636,13 +677,25 @@ async function bootstrap(): Promise<void> {
 
     const actions = input.sample(frameDt, mode === 'flight' && player.flight.isOnGround);
 
+    // PAUSED: freeze the whole simulation (player physics, AI fleet,
+    // ballistics, weather clock). Only render the frozen frame. Opening
+    // Settings mid-flight must never let the aircraft dive behind the menu
+    // (playtest blocker: plane crashed while paused in Settings).
+    if (mode === 'paused') {
+      if (actions.pausePressed) {
+        menus.closeSettings();
+        mode = 'flight';
+        input.setFlightActive(true);
+      }
+      sceneMgr.render(water);
+      return;
+    }
+
     if (mode === 'flight' && actions.pausePressed) {
       mode = 'paused';
       input.setFlightActive(false);
       menus.setClockHour(sky.hour);
       menus.openSettings(true);
-    } else if (mode === 'paused' && actions.pausePressed) {
-      menus.closeSettings();
     }
 
     if (mode === 'title') {
@@ -734,6 +787,8 @@ async function bootstrap(): Promise<void> {
       }
 
       if (!actions.freeLook && !actions.altCursorMode) {
+        // Soft aim-radius limit only in cockpit view; chase/tight stay free.
+        instructor.softLimitEnabled = cameraRig.mode === 'hood';
         // Unlimited 360° War Thunder delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP)
         instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
       }
@@ -804,7 +859,8 @@ async function bootstrap(): Promise<void> {
 
 
         // Aircraft-to-Aircraft Collisions (player vs parked target planes & flying AI planes)
-        if (!player.damage.destroyed) {
+        if (playerSpawnGraceSec > 0) playerSpawnGraceSec = Math.max(0, playerSpawnGraceSec - frameDt);
+        if (!player.damage.destroyed && playerSpawnGraceSec <= 0) {
           for (const other of allTargets) {
             if (other.id === 'player' || other.damage.destroyed) continue;
             if (v3DistSq(player.flight.pos, other.flight.pos) > 100) continue;
@@ -871,7 +927,7 @@ async function bootstrap(): Promise<void> {
         for (const se of shotEvents) {
           sound.playWeaponShot(se.weapon, se.pan, true);
           player.triggerMuzzleFlash(se.gunIndex);
-          cameraRig.addShake(0.025);
+          cameraRig.addShake(0.012); // per-shot kick: weak but felt (user asked it back, ~x2.5 of the x5-nerfed value)
           if (Math.random() < 0.42) {
             const side = se.gunIndex % 2 === 0 ? -0.35 : 0.35;
             const mPos = v3Add(player.flight.pos, qRotateVec(player.flight.quat, { x: side, y: 0.14, z: -2.0 }));
@@ -1018,6 +1074,7 @@ async function bootstrap(): Promise<void> {
         }
         if (
           !crashExploded &&
+          !ejection.active &&
           (player.flight.isOnGround || player.flight.pos.y <= queryGroundHeight(player.flight.pos.x, player.flight.pos.z) + 2.2)
         ) {
           crashExploded = true;
@@ -1107,12 +1164,7 @@ async function bootstrap(): Promise<void> {
       }
 
       if (ejection.active) {
-        ejection.updateCamera(
-          sceneMgr.camera,
-          cameraRig.mode === 'hood',
-          player.flight.pos,
-          frameDt,
-        );
+        ejection.updateCamera(sceneMgr.camera, frameDt);
       } else {
         cameraRig.updateFlight(
           sceneMgr.camera,
@@ -1172,6 +1224,8 @@ async function bootstrap(): Promise<void> {
       sky.currentTheme,
       weather.state.overcast,
       weather.state.rainIntensity,
+      sceneMgr.scene.fog instanceof THREE.FogExp2 ? sceneMgr.scene.fog.color : undefined,
+      sceneMgr.scene.fog instanceof THREE.FogExp2 ? sceneMgr.scene.fog.density : undefined,
     );
     if (cloudMistEl) {
       const imm = overviewCam ? 0 : sky.cloudImmersion;

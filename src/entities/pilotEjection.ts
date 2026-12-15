@@ -6,8 +6,8 @@ export type EjectionPhase = 'idle' | 'leap' | 'chute' | 'landed';
 
 /**
  * War Thunder-style pilot ejection & animated parachute descent system.
- * Supports both 1st-person pilot view (watching empty plane tumble below + canopy overhead)
- * and 3rd-person trailing camera view, before smoothly returning to Allied runway.
+ * Always uses a 3rd-person trailing camera on the pilot (whatever camera mode
+ * was active before bailing out), before smoothly returning to Allied runway.
  */
 export class PilotEjectionSystem {
   public readonly group = new THREE.Group();
@@ -24,7 +24,6 @@ export class PilotEjectionSystem {
   private readonly vel = new THREE.Vector3();
   private readonly camPos = new THREE.Vector3();
   private readonly camLook = new THREE.Vector3();
-  private readonly tmpDir = new THREE.Vector3();
   private readonly tmpTargetPos = new THREE.Vector3();
   private readonly tmpTargetLook = new THREE.Vector3();
   private finished = false;
@@ -61,11 +60,25 @@ export class PilotEjectionSystem {
     const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.08, 10), scarfMat);
     scarf.position.y = 0.32;
 
-    this.pilotGroup.add(torso, legL, legR, armL, armR, head, helmet, goggles, scarf);
+    // Parachute pack worn on the back (visible from the first frame, not
+    // just after canopy deploy): canvas rucksack + straps over shoulders.
+    const packMat = getSharedToyMaterial({ color: 0x8a7f5c, roughness: 0.85 });
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.16), packMat);
+    pack.position.set(0, 0.02, 0.22); // behind torso (+Z is the pilot's back)
+    pack.castShadow = true;
+    const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.14, 0.18), packMat);
+    packFlap.position.set(0, 0.3, 0.22);
+    const strapMat = getSharedToyMaterial({ color: 0x5c5340, roughness: 0.85 });
+    const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.03), strapMat);
+    strapL.position.set(-0.14, 0.08, -0.155);
+    strapL.rotation.x = 0.12;
+    const strapR = strapL.clone();
+    strapR.position.x = 0.14;
+    this.pilotGroup.add(torso, legL, legR, armL, armR, head, helmet, goggles, scarf, pack, packFlap, strapL, strapR);
     this.group.add(this.pilotGroup);
 
     // Parachute canopy + shroud risers anchored cleanly at shoulders
-    this.chuteGroup.position.set(0, 0.28, 0);
+    this.chuteGroup.position.set(0, 0.3, 0.1); // risers converge at the shoulders/backpack top
     this.chuteGroup.scale.setScalar(0.01);
     this.chuteGroup.visible = false;
 
@@ -189,7 +202,7 @@ export class PilotEjectionSystem {
       const horizDecay = Math.max(0, 1 - 2.4 * dt);
       this.vel.x *= horizDecay;
       this.vel.z *= horizDecay;
-      const targetSink = -clamp(agl / 2.0, 14, 130);
+      const targetSink = -clamp(agl / 2.4, 12, 55);
       this.vel.y = lerp(this.vel.y, targetSink, clamp(dt * 4.5, 0, 1));
       this.pos.addScaledVector(this.vel, dt);
 
@@ -223,52 +236,30 @@ export class PilotEjectionSystem {
     this.group.position.copy(this.pos);
   }
 
-  public updateCamera(
-    camera: THREE.PerspectiveCamera,
-    isFirstPerson: boolean,
-    planePos: Vec3,
-    dt: number,
-  ): void {
+  public updateCamera(camera: THREE.PerspectiveCamera, dt: number): void {
     if (!this.active) return;
 
-    // Pilot is visible only in 3rd-person chute view; hidden in 1st-person eye view
-    this.pilotGroup.visible = !isFirstPerson;
+    // Ejection always shows the pilot from outside, whatever camera mode was active.
+    this.pilotGroup.visible = true;
 
-    if (isFirstPerson) {
-      this.tmpTargetPos.set(this.pos.x, this.pos.y + 0.56, this.pos.z);
-      // Watch tumbling empty aircraft below during early leap, then horizon with parachute sway
-      this.tmpTargetLook.set(planePos.x, planePos.y, planePos.z);
-      const planeBias = clamp(1 - this.totalTimer * 0.45, 0.0, 0.55);
-      this.tmpDir
-        .set(
-          Math.sin(this.group.rotation.y) * -28,
-          this.pos.y - 9,
-          Math.cos(this.group.rotation.y) * -28,
-        )
-        .add(this.pos);
-      this.tmpTargetLook.lerp(this.tmpDir, 1 - planeBias);
-      camera.position.lerp(this.tmpTargetPos, clamp(dt * 12, 0, 1));
-      this.camLook.lerp(this.tmpTargetLook, clamp(dt * 6, 0, 1));
-      camera.up.set(Math.sin(this.swayTime * 1.6) * 0.06, 1, 0).normalize();
-      camera.lookAt(this.camLook);
-      camera.fov = lerp(camera.fov, 76, clamp(dt * 6, 0, 1));
-      camera.updateProjectionMatrix();
-    } else {
-      const yaw = this.group.rotation.y;
-      const dist = 11.5;
-      this.tmpTargetPos.set(
-        this.pos.x + Math.sin(yaw) * dist,
-        this.pos.y + 3.4,
-        this.pos.z + Math.cos(yaw) * dist,
-      );
-      this.tmpTargetLook.set(this.pos.x, this.pos.y + 2.4, this.pos.z);
-      this.camPos.lerp(this.tmpTargetPos, clamp(dt * 5.5, 0, 1));
-      this.camLook.lerp(this.tmpTargetLook, clamp(dt * 7, 0, 1));
-      camera.position.copy(this.camPos);
-      camera.up.set(0, 1, 0);
-      camera.lookAt(this.camLook);
-      camera.fov = lerp(camera.fov, 60, clamp(dt * 6, 0, 1));
-      camera.updateProjectionMatrix();
-    }
+    const yaw = this.group.rotation.y;
+    const dist = 13;
+    // Velocity feed-forward: without it the lerp lags a fast-falling pilot by
+    // sinkSpeed/rate metres (≈13 m at 130 m/s), leaving him at the frame bottom.
+    this.tmpTargetPos.set(
+      this.pos.x + this.vel.x * 0.22 + Math.sin(yaw) * dist,
+      this.pos.y + this.vel.y * 0.22 + 1.6,
+      this.pos.z + this.vel.z * 0.22 + Math.cos(yaw) * dist,
+    );
+    // Frame between pilot body and canopy: low while tumbling, higher under canopy.
+    const lookY = this.phase === 'leap' ? 0.3 : this.phase === 'landed' ? 0.8 : 1.4;
+    this.tmpTargetLook.set(this.pos.x + this.vel.x * 0.14, this.pos.y + this.vel.y * 0.14 + lookY, this.pos.z + this.vel.z * 0.14);
+    this.camPos.lerp(this.tmpTargetPos, clamp(dt * 14, 0, 1));
+    this.camLook.lerp(this.tmpTargetLook, clamp(dt * 12, 0, 1));
+    camera.position.copy(this.camPos);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(this.camLook);
+    camera.fov = lerp(camera.fov, 60, clamp(dt * 6, 0, 1));
+    camera.updateProjectionMatrix();
   }
 }

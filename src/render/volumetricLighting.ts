@@ -46,12 +46,12 @@ const SHAFT_FRAGMENT_SHADER = `
   void main() {
     vec3 n = normalize(vNormalView);
     vec3 v = normalize(vViewPos);
-    float fresnel = pow(max(1e-4, abs(dot(n, v))), 1.9);
+    float fresnel = pow(max(1e-4, abs(dot(n, v))), 3.4); // soft core only: pow1.9 made giant pillars
     float vFade = smoothstep(0.0, uBottomFade, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
     float dist = length(vViewPos);
     float nearFade = smoothstep(uNearFadeStart, uNearFadeEnd, dist);
     float farFade = smoothstep(uFarFadeStart, uFarFadeEnd, dist);
-    float striation = 0.68 + 0.32 * sin(vUv.x * 18.849 + vUv.y * 5.0 - uTime * 0.35) * cos(vUv.x * 12.566 - vUv.y * 3.0);
+    float striation = 0.92 + 0.08 * sin(vUv.x * 18.849 + vUv.y * 5.0 - uTime * 0.35) * cos(vUv.x * 12.566 - vUv.y * 3.0);
     float mie = 1.0 + uMieBoost * pow(max(1e-4, dot(normalize(vWorldPos - cameraPosition), normalize(uSunDir))), 3.0);
     float alpha = fresnel * vFade * nearFade * farFade * striation * mie * uOpacity;
     if (alpha < 0.002) discard;
@@ -215,8 +215,8 @@ export class VolumetricLightingSystem {
       });
     }
 
-    const searchGeo = new THREE.CylinderGeometry(52, 4.5, 920, 10, 1, true);
-    searchGeo.translate(0, 460, 0); // Pivot at ground projector
+    const searchGeo = new THREE.CylinderGeometry(30, 3.0, 640, 10, 1, true);
+    searchGeo.translate(0, 320, 0); // Pivot at ground projector
     this.searchlightsMat = makeShaftMaterial(0xd6ecff, 12, 60, 4800, 1800, 0.08);
     this.searchlightsInst = new THREE.InstancedMesh(
       searchGeo,
@@ -298,13 +298,20 @@ export class VolumetricLightingSystem {
     this.elapsed += dt;
     const weatherFade = 1 - clamp(overcast * 0.88, 0, 0.94);
 
-    // 1. Sun / Moon RTX-style Crepuscular Rays snapped to 420 m grid cells around camera XZ
+    // 1. Sun / Moon god-ray shafts snapped to 420 m grid cells around camera XZ
+    // Kept VERY subtle: low opacity only. Tall bright cylinders with strong
+    // striation read as hard vertical streaks across the whole sky
+    // (playtester blocker) — near-flat striation + low opacity fixes it.
     const shaftCount = this.quality === 'high' ? 48 : this.quality === 'medium' ? 24 : 0;
     const isDaySun = theme.sunDir.y > -0.06;
     const activeCelestial = isDaySun ? theme.sunDir : theme.moonDir;
     const baseStrength = isDaySun ? theme.godRayStrength : Math.max(theme.godRayStrength, theme.nightFactor * 0.30);
     const highSunAtten = isDaySun ? 1.0 - clamp((activeCelestial.y - 0.35) / 0.55, 0, 0.58) : 1.0;
-        const shaftOpacity = clamp(baseStrength * highSunAtten * weatherFade * (isDaySun ? 0.22 : 0.075), 0, 0.30);
+    // Day shafts disabled: tall additive cylinders read as hard vertical
+    // streaks across the whole sky at dawn/sunset (playtester blocker,
+    // confirmed by A/B screenshots). Sun glow sprite + disc + bloom carry
+    // the sun; shafts remain only as faint moonlight at night.
+    const shaftOpacity = clamp(baseStrength * highSunAtten * weatherFade * (isDaySun ? 0.0 : 0.075), 0, 0.10);
 
     this.shaftsInst.visible = shaftCount > 0 && shaftOpacity > 0.004 && activeCelestial.y > -0.05;
     if (this.shaftsInst.visible) {
@@ -356,13 +363,15 @@ export class VolumetricLightingSystem {
       this.shaftsInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Night Searchlights
+    // 2. Night Searchlights — true night only. At dawn/dusk (nightFactor
+    // 0.35-0.40) sweeping beams read as stray vertical streaks in a bright
+    // sky (playtester blocker), so they arm only once it is properly dark.
     const night = theme.nightFactor;
-    const searchVis = this.quality !== 'low' && night > 0.15;
+    const searchVis = this.quality !== 'low' && night > 0.55;
     this.searchlightsInst.visible = searchVis;
     if (searchVis) {
       this.searchlightsMat.uniforms.uTime.value = this.elapsed;
-      this.searchlightsMat.uniforms.uOpacity.value = clamp((night - 0.15) * 0.34 * weatherFade, 0, 0.29);
+      this.searchlightsMat.uniforms.uOpacity.value = clamp((night - 0.55) * 0.5 * weatherFade, 0, 0.15);
       for (let i = 0; i < this.searchlightAnchors.length; i++) {
         const a = this.searchlightAnchors[i];
         const yaw = this.elapsed * a.speed + a.phase;

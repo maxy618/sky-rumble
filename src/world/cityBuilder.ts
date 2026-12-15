@@ -191,7 +191,12 @@ export function buildOrganicCities(
     rimStrength: 0.05,
     map: getUrbanPlazaTex(),
   });
-  plazaTexMat.polygonOffset = false;
+  // Polygon offset ON: every plaza pad/disc/slab sits a few cm above the
+  // flattened terrain bench; without it the depth buffer z-fights the
+  // terrain at grazing angles (visible flicker across the whole city).
+  plazaTexMat.polygonOffset = true;
+  plazaTexMat.polygonOffsetFactor = -2;
+  plazaTexMat.polygonOffsetUnits = -3;
 
   // (Road ribbons are rendered by roadNetwork from the road graph.)
 
@@ -414,12 +419,14 @@ export function buildOrganicCities(
     stad.add(turf);
 
     // Crisp pitch markings
+    // Pitch markings float 0.35 m above the turf top (0.95): at grazing
+    // angles a <0.1 m gap z-fights and the chalk flickers.
     const centerRing = new THREE.Mesh(new THREE.RingGeometry(8.5, 9.4, 24), chalkMat);
     centerRing.rotation.x = -Math.PI / 2;
-    centerRing.position.y = 1.02;
+    centerRing.position.y = 1.30;
     stad.add(centerRing);
     const halfLine = new THREE.Mesh(new THREE.BoxGeometry(70, 0.1, 1.0), chalkMat);
-    halfLine.position.y = 1.0;
+    halfLine.position.y = 1.32;
     stad.add(halfLine);
 
     // Four tiered grandstands
@@ -1090,11 +1097,58 @@ export function buildOrganicCities(
       });
     };
 
-    // Continuous urban plaza slab (strictly below road ribbons!) & northern seawall boardwalk so ZERO grass pokes between skyscrapers!
+    // Continuous urban plaza slab (strictly below road ribbons!) & northern seawall boardwalk.
+    // Layout (user request): sidewalks run ALONG the avenues, and the blocks
+    // between avenues are large lawns with the towers standing on them — not
+    // thin grass strips across bare cobble.
+    // Stack heights (top faces): slab 0.10 < lawns 0.14 < sidewalks 0.16.
+    // The slab must stay BELOW the lawns/walks or it buries them; its own
+    // top sits 0.10 above the flattened bench (terrain triangles there are
+    // flat) and polygonOffset separates it from the terrain mesh.
     const downtownSlab = new THREE.Mesh(new THREE.BoxGeometry(1040, 0.4, 1060), plazaTexMat);
-    downtownSlab.position.set(dtCx, dtY - 0.16, dtCz);
+    downtownSlab.position.set(dtCx, dtY - 0.10, dtCz);
     downtownSlab.receiveShadow = true;
     rawGroup.add(downtownSlab);
+    {
+      const lawnMat = createToyMaterial({ color: 0x4da653, roughness: 0.9 });
+      const walkMat = createToyMaterial({ color: 0xd8d2c4, roughness: 0.85 });
+      // Avenue centerlines (see section header): x=-460/-160/140/420, z=-580/-340/-110/160
+      const aveX = [-460, -160, 140, 420];
+      const aveZ = [-580, -340, -110, 160];
+      // Sidewalks: light strips flanking every avenue (roads sit on the centerline)
+      const walkGeoNS = new THREE.BoxGeometry(4.5, 0.12, 1060);
+      const walkGeoEW = new THREE.BoxGeometry(1040, 0.12, 4.5);
+      for (const ax of aveX) {
+        for (const s of [-1, 1]) {
+          const w = new THREE.Mesh(walkGeoNS, walkMat);
+          w.position.set(ax + s * 8.5, dtY + 0.1, dtCz);
+          w.receiveShadow = true;
+          rawGroup.add(w);
+        }
+      }
+      for (const az of aveZ) {
+        for (const s of [-1, 1]) {
+          const w = new THREE.Mesh(walkGeoEW, walkMat);
+          w.position.set(dtCx, dtY + 0.1, az + s * 8.5);
+          w.receiveShadow = true;
+          rawGroup.add(w);
+        }
+      }
+      // Lawns: big green blocks filling the quarters between avenues; towers
+      // stand on podium skirts above them.
+      const lawnSpansX: Array<[number, number]> = [[-560, -472], [-448, -172], [-148, 128], [152, 408], [432, 480]];
+      const lawnSpansZ: Array<[number, number]> = [[-740, -592], [-568, -352], [-328, -122], [-98, 148], [172, 360]];
+      for (const [x0, x1] of lawnSpansX) {
+        for (const [z0, z1] of lawnSpansZ) {
+          const w = x1 - x0;
+          const d = z1 - z0;
+          const lawn = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), lawnMat);
+          lawn.position.set((x0 + x1) / 2, dtY + 0.09, (z0 + z1) / 2);
+          lawn.receiveShadow = true;
+          rawGroup.add(lawn);
+        }
+      }
+    }
     const seawall = new THREE.Mesh(new THREE.BoxGeometry(1040, 3.6, 26), stoneMat);
     seawall.position.set(dtCx, dtY - 1.2, -755);
     seawall.receiveShadow = true;

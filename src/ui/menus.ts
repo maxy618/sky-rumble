@@ -11,7 +11,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.5.3';
+export const APP_VERSION = 'v0.5.4';
 
 function formatHourLabel(hour: number): string {
   const hNorm = ((hour % 24) + 24) % 24;
@@ -64,7 +64,9 @@ export class MenusView {
   private callbacks: MenuCallbacks;
   private isPausedMode = false;
   private listeningKey: keyof Keybinds | null = null;
-  private installDismissed = false;
+  private installDismissed = (() => {
+    try { return localStorage.getItem('sr-install-dismissed') === '1'; } catch { return false; }
+  })();
   private hasNativeInstallPrompt = false;
   private hasPendingUpdate = false;
 
@@ -225,7 +227,7 @@ export class MenusView {
                 <button class="text-link" id="btn-reset-keys">Reset</button>
               </div>
               <div class="keybinds-grid" id="keybinds-grid"></div>
-              <div class="keybinds-hint">Throttle: Mouse Wheel (~10% to WEP) · Fire: LMB · Zoom: RMB · Free-Look: C · Cursor: Hold Alt</div>
+              <div class="keybinds-hint">Throttle: Mouse Wheel (~10% to WEP) · Fire: LMB / Space · Zoom: RMB · Free-Look: C · Cursor: Hold Alt</div>
             </div>
           </div>
 
@@ -344,6 +346,7 @@ export class MenusView {
     });
     this.root.querySelector('#btn-install-dismiss')!.addEventListener('click', () => {
       this.installDismissed = true;
+      try { localStorage.setItem('sr-install-dismissed', '1'); } catch { /* private mode */ }
       this.refreshInstallCardVisibility();
     });
 

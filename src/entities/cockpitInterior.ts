@@ -30,7 +30,7 @@ export interface CockpitInteriorRig {
 
 
 
-  update: (flight: FlightState, dt?: number) => void;
+  update: (flight: FlightState, dt?: number, engineDead?: boolean) => void;
 
 
 
@@ -1140,7 +1140,8 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-  // Left→right: WEP (red), GEAR (green), FLAPS (red combat / yellow landing).
+  // Vertical column on the right edge of the panel — clear of the stick swing.
+  // Top→bottom: WEP (red), GEAR (green), FLAPS (red combat / yellow landing).
 
 
 
@@ -1148,7 +1149,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-  const makeLamp = (x: number): THREE.MeshBasicMaterial => {
+  const makeLamp = (x: number, y: number): THREE.MeshBasicMaterial => {
 
 
 
@@ -1160,7 +1161,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-    lamp.position.set(x, -0.082, 0.028);
+    lamp.position.set(x, y, 0.028);
 
 
 
@@ -1172,7 +1173,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-    rim.position.set(x, -0.082, 0.027);
+    rim.position.set(x, y, 0.027);
 
 
 
@@ -1188,15 +1189,15 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-  const wepLampMat = makeLamp(-0.045);
+  const wepLampMat = makeLamp(0.24, 0.045);
 
 
 
-  const gearLampMat = makeLamp(0);
+  const gearLampMat = makeLamp(0.24, 0);
 
 
 
-  const flapLampMat = makeLamp(0.045);
+  const flapLampMat = makeLamp(0.24, -0.045);
 
 
 
@@ -1575,6 +1576,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
   combiner.position.set(0, 1.014, -0.29);
+  combiner.renderOrder = 10;
 
 
 
@@ -1642,6 +1644,8 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
+  reticleRing.renderOrder = 10;
+  reticleDot.renderOrder = 10;
   group.add(reticleRing, reticleDot);
 
 
@@ -1695,6 +1699,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
     tk.position.set(ox, 1.014 + oy, -0.287);
+    tk.renderOrder = 10;
 
 
 
@@ -1754,7 +1759,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-    update: (flight: FlightState, dt = 1 / 60) => {
+    update: (flight: FlightState, dt = 1 / 60, engineDead = false) => {
 
 
 
@@ -1922,23 +1927,38 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
 
 
-      wepLampMat.color.setHex(flight.throttle > 1.01 ? 0xff3b2d : 0x33120e);
+      const engTemp = flight.engineTempC;
+      // Engine state lamp (user spec): WEP on = green; overheating = blinking
+      // YELLOW at the gear-transit rate; engine dead for any reason (killed,
+      // propeller gone, fuel exhausted) = solid red.
+      const engineDeadLamp = engineDead || flight.fuelSec <= 0;
+      wepLampMat.color.setHex(
+        engineDeadLamp
+          ? 0xff3b2d
+          : engTemp >= 118
+            ? Math.sin(performance.now() * 0.03) > 0
+              ? 0xffc93d
+              : 0x2a1e05
+            : flight.throttle > 1.01
+              ? 0x3dff7a
+              : 0x0e2a18,
+      );
 
 
 
       gearLampMat.color.setHex(
         flight.gearDown && flight.gearPos > 0.9
-          ? 0x3dff7a
+          ? 0x3dff7a // fully down and locked = green
           : flight.gearPos > 0.08 && flight.gearPos < 0.98
             ? Math.sin(performance.now() * 0.012) > 0
-              ? 0xffc93d
+              ? 0xffc93d // in transit (extending or retracting) = blinking amber
               : 0x2a1e05
-            : 0x0e2a18,
+            : 0x0e2a18, // fully up = off
       );
 
 
 
-      flapLampMat.color.setHex(flight.flapsStage === 2 ? 0xffc93d : flight.flapsStage === 1 ? 0xff3b2d : 0x14181c);
+      flapLampMat.color.setHex(flight.flapsStage === 2 ? 0x4cc3ff : flight.flapsStage === 1 ? 0x3dff7a : 0x14181c); // combat = green, landing = blue (user spec)
 
 
 

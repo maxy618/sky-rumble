@@ -119,6 +119,35 @@ export function getRunwayAsphaltTex(): THREE.CanvasTexture {
   });
 }
 
+export function getApronConcreteTex(): THREE.CanvasTexture {
+  return makeCanvasTex('apron_concrete', 256, 2, 30, (ctx, s) => {
+    ctx.fillStyle = '#7d858f';
+    ctx.fillRect(0, 0, s, s);
+    // fine aggregate grain (no big slab grid — reads as poured concrete)
+    for (let i = 0; i < 2600; i++) {
+      const gx = (Math.sin(i * 12.9898) * 0.5 + 0.5) * s;
+      const gy = (Math.cos(i * 78.233) * 0.5 + 0.5) * s;
+      const v = i % 3;
+      ctx.fillStyle = v === 0 ? 'rgba(255,255,255,0.05)' : v === 1 ? 'rgba(0,0,0,0.055)' : 'rgba(90,98,108,0.08)';
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+    // faint large tonal patches so the slab is not one flat tone
+    for (let i = 0; i < 14; i++) {
+      const px = (Math.sin(i * 39.7) * 0.5 + 0.5) * s;
+      const py = (Math.cos(i * 17.3) * 0.5 + 0.5) * s;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(40,46,54,0.05)';
+      ctx.beginPath();
+      ctx.arc(px, py, 22 + (i % 4) * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // hairline expansion joints every 128px, very subtle
+    ctx.strokeStyle = 'rgba(30,36,44,0.20)';
+    ctx.lineWidth = 1;
+    for (let y = 0; y <= s; y += 128) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
+    for (let x = 0; x <= s; x += 128) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke(); }
+  });
+}
+
 export function getSkyscraperArtDecoTex(): THREE.CanvasTexture {
   return makeCanvasTex('skyscraper_art_deco', 256, 2, 6, (ctx, s) => {
     ctx.fillStyle = '#cbb693';
@@ -643,15 +672,18 @@ export function buildGroundedArchBridge(
     }
   }
 
-  // Solid full-depth piers reaching safely from seabed (-8m) flush to deck underside
+  // Twin full-depth piers at both deck edges (center lane clear underneath),
+  // reaching safely from seabed (-8m) flush to deck underside
   const pierOffsets = [-length * 0.46, -length * 0.24, length * 0.24, length * 0.46];
   for (const px of pierOffsets) {
     const ph = deckY + 8;
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(16, ph, 24), stoneMat);
-    pillar.position.set(px, ph * 0.5 - 8, 0);
-    pillar.castShadow = true;
-    pillar.receiveShadow = true;
-    bGroup.add(pillar);
+    for (const pzOff of [-8.5, 8.5]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(16, ph, 7), stoneMat);
+      pillar.position.set(px, ph * 0.5 - 8, pzOff);
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      bGroup.add(pillar);
+    }
   }
 
   // Central high steel arch + vertical suspender cables strictly above the deck
@@ -713,16 +745,18 @@ export function buildGroundedArchBridge(
       kind: 'bridge',
     });
     for (const px of pierOffsets) {
-      colliders.addBox({
-        id: `${id}_pillar_${px}`,
-        minX: cx + px - 8,
-        maxX: cx + px + 8,
-        minY: -6,
-        maxY: deckY + 2,
-        minZ: cz - 12,
-        maxZ: cz + 12,
-        kind: 'bridge',
-      });
+      for (const pzOff of [-8.5, 8.5]) {
+        colliders.addBox({
+          id: `${id}_pillar_${px}_${pzOff < 0 ? 'l' : 'r'}`,
+          minX: cx + px - 8,
+          maxX: cx + px + 8,
+          minY: -6,
+          maxY: deckY + 2,
+          minZ: cz + pzOff - 3.5,
+          maxZ: cz + pzOff + 3.5,
+          kind: 'bridge',
+        });
+      }
     }
   } else {
     colliders.addBox({
@@ -736,16 +770,18 @@ export function buildGroundedArchBridge(
       kind: 'bridge',
     });
     for (const pz of pierOffsets) {
-      colliders.addBox({
-        id: `${id}_pillar_${pz}`,
-        minX: cx - 12,
-        maxX: cx + 12,
-        minY: -6,
-        maxY: deckY + 2,
-        minZ: cz - pz - 8,
-        maxZ: cz - pz + 8,
-        kind: 'bridge',
-      });
+      for (const pxOff of [-8.5, 8.5]) {
+        colliders.addBox({
+          id: `${id}_pillar_${pz}_${pxOff < 0 ? 'l' : 'r'}`,
+          minX: cx + pxOff - 3.5,
+          maxX: cx + pxOff + 3.5,
+          minY: -6,
+          maxY: deckY + 2,
+          minZ: cz - pz - 8,
+          maxZ: cz - pz + 8,
+          kind: 'bridge',
+        });
+      }
     }
   }
 
@@ -786,17 +822,20 @@ export function buildCanyonViaduct(
     vg.add(rail);
   }
 
-  // 6 Stone Piers reaching from seabed -8m flush up to deck underside + 5 stone arches between piers
+  // 6 twin stone piers (one at each deck edge, center lane clear to drive/fly
+  // under) reaching from seabed -8m flush up to deck underside + 5 stone arches
   const bays = 5;
   const baySpan = length / bays;
   for (let i = 0; i <= bays; i++) {
     const px = -length * 0.5 + i * baySpan;
     const ph = deckY + 8;
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(15, ph, 24), stoneMat);
-    pier.position.set(px, ph * 0.5 - 8, 0);
-    pier.castShadow = true;
-    pier.receiveShadow = true;
-    vg.add(pier);
+    for (const pzOff of [-8.5, 8.5]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(15, ph, 7), stoneMat);
+      pier.position.set(px, ph * 0.5 - 8, pzOff);
+      pier.castShadow = true;
+      pier.receiveShadow = true;
+      vg.add(pier);
+    }
 
     if (i < bays) {
       const arch = new THREE.Mesh(
@@ -808,16 +847,18 @@ export function buildCanyonViaduct(
       vg.add(arch);
     }
 
-    colliders.addBox({
-      id: `${id}_pier_${i}`,
-      minX: cx + px - 7.5,
-      maxX: cx + px + 7.5,
-      minY: -6,
-      maxY: deckY + 3,
-      minZ: cz - 12,
-      maxZ: cz + 12,
-      kind: 'bridge',
-    });
+    for (const pzOff of [-8.5, 8.5]) {
+      colliders.addBox({
+        id: `${id}_pier_${i}_${pzOff < 0 ? 'l' : 'r'}`,
+        minX: cx + px - 7.5,
+        maxX: cx + px + 7.5,
+        minY: -6,
+        maxY: deckY + 3,
+        minZ: cz + pzOff - 3.5,
+        maxZ: cz + pzOff + 3.5,
+        kind: 'bridge',
+      });
+    }
   }
 
   colliders.addBox({

@@ -2,17 +2,17 @@ import { PartId } from '../data/aircraft';
 import { DamageModelState, PartCondition, getPartCondition } from '../physics/damage';
 
 const CONDITION_FILL: Record<PartCondition, string> = {
-  healthy: 'rgba(235, 245, 255, 0.22)',
+  healthy: 'rgba(165, 205, 240, 0.42)',
   damaged: 'rgba(255, 204, 51, 0.72)',
   critical: 'rgba(255, 76, 48, 0.85)',
-  detached: 'rgba(25, 32, 42, 0.15)',
+  detached: 'rgba(140, 40, 28, 0.40)',
 };
 
 const CONDITION_STROKE: Record<PartCondition, string> = {
-  healthy: 'rgba(255, 255, 255, 0.52)',
+  healthy: 'rgba(255, 255, 255, 0.92)',
   damaged: '#ffdf6b',
   critical: '#ff6e54',
-  detached: 'rgba(255, 90, 90, 0.45)',
+  detached: 'rgba(255, 96, 80, 0.9)',
 };
 
 export class DamageDoll {
@@ -25,7 +25,7 @@ export class DamageDoll {
     this.root.className = 'damage-doll';
     this.root.innerHTML = `
       <svg viewBox="0 0 120 110" width="94" height="86" aria-label="Damage diagram">
-        <g stroke-width="1.6" stroke-linejoin="round">
+        <g stroke-width="2.2" stroke-linejoin="round">
           <!-- Propeller -->
           <rect id="doll-propeller" x="42" y="8" width="36" height="5" rx="2.5" />
           <!-- Left & Right Wings -->
@@ -87,6 +87,6 @@ export class DamageDoll {
     const fullSig = `${anyDamaged ? '1' : '0'}:${sig}`;
     if (fullSig === this.lastSignature) return;
     this.lastSignature = fullSig;
-    this.root.style.opacity = anyDamaged ? '0.96' : '0.45';
+    this.root.style.opacity = anyDamaged ? '0.96' : '0.8';
   }
 }

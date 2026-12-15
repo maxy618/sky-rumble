@@ -788,9 +788,12 @@ export function buildLivingProps(
       p.x + rx * 3.1, skirtY, p.z + rz * 3.1,
     );
 
-    // Twin metallic rails (gauge ~2.3 m centered at +/- 1.15 m): 2 rectangular prism profiles per segment = 8 verts
-    const railBase = crownY + 0.02;
-    const railTop = crownY + 0.30;
+    // Twin metallic rails (gauge ~2.3 m centered at +/- 1.15 m): 2 rectangular prism profiles per segment = 8 verts.
+    // Rail base sits 0.18 BELOW the tie top (ties: crown + 0.30 lift + 0.22
+    // height -> top crown+0.41... see ties below): the rail prism passes
+    // through the tie body, so no rail face is ever coplanar with a tie face.
+    const railBase = crownY + 0.20;
+    const railTop = crownY + 0.48;
     for (const sideOffset of [-1.15, 1.15]) {
       const cx = p.x + rx * sideOffset;
       const cz = p.z + rz * sideOffset;
@@ -860,7 +863,13 @@ export function buildLivingProps(
     const rz = tan.x / tLen;
     const sideY = Math.max(gy, getVisualTerrainHeight(p.x - rx * 2.0, p.z - rz * 2.0), getVisualTerrainHeight(p.x + rx * 2.0, p.z + rz * 2.0));
     const baseY = gy + (sideY - gy) * bf;
-    dummy.position.set(p.x, baseY + 0.04 + bf * 0.18, p.z);
+    // Ties sit ON the ballast crown (crown = baseY + 0.08 + bf*0.20): tie
+    // center = crown + 0.11 (half height) + 0.30 lift, so the tie top is a
+    // clean 0.30 above the crown and the rail base (crown + 0.02) lands
+    // inside the tie — no coplanar faces, no z-fighting along the track.
+    // (Previously ties were sunk 0.07-0.13 BELOW the crown, flickering
+    // against the ballast ribbon.)
+    dummy.position.set(p.x, baseY + 0.08 + bf * 0.20 + 0.11 + 0.30, p.z);
     dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -1380,7 +1389,8 @@ export function buildLivingProps(
       t += dt;
       farmWinMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
 
-      const baseProg = (t * 0.0065) % 1;
+      const baseProg = (t * 0.0026) % 1; // ~18 m/s: a train, not a rocket (was ~45 m/s, uncatchable)
+      const railLen = railCurve.getLength();
       // Consists: [loco, boxcar, tanker, boxcar, boxcar] and mirrored.
       const consists: Array<Array<0 | 1 | 2>> = [
         [0, 1, 2, 1, 1],
@@ -1389,11 +1399,17 @@ export function buildLivingProps(
       const consistSlot = [0, 0, 0];
       for (let trainIdx = 0; trainIdx < 2; trainIdx++) {
         const offsetU = trainIdx * 0.5;
+        const dirSign = trainIdx === 0 ? 1 : -1; // second train runs the loop the other way
         for (let cIdx = 0; cIdx < 5; cIdx++) {
-          const u = (baseProg + offsetU - cIdx * 0.0024 + 2) % 1;
+          const u = (offsetU + dirSign * (baseProg - cIdx * 0.0033) + 2) % 1;
           const pt = railCurve.getPointAt(u);
-          const tan = railCurve.getTangentAt(u);
-          const yaw = Math.atan2(tan.x, tan.z) + Math.PI;
+          // Bogie-chord yaw: orient each car by the chord between points ahead/
+          // behind its center so cars don't cut corners on curves. Chord is
+          // taken along the train's own travel direction.
+          const bogieDu = (3.2 / railLen) * dirSign;
+          const ptF = railCurve.getPointAt((u + bogieDu + 1) % 1);
+          const ptB = railCurve.getPointAt((u - bogieDu + 1) % 1);
+          const yaw = Math.atan2(ptF.x - ptB.x, ptF.z - ptB.z); // loco geometry faces +Z (cowcatcher/chimney front)
           // Ride the same blended track height as the ribbon/sleepers so the
           // train ramps smoothly onto/off bridges instead of stepping at the
           // old hard |z+1080|=185 switch (+0.38 on-deck rail top, +0.58 crown).
@@ -1401,7 +1417,7 @@ export function buildLivingProps(
             railTrackHeight(pt.x, pt.z) + (Math.abs(pt.z + 1080) < 185 ? 0.38 : 0.58);
           dummy.position.set(pt.x, trainBaseY + 0.55, pt.z);
           dummy.rotation.set(0, yaw, 0);
-          dummy.scale.set(1, 1, 1);
+          dummy.scale.set(1.35, 1.35, 1.35); // toy-scale up: readable from the air
           dummy.updateMatrix();
           const kind = consists[trainIdx][cIdx];
           const im = kind === 0 ? locoInst : kind === 1 ? boxcarInst : tankerInst;

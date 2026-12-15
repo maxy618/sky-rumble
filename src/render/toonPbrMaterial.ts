@@ -16,6 +16,8 @@ export function updateGlobalLightingUniforms(
   theme: AtmosphereTheme,
   overcast: number,
   wetness = 0,
+  liveFogColor?: THREE.Color,
+  liveFogDensity?: number,
 ): void {
   const activeDir = theme.sunDir.y > -0.05 ? theme.sunDir : theme.moonDir;
   GLOBAL_LIGHT_UNIFORMS.uSunDir.value.copy(activeDir).normalize();
@@ -25,8 +27,13 @@ export function updateGlobalLightingUniforms(
   const dayClear = (1 - theme.nightFactor) * (1 - overcast * 0.65);
   GLOBAL_LIGHT_UNIFORMS.uDayLight.value = Math.max(0.06, dayClear);
   GLOBAL_LIGHT_UNIFORMS.uWetness.value = Math.max(0, Math.min(1, wetness));
-  GLOBAL_LIGHT_UNIFORMS.uFogColor.value.copy(theme.fogColor);
-  GLOBAL_LIGHT_UNIFORMS.uFogDensity.value = theme.fogDensity;
+  // Aerial fog must mirror the LIVE scene fog (theme fog x weather
+  // multiplier x night-storm boost, set by sky.applyCurrentHour) - the raw
+  // theme values left far terrain/water much darker than the sky horizon
+  // color at night/storm, producing the hard horizon seam line.
+  if (liveFogColor) GLOBAL_LIGHT_UNIFORMS.uFogColor.value.copy(liveFogColor);
+  else GLOBAL_LIGHT_UNIFORMS.uFogColor.value.copy(theme.fogColor);
+  GLOBAL_LIGHT_UNIFORMS.uFogDensity.value = liveFogDensity ?? theme.fogDensity;
 }
 
 export interface ToyToonOptions {
@@ -106,7 +113,7 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
       float sunFace = clamp(dot(worldN, normalize(uGlobalSunDir)) * 0.5 + 0.5, 0.0, 1.0);
       outgoingLight *= mix(vec3(0.92, 0.98, 1.08), vec3(1.06, 1.00, 0.90), sunFace * uGlobalDayLight);
       float aerialFog = 1.0 - exp(-uGlobalFogDensity * uGlobalFogDensity * length(vViewPosition) * length(vViewPosition));
-      outgoingLight = mix(outgoingLight, uGlobalFogColor * (0.25 + 0.75 * uGlobalDayLight), clamp(aerialFog, 0.0, 1.0) * 0.55);
+      outgoingLight = mix(outgoingLight, uGlobalFogColor, clamp(aerialFog, 0.0, 1.0)); // full-strength far fog == sky horizon color (no dark seam at terrain edge)
       float viewMie = pow(max(1e-4, dot(-viewDir, sunViewDir)), 6.0);
       outgoingLight += uGlobalSunColor * viewMie * 0.06 * uGlobalDayLight * diffuseColor.rgb;
       float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
