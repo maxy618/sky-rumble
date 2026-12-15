@@ -37,26 +37,39 @@ function getPropBlurTexture(): THREE.Texture {
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  grad.addColorStop(0.0, 'rgba(205,210,215,0)');
-  grad.addColorStop(0.14, 'rgba(200,205,210,0.10)');
-  grad.addColorStop(0.45, 'rgba(195,200,205,0.16)');
-  grad.addColorStop(0.78, 'rgba(208,202,188,0.20)');
-  grad.addColorStop(0.93, 'rgba(232,207,142,0.30)');
-  grad.addColorStop(1.0, 'rgba(232,207,142,0)');
+  grad.addColorStop(0.0, 'rgba(30,34,40,0)');
+  grad.addColorStop(0.18, 'rgba(42,48,54,0.08)');
+  grad.addColorStop(0.55, 'rgba(55,60,68,0.12)');
+  grad.addColorStop(0.84, 'rgba(72,76,82,0.14)');
+  grad.addColorStop(0.93, 'rgba(225,196,112,0.28)');
+  grad.addColorStop(1.0, 'rgba(225,196,112,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
-  // Faint deterministic smear arcs so the disc reads as motion, not glass
   let seed = 1234567;
   const rand = () => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff;
     return seed / 0x7fffffff;
   };
-  ctx.lineWidth = 1.4;
-  for (let i = 0; i < 90; i++) {
-    const r = size * (0.16 + rand() * 0.8);
+  for (let b = 0; b < 2; b++) {
+    const baseA = b * Math.PI;
+    for (let s = -4; s <= 4; s++) {
+      const a0 = baseA + s * 0.08 - 0.14;
+      const a1 = baseA + s * 0.08 + 0.14;
+      const alpha = 0.09 * Math.exp(-(s * s) / 7.5);
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size * 0.44, a0, a1);
+      ctx.arc(size / 2, size / 2, size * 0.12, a1, a0, true);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(38,42,48,${alpha.toFixed(3)})`;
+      ctx.fill();
+    }
+  }
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < 64; i++) {
+    const r = size * (0.16 + rand() * 0.30);
     const a0 = rand() * Math.PI * 2;
-    const a1 = a0 + 0.25 + rand() * 0.9;
-    ctx.strokeStyle = `rgba(150,150,155,${0.03 + rand() * 0.05})`;
+    const a1 = a0 + 0.28 + rand() * 0.85;
+    ctx.strokeStyle = `rgba(90,94,100,${(0.03 + rand() * 0.05).toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(size / 2, size / 2, r, a0, a1);
     ctx.stroke();
@@ -264,16 +277,18 @@ function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: Liver
     preservedOut.set(srcNode.name, nodeOut);
 
     if (srcNode.name === 'prop_blur') {
-      // Replace the flat GLB disc (no UVs, lit material -> hard dark blob) with a
-      // shared radial-gradient disc: soft rim, tip-arc tint, unlit so it never goes black.
+      // Fix double-offset bug: nodeOut already holds srcNode.position (z = -2.60 at the spinner),
+      // so when o === srcNode the mesh itself sits at local (0,0,0), not copied again!
       const collectBlur = (o: THREE.Object3D) => {
         if ((o as THREE.Mesh).isMesh) {
           const m = o as THREE.Mesh;
           const clone = new THREE.Mesh(getPropBlurGeometry(), getPropBlurMaterial());
           clone.name = m.name;
-          clone.position.copy(m.position);
-          clone.quaternion.copy(m.quaternion);
-          clone.scale.copy(m.scale);
+          if (o !== srcNode) {
+            clone.position.copy(m.position);
+            clone.quaternion.copy(m.quaternion);
+            clone.scale.copy(m.scale);
+          }
           clone.castShadow = false;
           clone.receiveShadow = false;
           clone.renderOrder = 6;
@@ -440,6 +455,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
   private fuselageOutlineMesh: THREE.Mesh | null = null;
   private cockpitInterior: CockpitInteriorRig | null = null;
   private inCockpitView = false;
+  private pilotEjected = false;
   private bodyMeshes: THREE.Mesh[] = [];
   private shadowsEnabled = true;
 
@@ -502,9 +518,10 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     }
     if (!sharedFlashMat) {
       sharedFlashMat = new THREE.MeshBasicMaterial({
-        color: 0xffe074,
+        color: 0xffe88c,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
         toneMapped: false,
         depthWrite: false,
       });
@@ -602,8 +619,8 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       }
     }
 
-    const lodDist = quality === 'ultra' ? 220 : quality === 'high' ? 140 : quality === 'medium' ? 95 : 55;
-    const shadowDist = quality === 'ultra' ? 240 : quality === 'high' ? 145 : quality === 'medium' ? 90 : 0;
+    const lodDist = quality === 'high' ? 140 : quality === 'medium' ? 95 : 55;
+    const shadowDist = quality === 'high' ? 145 : quality === 'medium' ? 90 : 0;
     const showHighlight = quality !== 'low' && !this.damage.destroyed && highlighted;
     const useLod = !anyDetached && camDist > lodDist;
     const castShadows = shadowDist > 0 && camDist < shadowDist && !this.damage.destroyed;
@@ -624,24 +641,36 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     }
   }
 
+  private applyCockpitVisibility(): void {
+    if (!this.isPlayer) return;
+    const hidePilot = this.inCockpitView || this.pilotEjected;
+    if (this.nodes.pilot) {
+      this.nodes.pilot.visible = !hidePilot;
+    }
+    if (this.nodes.windscreen) {
+      this.nodes.windscreen.visible = !this.inCockpitView;
+    }
+    if (this.nodes.windscreen_frame) {
+      this.nodes.windscreen_frame.visible = !this.inCockpitView;
+    }
+    if (this.cockpitInterior) {
+      this.cockpitInterior.group.visible = this.inCockpitView && !this.pilotEjected;
+    }
+    if (this.fuselageOutlineMesh) {
+      this.fuselageOutlineMesh.visible = !this.inCockpitView;
+    }
+  }
+
   public setCockpitView(enabled: boolean): void {
     if (!this.isPlayer || this.inCockpitView === enabled) return;
     this.inCockpitView = enabled;
-    if (this.nodes.pilot) {
-      this.nodes.pilot.visible = !enabled;
-    }
-    if (this.nodes.windscreen) {
-      this.nodes.windscreen.visible = !enabled;
-    }
-    if (this.nodes.windscreen_frame) {
-      this.nodes.windscreen_frame.visible = !enabled;
-    }
-    if (this.cockpitInterior) {
-      this.cockpitInterior.group.visible = enabled;
-    }
-    if (this.fuselageOutlineMesh) {
-      this.fuselageOutlineMesh.visible = !enabled;
-    }
+    this.applyCockpitVisibility();
+  }
+
+  public setPilotEjected(ejected: boolean): void {
+    if (!this.isPlayer) return;
+    this.pilotEjected = ejected;
+    this.applyCockpitVisibility();
   }
 
   public setOutlineHighlighted(highlighted: boolean): void {
@@ -702,6 +731,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     this.flight = createFlightState(this.id, pos, yawRad, initialSpeedMs, gearDown);
     this.damage = createDamageState(this.spec);
     this.guns = createGunRuntimes(this.spec);
+    this.pilotEjected = false;
     for (const key of Object.keys(this.nodes)) {
       this.nodes[key].visible = true;
     }
@@ -709,20 +739,26 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     this.articulatedRoot.visible = true;
     if (this.lodMesh) this.lodMesh.visible = false;
     if (this.lodOutlineMesh) this.lodOutlineMesh.visible = false;
+    this.applyCockpitVisibility();
     this.syncVisuals();
   }
 
   public repairAndReload(): void {
     this.damage = createDamageState(this.spec);
     this.guns = createGunRuntimes(this.spec);
+    this.pilotEjected = false;
     this.flight.fuelSec = this.flight.maxFuelSec;
     this.flight.engineTempC = 74;
     this.flight.oilTempC = 62;
     this.flight.wepTemp = 0;
+    this.flight.gStamina = 1;
+    this.flight.gBlackout = 0;
+    this.flight.gLocActive = false;
     this.flight.flapsDamaged = false;
     for (const key of Object.keys(this.nodes)) {
       this.nodes[key].visible = true;
     }
+    this.applyCockpitVisibility();
   }
 
   public handleDamageEvents(events: DamageEvent[], debris: DebrisSystem): void {
@@ -756,7 +792,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     }
   }
 
-  public syncVisuals(alpha = 1): void {
+  public syncVisuals(alpha = 1, dt = 1 / 60): void {
     const a = clamp(alpha, 0, 1);
     const rx = lerp(this.flight.prevPos.x, this.flight.pos.x, a);
     const ry = lerp(this.flight.prevPos.y, this.flight.pos.y, a);
@@ -786,7 +822,8 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     if (this.propBlurMesh) {
       const blurT = THREE.MathUtils.clamp((this.flight.rpm - 0.35) / 0.45, 0, 1);
       const mat = this.propBlurMesh.material as THREE.MeshBasicMaterial;
-      if (mat) mat.opacity = 0.9 * blurT;
+      if (mat) mat.opacity = 0.85 * blurT;
+      this.propBlurMesh.rotation.z = this.flight.propAngle * 0.35;
       this.propBlurMesh.visible = !propDamaged && !this.isParked && blurT > 0.02;
     }
 
@@ -827,7 +864,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       this.nodes.gear_r.rotation.z = this.gearRBaseRotZ - retractAngle;
     }
     if (this.cockpitInterior?.group.visible) {
-      this.cockpitInterior.update(this.flight);
+      this.cockpitInterior.update(this.flight, dt);
     }
   }
 }

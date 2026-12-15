@@ -133,22 +133,22 @@ export class SoundEngine {
       src.buffer = engBuf;
       src.loop = true;
 
-      // 3-stage warm radial piston filter chain (strips whistling overtone while boosting deep prop body)
+      // 3-stage warm radial piston filter chain (zero whistling overtone, rich deep prop body)
       const lowShelf = this.ctx.createBiquadFilter();
       lowShelf.type = 'lowshelf';
-      lowShelf.frequency.value = 180;
-      lowShelf.gain.value = 6.5;
+      lowShelf.frequency.value = 115;
+      lowShelf.gain.value = 7.2;
 
       const notch = this.ctx.createBiquadFilter();
       notch.type = 'peaking';
-      notch.frequency.value = 1480;
-      notch.Q.value = 1.1;
-      notch.gain.value = -10.5;
+      notch.frequency.value = 1200;
+      notch.Q.value = 0.8;
+      notch.gain.value = -12.0;
 
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.Q.value = 0.5;
-      filter.frequency.value = 620;
+      filter.Q.value = 0.55;
+      filter.frequency.value = 460;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
@@ -175,7 +175,7 @@ export class SoundEngine {
       const wFilter = this.ctx.createBiquadFilter();
       wFilter.type = 'lowpass';
       wFilter.Q.value = 0.5;
-      wFilter.frequency.value = 1100;
+      wFilter.frequency.value = 720;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
@@ -222,22 +222,22 @@ export class SoundEngine {
       if (!engineAlive) {
         this.engineGain.gain.setTargetAtTime(0, now, 0.12);
       } else {
-        const rate = clamp(0.62 + rpm * 0.46, 0.60, 1.14);
+        const rate = clamp(0.54 + rpm * 0.62 + Math.sin(now * 3.1) * 0.015, 0.52, 1.24);
         this.engineSource.playbackRate.setTargetAtTime(rate, now, 0.08);
-        this.engineFilter.frequency.setTargetAtTime(320 + rpm * 680, now, 0.08);
+        this.engineFilter.frequency.setTargetAtTime(220 + rpm * 440, now, 0.08);
         if (this.engineNotch && this.engineLowShelf) {
-          this.engineNotch.frequency.setTargetAtTime(1480 * clamp(rate, 0.75, 1.1), now, 0.1);
+          this.engineNotch.frequency.setTargetAtTime(1180 * clamp(rate, 0.75, 1.15), now, 0.1);
         }
-        const targetGain = inFlight ? 0.16 + rpm * 0.28 : 0.11;
+        const targetGain = inFlight ? 0.22 + rpm * 0.30 : 0.14;
         this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
       }
     }
 
     if (this.windGain) {
-      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.85) * 0.46, 0.02, 0.52) : 0.02;
+      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.85) * 0.42, 0.02, 0.46) : 0.02;
       this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
       if (this.windFilter) {
-        this.windFilter.frequency.setTargetAtTime(900 + clamp(iasKmh / 450, 0, 1) * 900, now, 0.1);
+        this.windFilter.frequency.setTargetAtTime(650 + clamp(iasKmh / 450, 0, 1) * 700, now, 0.1);
       }
     }
   }

@@ -19,7 +19,7 @@ import {
   computeTankRoadMask,
   getVisualTerrainHeight,
 } from './islandTerrain';
-import { buildRibbonRoadMesh, getAsphaltRoadTex, getUrbanPlazaTex } from './roadNetwork';
+import { buildRibbonRoadMesh, getAsphaltRoadTex, getUrbanPlazaTex, isNearRailway } from './roadNetwork';
 
 export interface CityBuildResult {
   streetLampPositions: Array<{ x: number; y: number; z: number }>;
@@ -243,8 +243,19 @@ export function buildOrganicCities(
         return true;
       }
     }
-    // 2. Keep all highways, avenues and dirt roads free of buildings
+    // 2. Keep all highways, avenues, dirt roads and railway right-of-way free of buildings
     if (computeTankRoadMask(x, z) > 0.16) return true;
+    if (isNearRailway(x, z, 52)) return true;
+    // Harbor radial avenues (cityBuilder cross-city ribbons) are NOT in the
+    // tank-road mask, so infill houses used to spawn ON the carriageway
+    // (survey tile_r04_c03: houses straddling the E/W and N/S avenues).
+    // Keep a 20 m corridor along both avenue centrelines clear.
+    {
+      const dEW = Math.abs(z + 220 - (x + 1050) * 0.045);
+      if (dEW < 20 && x > -1330 && x < -790) return true;
+      const dNS = Math.abs(x + 1050 - (z + 220) * 0.012);
+      if (dNS < 20 && z > -720 && z < 85) return true;
+    }
     // 3. Industrial city, refinery & freight yard footprints
     if (x > -120 && x < 425 && z > -345 && z < 110) return true;
     if (Math.hypot(x - WORLD_LANDMARKS.refinery.x, z - WORLD_LANDMARKS.refinery.z) < 165) return true;
@@ -300,15 +311,17 @@ export function buildOrganicCities(
     const pz = wCz + Math.sin(a) * rz;
     harborRingPts.push([px, pz]);
   }
-  rawGroup.add(buildRibbonRoadMesh(harborRingPts, 17, 16, roadRibbonMat, 0.28, true));
+  rawGroup.add(buildRibbonRoadMesh(harborRingPts, 17, 10, roadRibbonMat, 0.36, true));
 
-  // Cross-city radial avenues passing cleanly beside the Central Plaza
-  rawGroup.add(buildRibbonRoadMesh([[-1310, -210], [-1120, -218], [wCx, wCz], [-960, -215], [-810, -205]], 16, 16, roadRibbonMat, 0.28));
-  rawGroup.add(buildRibbonRoadMesh([[-1055, 65], [-1052, -90], [wCx, wCz], [-1040, -420], [-1020, -686]], 16, 16, roadRibbonMat, 0.28));
+  // Cross-city radial avenues passing cleanly beside the Central Plaza.
+  // W/E avenue ends overlap the ring boulevard (ring rx 215±28); N/S avenue
+  // ends overlap the ring and terminate ON the quay deck (z=-686..-715 quay).
+  rawGroup.add(buildRibbonRoadMesh([[-1310, -210], [-1120, -218], [wCx, wCz], [-960, -215], [-810, -205]], 16, 10, roadRibbonMat, 0.42));
+  rawGroup.add(buildRibbonRoadMesh([[-1055, 65], [-1052, -90], [wCx, wCz], [-1040, -420], [-1020, -700]], 16, 10, roadRibbonMat, 0.46));
 
-  // Circular Cobble Plaza Roundabout at Zone A center
+  // Circular Cobble Plaza Roundabout at Zone A center (sits strictly below road ribbons)
   const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(72, 74, 0.45, 24), plazaTexMat);
-  plazaDisc.position.set(wCx, wBaseY + 0.16, wCz);
+  plazaDisc.position.set(wCx, wBaseY - 0.04, wCz);
   plazaDisc.receiveShadow = true;
   rawGroup.add(plazaDisc);
 
@@ -537,14 +550,14 @@ export function buildOrganicCities(
     colliders.addCylinder('harbor_city_hall_dome', chx, chz, 9.0, chy + 15, chy + 34, 'building');
   }
 
-  // Iconic Landmark A4: Curved-Roof Railway Terminal (-835, -105)
+  // Iconic Landmark A4: Curved-Roof Railway Terminal (-900, -105) directly west of the main track (-835)
   {
-    const rx = -835;
+    const rx = -900;
     const rz = -105;
     const ry = getVisualTerrainHeight(rx, rz);
     const term = new THREE.Group();
     term.position.set(rx, ry, rz);
-    term.rotation.y = 0.52;
+    term.rotation.y = 0.08;
 
     const head = buildToyHouse(18, 14, 42, 0xd87a56, 0x3f4e5c, winMat, false, false);
     head.position.set(-14, 0, 0);
@@ -624,6 +637,7 @@ export function buildOrganicCities(
     if (Math.hypot(x + 580, z + 45) < 42) return false; // City Hall
     if (Math.hypot(x + 1105, z + 455) < 55) return false; // Park
     if (Math.hypot(x + 1020, z + 700) < 90) return false; // Quay
+    if (isNearRailway(x, z, 44)) return false;
     if (z < -610) return false;
     return true;
   };
@@ -663,17 +677,7 @@ export function buildOrganicCities(
         tower.position.set(bx, by, bz);
         tower.rotation.y = yaw;
         rawGroup.add(tower);
-        const span = Math.max(mw, md) * 0.52;
-        colliders.addBox({
-          id: `wcity_tower_${bSerial}`,
-          minX: bx - span,
-          maxX: bx + span,
-          minY: by - 2,
-          maxY: by + mh + 2,
-          minZ: bz - span,
-          maxZ: bz + span,
-          kind: 'building',
-        });
+        colliders.addBoxOriented(`wcity_tower_${bSerial}`, bx, bz, mw * 0.5 + 0.6, md * 0.5 + 0.6, yaw, by - 2, by + mh + 2);
       } else {
         // Paved urban block apron + cluster of 2 angled townhouses + courtyard tree!
         if (rIdx <= 1) {
@@ -711,6 +715,7 @@ export function buildOrganicCities(
             partner.position.set(offX, offY, offZ);
             partner.rotation.y = yaw + 0.15;
             rawGroup.add(partner);
+            colliders.addBoxOriented(`wcity_partner_${bSerial}`, offX, offZ, 13 * 0.5 + 0.6, 14 * 0.5 + 0.6, yaw + 0.15, offY - 2, offY + (11 + (bSerial % 6)) + 6);
           }
         }
 
@@ -719,17 +724,7 @@ export function buildOrganicCities(
           addGardenTree(bx - Math.sin(yaw) * 16, bz - Math.cos(yaw) * 16, 1.0, bSerial);
         }
 
-        const span = Math.max(hw, hd) * 0.58;
-        colliders.addBox({
-          id: `wcity_house_${bSerial}`,
-          minX: bx - span,
-          maxX: bx + span,
-          minY: by - 2,
-          maxY: by + hh + 6,
-          minZ: bz - span,
-          maxZ: bz + span,
-          kind: 'building',
-        });
+        colliders.addBoxOriented(`wcity_house_${bSerial}`, bx, bz, hw * 0.5 + 0.6, hd * 0.5 + 0.6, yaw, by - 2, by + hh + 6);
       }
     }
   }
@@ -743,14 +738,14 @@ export function buildOrganicCities(
 
   // Zone B Central Circular Cobble Roundabout Square
   const zoneBSq = new THREE.Mesh(new THREE.CylinderGeometry(74, 76, 0.35, 24), plazaTexMat);
-  zoneBSq.position.set(indCx, indY + 0.16, indCz);
+  zoneBSq.position.set(indCx, indY - 0.02, indCz);
   zoneBSq.receiveShadow = true;
   rawGroup.add(zoneBSq);
 
-  // Twin Hyperboloid Concrete Cooling Towers (iconic industrial skyline silhouettes!)
+  // Twin Hyperboloid Concrete Cooling Towers (cleanly east of railway corridor at x = 528!)
   const ctSpots: Array<[number, number]> = [
-    [560, -240],
-    [630, -225],
+    [665, -260],
+    [735, -240],
   ];
   const coolPts: THREE.Vector2[] = [];
   for (let i = 0; i <= 10; i++) {
@@ -787,15 +782,15 @@ export function buildOrganicCities(
     });
   });
 
-  // Freight Rail Siding Yard & Colorful Stationary Rail Boxcars (southeast industrial sector)
-  const yardPad = new THREE.Mesh(new THREE.BoxGeometry(110, 0.35, 92), darkStoneMat);
-  yardPad.position.set(640, indY + 0.14, 15);
+  // Freight Rail Siding Yard & Colorful Stationary Rail Boxcars (strictly east of main railway at x = 528)
+  const yardPad = new THREE.Mesh(new THREE.BoxGeometry(84, 0.35, 96), darkStoneMat);
+  yardPad.position.set(615, indY + 0.08, 15);
   yardPad.receiveShadow = true;
   rawGroup.add(yardPad);
   const boxColors = [0xd9483b, 0x2b7de9, 0xe08d28, 0x35966a];
   for (let lane = 0; lane < 3; lane++) {
     for (let car = 0; car < 3; car++) {
-      const bx = 600 + lane * 24;
+      const bx = 590 + lane * 22;
       const bz = -18 + car * 28;
       const boxcar = new THREE.Mesh(
         new THREE.BoxGeometry(6.2, 5.2, 19),
@@ -864,10 +859,10 @@ export function buildOrganicCities(
     const rad = 165 + Math.cos(a * 4) * 18;
     northRingPts.push([nCx + Math.cos(a) * rad, nCz + Math.sin(a) * rad]);
   }
-  rawGroup.add(buildRibbonRoadMesh(northRingPts, 16, 16, roadRibbonMat, 0.28, true));
+  rawGroup.add(buildRibbonRoadMesh(northRingPts, 16, 10, roadRibbonMat, 0.36, true));
 
   const citadelSquare = new THREE.Mesh(new THREE.CylinderGeometry(82, 86, 0.45, 8), plazaTexMat);
-  citadelSquare.position.set(nCx, nY + 0.16, nCz);
+  citadelSquare.position.set(nCx, nY - 0.04, nCz);
   citadelSquare.receiveShadow = true;
   rawGroup.add(citadelSquare);
 
@@ -942,9 +937,10 @@ export function buildOrganicCities(
       const rad = nr.rad + (hash1(k * 11 + rIdx * 9) - 0.5) * 26;
       const bx = nCx + Math.cos(a) * rad * 1.06;
       const bz = nCz + Math.sin(a) * rad * 0.96;
-      // Leave Southern Quay Avenue & East Highway Exit clear
+      // Leave Southern Quay Avenue, East Highway Exit & railway corridor clear
       if (Math.abs(bx - nCx) < 24 && bz > nCz) continue;
       if (bz < -2180 || bz > -1470) continue;
+      if (isNearRailway(bx, bz, 28)) continue;
       const by = getVisualTerrainHeight(bx, bz);
       if (by < 5.5) continue;
 
@@ -958,16 +954,7 @@ export function buildOrganicCities(
         block.position.set(bx, by, bz);
         block.rotation.y = yaw;
         rawGroup.add(block);
-        colliders.addBox({
-          id: `ncitadel_mid_${nSerial}`,
-          minX: bx - 11,
-          maxX: bx + 11,
-          minY: by - 2,
-          maxY: by + 30,
-          minZ: bz - 11,
-          maxZ: bz + 11,
-          kind: 'building',
-        });
+        colliders.addBoxOriented(`ncitadel_mid_${nSerial}`, bx, bz, 20 * 0.5 + 0.6, 17 * 0.5 + 0.6, yaw, by - 2, by + (20 + (nSerial % 10)) + 2);
       } else {
         const hw = (14 + (nSerial % 5)) * nr.scale;
         const hd = (13 + ((nSerial * 3) % 5)) * nr.scale;
@@ -978,17 +965,7 @@ export function buildOrganicCities(
         rawGroup.add(house);
         if (nSerial % 2 === 0) addGardenTree(bx + 14, bz + 8, 1.0, nSerial + 50);
 
-        const span = Math.max(hw, hd) * 0.56;
-        colliders.addBox({
-          id: `ncitadel_house_${nSerial}`,
-          minX: bx - span,
-          maxX: bx + span,
-          minY: by - 2,
-          maxY: by + hh + 6,
-          minZ: bz - span,
-          maxZ: bz + span,
-          kind: 'building',
-        });
+        colliders.addBoxOriented(`ncitadel_house_${nSerial}`, bx, bz, hw * 0.5 + 0.6, hd * 0.5 + 0.6, yaw, by - 2, by + hh + 6);
       }
     }
   }
@@ -1026,7 +1003,7 @@ export function buildOrganicCities(
     const vz = 1180;
     const vy = getVisualTerrainHeight(vx, vz);
     const vPad = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.35, 18), plazaTexMat);
-    vPad.position.set(vx, vy + 0.14, vz);
+    vPad.position.set(vx, vy - 0.02, vz);
     vPad.receiveShadow = true;
     rawGroup.add(vPad);
 
@@ -1051,16 +1028,7 @@ export function buildOrganicCities(
       cottage.rotation.y = -a + Math.PI * 0.5;
       rawGroup.add(cottage);
       addGardenTree(hx + Math.cos(a) * 15, hz + Math.sin(a) * 15, 0.95, h + 90);
-      colliders.addBox({
-        id: `south_hamlet_house_${h}`,
-        minX: hx - 8,
-        maxX: hx + 8,
-        minY: hy - 2,
-        maxY: hy + 16,
-        minZ: hz - 8,
-        maxZ: hz + 8,
-        kind: 'building',
-      });
+      colliders.addBoxOriented(`south_hamlet_house_${h}`, hx, hz, (13 + (h % 4)) * 0.5 + 0.6, (12 + (h % 3)) * 0.5 + 0.6, -a + Math.PI * 0.5, hy - 2, hy + (9 + (h % 5)) + 7);
     }
     addLampPost(rawGroup, vx + 36, vy, vz + 26, poleMat, winMat, streetLampPositions, true);
     addLampPost(rawGroup, vx - 36, vy, vz - 26, poleMat, winMat, streetLampPositions, true);
@@ -1084,6 +1052,7 @@ export function buildOrganicCities(
     chapel.position.set(chX, chY, chZ);
     chapel.rotation.y = -0.7;
     rawGroup.add(chapel);
+    colliders.addBoxOriented('crossroads_chapel', chX, chZ, 14 * 0.5 + 0.6, 22 * 0.5 + 0.6, -0.7, chY - 2, chY + 30);
     const steeple = new THREE.Mesh(new THREE.ConeGeometry(4.2, 16, 4), copperDomeMat);
     steeple.rotation.y = Math.PI / 4;
     steeple.position.set(chX, chY + 22, chZ);
@@ -1111,16 +1080,7 @@ export function buildOrganicCities(
       cottage.rotation.y = -a + Math.PI * 0.5;
       rawGroup.add(cottage);
       addGardenTree(hx + Math.cos(a) * 16, hz + Math.sin(a) * 16, 0.9, h + 130);
-      colliders.addBox({
-        id: `crossroads_village_${h}`,
-        minX: hx - 8,
-        maxX: hx + 8,
-        minY: hy - 2,
-        maxY: hy + 16,
-        minZ: hz - 8,
-        maxZ: hz + 8,
-        kind: 'building',
-      });
+      colliders.addBoxOriented(`crossroads_village_${h}`, hx, hz, (13 + (h % 4)) * 0.5 + 0.6, (13 + (h % 3)) * 0.5 + 0.6, -a + Math.PI * 0.5, hy - 2, hy + (9 + (h % 4)) + 7);
     }
     addLampPost(rawGroup, cx + 48, cy, cz + 48, poleMat, winMat, streetLampPositions, true);
     addLampPost(rawGroup, cx - 48, cy, cz - 48, poleMat, winMat, streetLampPositions, true);
@@ -1158,9 +1118,9 @@ export function buildOrganicCities(
       });
     };
 
-    // Continuous urban plaza slab (below road ribbons!) & northern seawall boardwalk so ZERO grass pokes between skyscrapers!
+    // Continuous urban plaza slab (strictly below road ribbons!) & northern seawall boardwalk so ZERO grass pokes between skyscrapers!
     const downtownSlab = new THREE.Mesh(new THREE.BoxGeometry(1040, 0.4, 1060), plazaTexMat);
-    downtownSlab.position.set(dtCx, dtY - 0.14, dtCz);
+    downtownSlab.position.set(dtCx, dtY - 0.16, dtCz);
     downtownSlab.receiveShadow = true;
     rawGroup.add(downtownSlab);
     const seawall = new THREE.Mesh(new THREE.BoxGeometry(1040, 3.6, 26), stoneMat);
@@ -1255,11 +1215,11 @@ export function buildOrganicCities(
       const px = -240, pz = -340;
       const py = getVisualTerrainHeight(px, pz);
       const parkLawn = new THREE.Mesh(new THREE.CylinderGeometry(92, 95, 0.24, 24), turfMat);
-      parkLawn.position.set(px, py + 0.22, pz);
+      parkLawn.position.set(px, py + 0.12, pz);
       parkLawn.receiveShadow = true;
       rawGroup.add(parkLawn);
       const lake = new THREE.Mesh(new THREE.CylinderGeometry(46, 48, 0.4, 20), parkWaterMat);
-      lake.position.set(px, py + 0.28, pz);
+      lake.position.set(px, py + 0.24, pz);
       lake.receiveShadow = true;
       rawGroup.add(lake);
       const bridge = new THREE.Mesh(new THREE.BoxGeometry(52, 1.4, 6), stoneMat);
@@ -1331,6 +1291,7 @@ export function buildOrganicCities(
         if (Math.hypot(jx - WORLD_LANDMARKS.industrial.x, jz - WORLD_LANDMARKS.industrial.z) < 105) continue;
         if (Math.hypot(jx - WORLD_LANDMARKS.grandSpire.x, jz - WORLD_LANDMARKS.grandSpire.z) < 42) continue;
         if (Math.hypot(jx + 320, jz + 610) < 40 || Math.hypot(jx + 170, jz + 610) < 40) continue;
+        if (isNearRailway(jx, jz, 52)) continue;
         if (isBlockedForInfill(jx, jz, false)) continue;
         const centerDist = Math.hypot(jx + 60, jz + 180);
         const r = hash1(tSeed * 13.3);
@@ -1395,7 +1356,7 @@ export function buildOrganicCities(
       dummy.position.y = dtY + tw.h * 1.16 + 3.0;
     });
     towers.forEach((tw, i) => {
-      addTowerCollider(`downtown_tower_${i}`, tw.x, tw.z, Math.max(tw.w, tw.d) * 0.55, dtY + tw.h + 4);
+      colliders.addBoxOriented(`downtown_tower_${i}`, tw.x, tw.z, (tw.w + 5) * 0.5 + 0.6, (tw.d + 5) * 0.5 + 0.6, tw.yaw, dtY - 4, dtY + tw.h * 1.16 + 6);
     });
   }
 
@@ -1455,7 +1416,7 @@ export function buildOrganicCities(
         ringPts.push([rx, rz]);
       }
       if (ringPts.length >= 6) {
-        rawGroup.add(buildRibbonRoadMesh(ringPts, 13, 14, roadRibbonMat, 0.46, true));
+        rawGroup.add(buildRibbonRoadMesh(ringPts, 13, 10, roadRibbonMat, 0.40, true));
       }
       const count = 34;
       for (let i = 0; i < count; i++) {
@@ -1467,6 +1428,12 @@ export function buildOrganicCities(
         const bz = ccz + Math.sin(a) * rad * 0.92;
         if (bz < -1080 + 190 && bz > -1080 - 190) continue; // strait band
         if (Math.abs(bx + 40) < 570 && Math.abs(bz + 190) < 590) continue; // downtown core handled above
+        // Harbor radial avenues: skip slots whose block would sit on the road
+        if (ccx === -1050) {
+          const dEW = Math.abs(bz + 220 - (bx + 1050) * 0.045);
+          const dNS = Math.abs(bx + 1050 - (bz + 220) * 0.012);
+          if ((dEW < 26 && bx > -1330 && bx < -790) || (dNS < 26 && bz > -720 && bz < 85)) continue;
+        }
         if (isBlockedForInfill(bx, bz, true)) continue;
         pushBlock(midBlocks, bx, bz, 17, 25, 13, 25, bSeed);
       }
@@ -1489,9 +1456,12 @@ export function buildOrganicCities(
         const a = (s / 14) * Math.PI * 2;
         streetPts.push([qcx + Math.cos(a) * (qRad * 0.68), qcz + Math.sin(a) * (qRad * 0.68)]);
       }
-      rawGroup.add(buildRibbonRoadMesh(streetPts, 11, 12, roadRibbonMat, 0.45, true));
-      rawGroup.add(buildRibbonRoadMesh([[qcx - qRad * 0.85, qcz], [qcx + qRad * 0.85, qcz]], 10, 12, roadRibbonMat, 0.45));
-      rawGroup.add(buildRibbonRoadMesh([[qcx, qcz - qRad * 0.85], [qcx, qcz + qRad * 0.85]], 10, 12, roadRibbonMat, 0.45));
+      rawGroup.add(buildRibbonRoadMesh(streetPts, 11, 10, roadRibbonMat, 0.34, true));
+      // Cross streets end AT the ring street (0.68*qRad = ring centerline).
+      // The old 1.02*qRad overshoot left ribbon ends floating in grass past
+      // the ring — the "fork branch just ends" defect from the survey.
+      rawGroup.add(buildRibbonRoadMesh([[qcx - qRad * 0.68, qcz], [qcx + qRad * 0.68, qcz]], 10, 10, roadRibbonMat, 0.44));
+      rawGroup.add(buildRibbonRoadMesh([[qcx, qcz - qRad * 0.68], [qcx, qcz + qRad * 0.68]], 10, 10, roadRibbonMat, 0.52));
 
       const houseSlots = 22;
       for (let i = 0; i < houseSlots; i++) {
@@ -1519,16 +1489,7 @@ export function buildOrganicCities(
         dummy.scale.set(b.w, b.h + 2.5, b.d);
         dummy.updateMatrix();
         im.setMatrixAt(i, dummy.matrix);
-        colliders.addBox({
-          id: `${prefix}_${i}`,
-          minX: b.x - Math.max(b.w, b.d) * 0.52,
-          maxX: b.x + Math.max(b.w, b.d) * 0.52,
-          minY: b.y - 3,
-          maxY: b.y + b.h + 1.5,
-          minZ: b.z - Math.max(b.w, b.d) * 0.52,
-          maxZ: b.z + Math.max(b.w, b.d) * 0.52,
-          kind: 'building',
-        });
+        colliders.addBoxOriented(`${prefix}_${i}`, b.x, b.z, b.w * 0.5 + 0.6, b.d * 0.5 + 0.6, b.yaw, b.y - 3, b.y + b.h + 2.6);
       });
       im.instanceMatrix.needsUpdate = true;
       rawGroup.add(im);
@@ -1588,14 +1549,14 @@ export function buildOrganicCities(
         const a = (s / 10) * Math.PI * 2;
         vRing.push([vx + Math.cos(a) * (rad * 0.45), vz + Math.sin(a) * (rad * 0.45)]);
       }
-      rawGroup.add(buildRibbonRoadMesh(vRing, 9, 10, roadRibbonMat, 0.38, true));
+      rawGroup.add(buildRibbonRoadMesh(vRing, 9, 10, roadRibbonMat, 0.36, true));
       for (let h = 0; h < count; h++) {
         const a = (h / count) * Math.PI * 2 + 0.3;
         const rr = rad * (0.55 + (h % 3) * 0.22);
         const hx = vx + Math.cos(a) * rr;
         const hz = vz + Math.sin(a) * rr;
         const hy = getVisualTerrainHeight(hx, hz);
-        if (hy < 4.0) continue;
+        if (hy < 4.0 || isNearRailway(hx, hz, 28)) continue;
         const cottage = buildToyHouse(
           12 + (h % 4),
           chaletStyle ? 10 + (h % 4) : 8 + (h % 4),
@@ -1610,11 +1571,7 @@ export function buildOrganicCities(
         cottage.rotation.y = -a + Math.PI * 0.5;
         rawGroup.add(cottage);
         addGardenTree(hx + Math.cos(a) * 14, hz + Math.sin(a) * 14, 0.95, h + seedBase * 10);
-        colliders.addBox({
-          id: `${idPrefix}_${h}`,
-          minX: hx - 8, maxX: hx + 8, minY: hy - 2, maxY: hy + 15,
-          minZ: hz - 8, maxZ: hz + 8, kind: 'building',
-        });
+        colliders.addBoxOriented(`${idPrefix}_${h}`, hx, hz, (12 + (h % 4)) * 0.5 + 0.6, (11 + (h % 3)) * 0.5 + 0.6, -a + Math.PI * 0.5, hy - 2, hy + (chaletStyle ? 10 + (h % 4) : 8 + (h % 4)) + 7);
       }
       addLampPost(rawGroup, vx + 30, vy, vz + 22, poleMat, winMat, streetLampPositions, true);
       addLampPost(rawGroup, vx - 30, vy, vz - 22, poleMat, winMat, streetLampPositions, true);

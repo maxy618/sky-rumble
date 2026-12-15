@@ -1,6 +1,6 @@
 export type TimeOfDay = 'cycle' | 'dawn' | 'day' | 'sunset' | 'night';
 export type WeatherMode = 'auto' | 'clear' | 'cloudy' | 'rain' | 'storm';
-export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra';
+export type QualityPreset = 'low' | 'medium' | 'high';
 export type TouchMode = 'auto' | 'on' | 'off';
 
 export interface Keybinds {
@@ -69,7 +69,7 @@ export const KEYBIND_LABELS_RU: Record<keyof Keybinds, string> = {
   freeLook: 'Free Look',
   camera: 'Camera View',
   reload: 'Reload Guns',
-  respawn: 'Respawn on Runway',
+  respawn: 'Bailout (Hold) / Respawn',
 };
 
 const STORAGE_KEY = 'sky_rumble_settings_v4';
@@ -124,7 +124,7 @@ export function loadSettings(): GameSettings {
     }
 
     const validQuality: QualityPreset =
-      parsed.quality === 'low' || parsed.quality === 'medium' || parsed.quality === 'high' || parsed.quality === 'ultra'
+      parsed.quality === 'low' || parsed.quality === 'medium' || parsed.quality === 'high'
         ? parsed.quality
         : defaults.quality;
 

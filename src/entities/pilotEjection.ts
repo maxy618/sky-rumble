@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import { Quat, Vec3, clamp, lerp, qRotateVec } from '../physics/math';
+import { getSharedToyMaterial } from '../render/toonPbrMaterial';
+
+export type EjectionPhase = 'idle' | 'leap' | 'chute' | 'landed';
+
+/**
+ * War Thunder-style pilot ejection & animated parachute descent system.
+ * Supports both 1st-person pilot view (watching empty plane tumble below + canopy overhead)
+ * and 3rd-person trailing camera view, before smoothly returning to Allied runway.
+ */
+export class PilotEjectionSystem {
+  public readonly group = new THREE.Group();
+  private readonly pilotGroup = new THREE.Group();
+  private readonly chuteGroup = new THREE.Group();
+
+  public active = false;
+  public phase: EjectionPhase = 'idle';
+  public phaseTimer = 0;
+  public totalTimer = 0;
+  public chuteOpen = 0;
+
+  private readonly pos = new THREE.Vector3();
+  private readonly vel = new THREE.Vector3();
+  private readonly camPos = new THREE.Vector3();
+  private readonly camLook = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpTargetPos = new THREE.Vector3();
+  private readonly tmpTargetLook = new THREE.Vector3();
+  private finished = false;
+  private swayTime = 0;
+
+  constructor(scene: THREE.Scene) {
+    this.group.visible = false;
+
+    const leatherMat = getSharedToyMaterial({ color: 0x5c3a24, roughness: 0.72 });
+    const skinMat = getSharedToyMaterial({ color: 0xe8b994, roughness: 0.65 });
+    const goggleMat = getSharedToyMaterial({ color: 0x3b4958, roughness: 0.25, metalness: 0.4 });
+    const scarfMat = getSharedToyMaterial({ color: 0xf4f1e6, roughness: 0.6 });
+    const suitMat = getSharedToyMaterial({ color: 0x3d4d3a, roughness: 0.75 });
+
+    // Compact stylized pilot figure
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.64, 0.28), leatherMat);
+    torso.position.y = 0.0;
+    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 0.20), suitMat);
+    legL.position.set(-0.13, -0.58, 0);
+    const legR = legL.clone();
+    legR.position.x = 0.13;
+    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.52, 0.16), leatherMat);
+    armL.position.set(-0.32, 0.08, 0);
+    armL.rotation.z = 0.28;
+    const armR = armL.clone();
+    armR.position.x = 0.32;
+    armR.rotation.z = -0.28;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 10), skinMat);
+    head.position.y = 0.49;
+    const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.195, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), leatherMat);
+    helmet.position.y = 0.50;
+    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.075, 0.08), goggleMat);
+    goggles.position.set(0, 0.52, -0.17);
+    const scarf = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.08, 10), scarfMat);
+    scarf.position.y = 0.32;
+
+    this.pilotGroup.add(torso, legL, legR, armL, armR, head, helmet, goggles, scarf);
+    this.group.add(this.pilotGroup);
+
+    // Parachute canopy + shroud risers anchored cleanly at shoulders
+    this.chuteGroup.position.set(0, 0.28, 0);
+    this.chuteGroup.scale.setScalar(0.01);
+    this.chuteGroup.visible = false;
+
+    const canopyGeo = new THREE.SphereGeometry(3.4, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.46);
+    const canopyMat = getSharedToyMaterial({
+      color: 0xf6f3ea,
+      roughness: 0.72,
+      side: THREE.DoubleSide,
+    });
+    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+    canopy.position.y = 3.2;
+    canopy.castShadow = true;
+    this.chuteGroup.add(canopy);
+
+    const stripeMat = getSharedToyMaterial({
+      color: 0xd9483b,
+      roughness: 0.68,
+      side: THREE.DoubleSide,
+    });
+    const ventCap = new THREE.Mesh(new THREE.SphereGeometry(3.43, 16, 4, 0, Math.PI * 2, 0, 0.34), stripeMat);
+    ventCap.position.y = 3.2;
+    this.chuteGroup.add(ventCap);
+
+    const cordMat = new THREE.LineBasicMaterial({ color: 0xd8dce0 });
+    const cordPts: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      cordPts.push(0, 0, 0, Math.cos(a) * 3.1, 4.15, Math.sin(a) * 3.1);
+    }
+    const cordGeo = new THREE.BufferGeometry();
+    cordGeo.setAttribute('position', new THREE.Float32BufferAttribute(cordPts, 3));
+    this.chuteGroup.add(new THREE.LineSegments(cordGeo, cordMat));
+
+    this.group.add(this.chuteGroup);
+    scene.add(this.group);
+  }
+
+  public trigger(planePos: Vec3, planeVel: Vec3, planeQuat: Quat, currentCamPos?: THREE.Vector3): void {
+    this.active = true;
+    this.finished = false;
+    this.phase = 'leap';
+    this.phaseTimer = 0;
+    this.totalTimer = 0;
+    this.chuteOpen = 0;
+    this.swayTime = 0;
+
+    // Launch pilot clear upward/aft out of the open cockpit
+    const localStart = qRotateVec(planeQuat, { x: 0, y: 1.35, z: 0.15 });
+    const kick = qRotateVec(planeQuat, { x: 0, y: 14.5, z: 2.2 });
+    this.pos.set(planePos.x + localStart.x, planePos.y + localStart.y, planePos.z + localStart.z);
+    this.vel.set(planeVel.x * 0.55 + kick.x, planeVel.y * 0.55 + kick.y, planeVel.z * 0.55 + kick.z);
+
+    this.group.position.copy(this.pos);
+    this.group.rotation.set(0, Math.atan2(-planeVel.x, -planeVel.z), 0);
+    this.pilotGroup.rotation.set(0, 0, 0);
+    this.chuteGroup.visible = false;
+    this.chuteGroup.scale.setScalar(0.01);
+    this.group.visible = true;
+
+    if (currentCamPos) {
+      this.camPos.copy(currentCamPos);
+    } else {
+      this.camPos.copy(this.pos).add(new THREE.Vector3(0, 3, 10));
+    }
+    this.camLook.copy(this.pos);
+  }
+
+  public skipToRespawn(): void {
+    if (this.active && this.phase !== 'leap') {
+      this.finished = true;
+    }
+  }
+
+  public isFinished(): boolean {
+    return this.finished;
+  }
+
+  public reset(): void {
+    this.active = false;
+    this.finished = false;
+    this.phase = 'idle';
+    this.phaseTimer = 0;
+    this.totalTimer = 0;
+    this.chuteOpen = 0;
+    this.group.visible = false;
+    this.chuteGroup.visible = false;
+  }
+
+  public update(dt: number, getGroundHeight: (x: number, z: number) => number): void {
+    if (!this.active || this.finished) return;
+    this.phaseTimer += dt;
+    this.totalTimer += dt;
+    this.swayTime += dt;
+
+    const groundY = Math.max(0.2, getGroundHeight(this.pos.x, this.pos.z));
+    const agl = this.pos.y - groundY;
+
+    if (this.phase === 'leap') {
+      this.vel.y -= 9.81 * dt;
+      this.vel.multiplyScalar(Math.max(0, 1 - 0.85 * dt));
+      this.pos.addScaledVector(this.vel, dt);
+      this.pilotGroup.rotation.x += 1.6 * dt;
+
+      if (this.phaseTimer >= 0.72 || (agl < 85 && this.phaseTimer >= 0.25)) {
+        this.phase = 'chute';
+        this.phaseTimer = 0;
+        this.chuteGroup.visible = true;
+      }
+    } else if (this.phase === 'chute') {
+      this.chuteOpen = clamp(this.phaseTimer / 0.5, 0.02, 1);
+      const canopyRadius = lerp(0.15, 1.0, this.chuteOpen);
+      const canopyHeight = lerp(0.4, 1.0, this.chuteOpen);
+      this.chuteGroup.scale.set(canopyRadius, canopyHeight, canopyRadius);
+
+      // Parachute horizontal damping & steady smooth terminal descent ~ 6.2 m/s
+      const horizDecay = Math.max(0, 1 - 2.4 * dt);
+      this.vel.x *= horizDecay;
+      this.vel.z *= horizDecay;
+      const targetSink = -6.2;
+      this.vel.y = lerp(this.vel.y, targetSink, clamp(dt * 4.5, 0, 1));
+      this.pos.addScaledVector(this.vel, dt);
+
+      const swayRoll = Math.sin(this.swayTime * 1.9) * 0.14 * this.chuteOpen;
+      const swayPitch = Math.cos(this.swayTime * 1.45) * 0.09 * this.chuteOpen;
+      this.group.rotation.z = swayRoll;
+      this.group.rotation.x = swayPitch;
+      this.pilotGroup.rotation.x = lerp(this.pilotGroup.rotation.x, 0, clamp(dt * 6, 0, 1));
+    } else if (this.phase === 'landed') {
+      this.group.rotation.x = lerp(this.group.rotation.x, 0, clamp(dt * 6, 0, 1));
+      this.group.rotation.z = lerp(this.group.rotation.z, 0, clamp(dt * 6, 0, 1));
+      this.chuteGroup.scale.y = lerp(this.chuteGroup.scale.y, 0.15, clamp(dt * 4, 0, 1));
+      this.chuteGroup.scale.x = lerp(this.chuteGroup.scale.x, 1.15, clamp(dt * 3, 0, 1));
+      this.chuteGroup.scale.z = this.chuteGroup.scale.x;
+      if (this.phaseTimer >= 1.25) {
+        this.finished = true;
+      }
+    }
+
+    if (this.phase !== 'landed' && this.pos.y <= groundY + 0.85) {
+      this.pos.y = groundY + 0.85;
+      this.vel.set(0, 0, 0);
+      this.phase = 'landed';
+      this.phaseTimer = 0;
+    }
+
+    if (this.totalTimer >= 10.5) {
+      this.finished = true;
+    }
+
+    this.group.position.copy(this.pos);
+  }
+
+  public updateCamera(
+    camera: THREE.PerspectiveCamera,
+    isFirstPerson: boolean,
+    planePos: Vec3,
+    dt: number,
+  ): void {
+    if (!this.active) return;
+
+    // Pilot is visible only in 3rd-person chute view; hidden in 1st-person eye view
+    this.pilotGroup.visible = !isFirstPerson;
+
+    if (isFirstPerson) {
+      this.tmpTargetPos.set(this.pos.x, this.pos.y + 0.56, this.pos.z);
+      // Watch tumbling empty aircraft below during early leap, then horizon with parachute sway
+      this.tmpTargetLook.set(planePos.x, planePos.y, planePos.z);
+      const planeBias = clamp(1 - this.totalTimer * 0.22, 0.25, 0.9);
+      this.tmpDir
+        .set(
+          Math.sin(this.group.rotation.y) * -28,
+          this.pos.y - 9,
+          Math.cos(this.group.rotation.y) * -28,
+        )
+        .add(this.pos);
+      this.tmpTargetLook.lerp(this.tmpDir, 1 - planeBias);
+      camera.position.lerp(this.tmpTargetPos, clamp(dt * 12, 0, 1));
+      this.camLook.lerp(this.tmpTargetLook, clamp(dt * 6, 0, 1));
+      camera.up.set(Math.sin(this.swayTime * 1.6) * 0.06, 1, 0).normalize();
+      camera.lookAt(this.camLook);
+      camera.fov = lerp(camera.fov, 76, clamp(dt * 6, 0, 1));
+      camera.updateProjectionMatrix();
+    } else {
+      const yaw = this.group.rotation.y;
+      const dist = 11.5;
+      this.tmpTargetPos.set(
+        this.pos.x + Math.sin(yaw) * dist,
+        this.pos.y + 3.4,
+        this.pos.z + Math.cos(yaw) * dist,
+      );
+      this.tmpTargetLook.set(this.pos.x, this.pos.y + 2.4, this.pos.z);
+      this.camPos.lerp(this.tmpTargetPos, clamp(dt * 5.5, 0, 1));
+      this.camLook.lerp(this.tmpTargetLook, clamp(dt * 7, 0, 1));
+      camera.position.copy(this.camPos);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(this.camLook);
+      camera.fov = lerp(camera.fov, 60, clamp(dt * 6, 0, 1));
+      camera.updateProjectionMatrix();
+    }
+  }
+}

@@ -8,9 +8,11 @@ import {
   computeBallisticLeadPoint,
 } from '../physics/ballistics';
 import { DebrisSystem } from '../physics/debris';
+import { resolveBuildingCollisions } from '../physics/buildingCollision';
 import { WarThunderInstructor } from '../physics/instructor';
 import { Vec3, clamp, qRotateVec, v3DistSq, v3Dot, v3Len, v3Norm, v3Sub } from '../physics/math';
 import { AIRFIELDS, getVisualTerrainHeight } from '../world/islandTerrain';
+import { ColliderWorld } from '../world/colliderWorld';
 import { AircraftEntity } from './aircraftEntity';
 
 export const AI_VISION_RANGE_M = 1000;
@@ -39,12 +41,14 @@ export interface AiStepContext {
   player: AircraftEntity;
   cameraPos: Vec3;
   terrainQuery: TerrainQueryFn;
+  colliders: ColliderWorld;
   debris: DebrisSystem;
   ballistics: BallisticsSystem;
   onSmoke: (pos: Vec3) => void;
   onFuelLeak: (pos: Vec3, vel: Vec3) => void;
   onShotAudio: (ev: FiredShotAudioEvent, distM: number) => void;
-  onAircraftDown: (victimTeam: 'blue' | 'red', attackerId: string | undefined, name: string) => void;
+  onAircraftDown: (victimTeam: 'blue' | 'red', attackerId: string | undefined, name: string, victimId?: string) => void;
+  onCrashExplosion?: (pos: Vec3) => void;
 }
 
 export class AiFleetManager {
@@ -454,7 +458,7 @@ export class AiFleetManager {
         slot.killReported = true;
         slot.triggerHeld = false;
         this.notifyKill(slot.team);
-        ctx.onAircraftDown(slot.team, undefined, spec.nameRu);
+        ctx.onAircraftDown(slot.team, undefined, spec.nameRu, slot.entity.id);
       }
 
       if (slot.evadeTimer > 0) slot.evadeTimer -= dt;
@@ -606,6 +610,7 @@ export class AiFleetManager {
         const subSteps = effDt > 1 / 55 ? 2 : 1;
         const subDt = effDt / subSteps;
         for (let i = 0; i < subSteps; i++) {
+          const prevAiPos = { ...ent.flight.pos };
           const evs = stepFlightPhysics(
             ent.flight,
             spec,
@@ -623,6 +628,11 @@ export class AiFleetManager {
             terrainQuery,
           );
           ent.handleDamageEvents(evs, debris);
+          // Solid buildings for AI too — no ghosting through towers/houses.
+          if (ctx.colliders && !ent.damage.destroyed) {
+            const colEvs = resolveBuildingCollisions(ctx.colliders, ent, prevAiPos);
+            if (colEvs.length > 0) ent.handleDamageEvents(colEvs, debris);
+          }
         }
       }
 
@@ -671,6 +681,9 @@ export class AiFleetManager {
 
       // Ground crash cleanup & fast respawn near team home base while match is active
       if (deadOrCrippled && (ent.flight.isOnGround || ent.flight.pos.y <= 1.2)) {
+        if (camDist < 3200) {
+          ctx.onCrashExplosion?.(ent.flight.pos);
+        }
         slot.respawnTimer = this.matchWinner === null ? 12.0 : 9999;
         ent.root.visible = false;
       }

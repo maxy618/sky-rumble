@@ -9,10 +9,18 @@ export interface BoxCollider {
   minZ: number;
   maxZ: number;
   kind: 'building' | 'bridge' | 'ship' | 'balloon';
-  shape?: 'box' | 'cylinder';
+  shape?: 'box' | 'cylinder' | 'obb';
   cylX?: number;
   cylZ?: number;
   cylRadius?: number;
+  // Oriented box (rotated around Y by yaw, matching THREE rotation.y):
+  // world = center + R(yaw) * local, R = [[cos, sin], [-sin, cos]] in (x,z).
+  obbX?: number;
+  obbZ?: number;
+  obbHalfX?: number;
+  obbHalfZ?: number;
+  obbCos?: number;
+  obbSin?: number;
   radius?: number;
   center?: Vec3;
   onHit?: () => void;
@@ -97,6 +105,42 @@ export class ColliderWorld {
     });
   }
 
+  public addBoxOriented(
+    id: string,
+    cx: number,
+    cz: number,
+    halfX: number,
+    halfZ: number,
+    yaw: number,
+    minY: number,
+    maxY: number,
+    kind: BoxCollider['kind'] = 'building',
+  ): void {
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    // World AABB of the rotated footprint (for spatial-hash insertion only;
+    // the exact test below uses the oriented frame).
+    const ex = Math.abs(c) * halfX + Math.abs(s) * halfZ;
+    const ez = Math.abs(s) * halfX + Math.abs(c) * halfZ;
+    this.addBox({
+      id,
+      minX: cx - ex,
+      maxX: cx + ex,
+      minY,
+      maxY,
+      minZ: cz - ez,
+      maxZ: cz + ez,
+      kind,
+      shape: 'obb',
+      obbX: cx,
+      obbZ: cz,
+      obbHalfX: halfX,
+      obbHalfZ: halfZ,
+      obbCos: c,
+      obbSin: s,
+    });
+  }
+
   public addBalloon(id: string, pos: Vec3, radius: number, onPop: () => void): void {
     this.dynamicBalloons.push({ id, pos, radius, alive: true, onPop });
   }
@@ -131,6 +175,46 @@ export class ColliderWorld {
   public queryPointCollisionDetailed(pos: Vec3, radius: number): CollisionHit | null {
     let result: CollisionHit | null = null;
     this.forEachBoxInRect(pos.x - radius, pos.x + radius, pos.z - radius, pos.z + radius, (b) => {
+      if (b.shape === 'obb' && b.obbX !== undefined && b.obbZ !== undefined && b.obbHalfX !== undefined && b.obbHalfZ !== undefined && b.obbCos !== undefined && b.obbSin !== undefined) {
+        if (pos.y + radius < b.minY || pos.y - radius > b.maxY) return false;
+        const dx = pos.x - b.obbX;
+        const dz = pos.z - b.obbZ;
+        // World -> local (inverse rotation): lx = c*dx - s*dz, lz = s*dx + c*dz
+        const lx = b.obbCos * dx - b.obbSin * dz;
+        const lz = b.obbSin * dx + b.obbCos * dz;
+        const penX = b.obbHalfX + radius - Math.abs(lx);
+        const penZ = b.obbHalfZ + radius - Math.abs(lz);
+        if (penX <= 0 || penZ <= 0) return false;
+        const penTop = b.maxY - (pos.y - radius);
+        const penBot = pos.y + radius - b.minY;
+        let lnx = 0;
+        let lny = 0;
+        let lnz = 0;
+        let bestPen = penX;
+        if (penX <= penZ && penX <= penTop && penX <= penBot) {
+          lnx = lx >= 0 ? 1 : -1;
+        } else if (penZ <= penTop && penZ <= penBot) {
+          bestPen = penZ;
+          lnz = lz >= 0 ? 1 : -1;
+        } else if (penTop <= penBot) {
+          bestPen = penTop;
+          lny = 1;
+        } else {
+          bestPen = penBot;
+          lny = -1;
+        }
+        // Local -> world normal: wx = c*lx + s*lz, wz = -s*lx + c*lz
+        const wnx = b.obbCos * lnx + b.obbSin * lnz;
+        const wnz = -b.obbSin * lnx + b.obbCos * lnz;
+        const pushDist = bestPen + 0.02;
+        result = {
+          collider: b,
+          pushOut: { x: wnx * pushDist, y: lny * pushDist, z: wnz * pushDist },
+          normal: { x: wnx, y: lny, z: wnz },
+        };
+        return true;
+      }
+
       if (b.shape === 'cylinder' && b.cylX !== undefined && b.cylZ !== undefined && b.cylRadius !== undefined) {
         if (pos.y + radius < b.minY || pos.y - radius > b.maxY) return false;
         const dx = pos.x - b.cylX;
@@ -246,10 +330,6 @@ export class ColliderWorld {
     next: Vec3,
     getTerrainHeight: (x: number, z: number) => number,
   ): { hit: boolean; pos: Vec3; isWater: boolean; targetBalloonId?: string } | null {
-    const mx = (prev.x + next.x) * 0.5;
-    const my = (prev.y + next.y) * 0.5;
-    const mz = (prev.z + next.z) * 0.5;
-
     const th = getTerrainHeight(next.x, next.z);
     if (next.y <= th) {
       return { hit: true, pos: { x: next.x, y: th, z: next.z }, isWater: th <= 0.1 };
@@ -257,9 +337,9 @@ export class ColliderWorld {
 
     for (const bl of this.dynamicBalloons) {
       if (!bl.alive) continue;
-      const dx = mx - bl.pos.x;
-      const dy = my - bl.pos.y;
-      const dz = mz - bl.pos.z;
+      const dx = next.x - bl.pos.x;
+      const dy = next.y - bl.pos.y;
+      const dz = next.z - bl.pos.z;
       if (dx * dx + dy * dy + dz * dz <= (bl.radius + 1.5) * (bl.radius + 1.5)) {
         bl.alive = false;
         bl.onPop();
@@ -267,22 +347,46 @@ export class ColliderWorld {
       }
     }
 
+    // Swept test: sample the segment every ~2.5 m so fast bullets can never
+    // tunnel through thin walls/houses between physics steps.
+    const segLen = Math.hypot(next.x - prev.x, next.y - prev.y, next.z - prev.z);
+    const steps = Math.max(1, Math.min(24, Math.ceil(segLen / 2.5)));
+    const minX = Math.min(prev.x, next.x);
+    const maxX = Math.max(prev.x, next.x);
+    const minZ = Math.min(prev.z, next.z);
+    const maxZ = Math.max(prev.z, next.z);
     let hitPos: Vec3 | null = null;
-    this.forEachBoxInRect(mx, mx, mz, mz, (b) => {
-      if (b.shape === 'cylinder' && b.cylX !== undefined && b.cylZ !== undefined && b.cylRadius !== undefined) {
-        if (my >= b.minY && my <= b.maxY) {
-          const dx = mx - b.cylX;
-          const dz = mz - b.cylZ;
-          if (dx * dx + dz * dz <= b.cylRadius * b.cylRadius) {
-            hitPos = { x: mx, y: my, z: mz };
+    this.forEachBoxInRect(minX, maxX, minZ, maxZ, (b) => {
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const px = prev.x + (next.x - prev.x) * t;
+        const py = prev.y + (next.y - prev.y) * t;
+        const pz = prev.z + (next.z - prev.z) * t;
+        if (py < b.minY || py > b.maxY) continue;
+        if (b.shape === 'obb' && b.obbX !== undefined && b.obbZ !== undefined && b.obbHalfX !== undefined && b.obbHalfZ !== undefined && b.obbCos !== undefined && b.obbSin !== undefined) {
+          const dx = px - b.obbX;
+          const dz = pz - b.obbZ;
+          const lx = b.obbCos * dx - b.obbSin * dz;
+          const lz = b.obbSin * dx + b.obbCos * dz;
+          if (Math.abs(lx) <= b.obbHalfX && Math.abs(lz) <= b.obbHalfZ) {
+            hitPos = { x: px, y: py, z: pz };
             return true;
           }
+          continue;
         }
-        return false;
-      }
-      if (mx >= b.minX && mx <= b.maxX && my >= b.minY && my <= b.maxY && mz >= b.minZ && mz <= b.maxZ) {
-        hitPos = { x: mx, y: my, z: mz };
-        return true;
+        if (b.shape === 'cylinder' && b.cylX !== undefined && b.cylZ !== undefined && b.cylRadius !== undefined) {
+          const dx = px - b.cylX;
+          const dz = pz - b.cylZ;
+          if (dx * dx + dz * dz <= b.cylRadius * b.cylRadius) {
+            hitPos = { x: px, y: py, z: pz };
+            return true;
+          }
+          continue;
+        }
+        if (px >= b.minX && px <= b.maxX && pz >= b.minZ && pz <= b.maxZ) {
+          hitPos = { x: px, y: py, z: pz };
+          return true;
+        }
       }
       return false;
     });

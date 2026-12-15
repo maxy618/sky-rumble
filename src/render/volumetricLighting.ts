@@ -288,10 +288,10 @@ export class VolumetricLightingSystem {
 
   public setQuality(quality: QualityPreset): void {
     this.quality = quality;
-    this.shaftsInst.count = quality === 'ultra' ? 64 : quality === 'high' ? 48 : quality === 'medium' ? 24 : 0;
+    this.shaftsInst.count = quality === 'high' ? 48 : quality === 'medium' ? 24 : 0;
     this.shaftsInst.visible = quality !== 'low';
     this.searchlightsInst.visible = quality !== 'low';
-    this.lampConesInst.visible = (quality === 'high' || quality === 'ultra') && this.lampConeCount > 0;
+    this.lampConesInst.visible = quality === 'high' && this.lampConeCount > 0;
   }
 
   public update(dt: number, camera: THREE.Camera, theme: AtmosphereTheme, overcast: number): void {
@@ -299,13 +299,12 @@ export class VolumetricLightingSystem {
     const weatherFade = 1 - clamp(overcast * 0.88, 0, 0.94);
 
     // 1. Sun / Moon RTX-style Crepuscular Rays snapped to 420 m grid cells around camera XZ
-    const shaftCount = this.quality === 'ultra' ? 64 : this.quality === 'high' ? 48 : this.quality === 'medium' ? 24 : 0;
+    const shaftCount = this.quality === 'high' ? 48 : this.quality === 'medium' ? 24 : 0;
     const isDaySun = theme.sunDir.y > -0.06;
     const activeCelestial = isDaySun ? theme.sunDir : theme.moonDir;
     const baseStrength = isDaySun ? theme.godRayStrength : Math.max(theme.godRayStrength, theme.nightFactor * 0.30);
     const highSunAtten = isDaySun ? 1.0 - clamp((activeCelestial.y - 0.35) / 0.55, 0, 0.58) : 1.0;
-    const rtxBoost = this.quality === 'ultra' ? 1.18 : 1.0;
-    const shaftOpacity = clamp(baseStrength * highSunAtten * weatherFade * (isDaySun ? 0.22 : 0.075) * rtxBoost, 0, 0.30);
+        const shaftOpacity = clamp(baseStrength * highSunAtten * weatherFade * (isDaySun ? 0.22 : 0.075), 0, 0.30);
 
     this.shaftsInst.visible = shaftCount > 0 && shaftOpacity > 0.004 && activeCelestial.y > -0.05;
     if (this.shaftsInst.visible) {
@@ -313,7 +312,7 @@ export class VolumetricLightingSystem {
       this.shaftsMat.uniforms.uTime.value = this.elapsed;
       this.shaftsMat.uniforms.uOpacity.value = shaftOpacity;
       this.shaftsMat.uniforms.uSunDir.value.copy(activeCelestial).normalize();
-      this.shaftsMat.uniforms.uMieBoost.value = this.quality === 'ultra' ? (isDaySun ? 1.45 : 0.65) : isDaySun ? 0.95 : 0.35;
+      this.shaftsMat.uniforms.uMieBoost.value = isDaySun ? 0.95 : 0.35;
       if (isDaySun) {
         this.tmpColor.copy(theme.sunColor);
         this.shaftsMat.uniforms.uColor.value.copy(this.tmpColor).lerp(WARM_RAY_TINT, 0.22);
@@ -378,7 +377,7 @@ export class VolumetricLightingSystem {
     }
 
     // 3. Night Street-Lamp Cones
-    const lampVis = (this.quality === 'high' || this.quality === 'ultra') && this.lampConeCount > 0 && night > 0.20;
+    const lampVis = this.quality === 'high' && this.lampConeCount > 0 && night > 0.20;
     this.lampConesInst.visible = lampVis;
     if (lampVis) {
       this.lampConesMat.uniforms.uTime.value = this.elapsed;

@@ -12,6 +12,7 @@ import {
   qMul,
   qNorm,
   qRotateVec,
+  smoothstep,
   v3,
   v3Add,
   v3Cross,
@@ -63,7 +64,12 @@ export interface FlightState {
   fuelSec: number;
   maxFuelSec: number;
   gBlackout: number; // -1 redout .. 0 clear .. +1 blackout
+  gStamina: number; // 0 exhausted .. 1 fresh pilot G-tolerance reserve
   gLocActive: boolean;
+  /** Seconds spent pinned at full blackout (|gBlackout| >= 0.96). True
+   *  unconsciousness (G-LOC) only triggers after a sustained exposure, so
+   *  a brief loop-entry blackout peak never kills the controls. */
+  gLocTimer: number;
   gearPos: number; // 0=up, 1=down
   flapsPos: number; // 0..1
   flapsStage: FlapsStage;
@@ -123,7 +129,9 @@ export function createFlightState(
     fuelSec: 1200,
     maxFuelSec: 1200,
     gBlackout: 0,
+    gStamina: 1.0,
     gLocActive: false,
+    gLocTimer: 0,
     gearPos: gearDown ? 1 : 0,
     flapsPos: 0,
     flapsStage: 0,
@@ -374,9 +382,9 @@ export function stepFlightPhysics(
     damage.engineDead || damage.parts.propeller.detached || state.fuelSec <= 0
       ? 24
       : state.throttle > 1.01
-        ? 130
+        ? 112
         : state.throttle > 0.94
-          ? 106
+          ? 102
           : 74 + state.throttle * 20;
   const heatRate = targetTemp > state.engineTempC ? 0.045 : 0.065;
   state.engineTempC = lerp(state.engineTempC, targetTemp, 1 - Math.exp(-heatRate * dt * 2.2));
@@ -390,9 +398,9 @@ export function stepFlightPhysics(
   const oilRate = (targetOil > state.oilTempC ? 0.025 : 0.035) * (damage.oilLeakRate > 0 ? 2.2 : 1.0);
   state.oilTempC = lerp(state.oilTempC, targetOil, 1 - Math.exp(-oilRate * dt * 2.0));
 
-  if ((state.engineTempC > 127 || state.oilTempC > 112) && !damage.engineDead && !damage.destroyed) {
+  if ((state.engineTempC > 135 || state.oilTempC > 118) && !damage.engineDead && !damage.destroyed) {
     events.push(
-      ...applyPartDamage(state.id, spec, damage, 'engine', 4.5 * dt, state.pos, state.quat, state.vel, 'overheat'),
+      ...applyPartDamage(state.id, spec, damage, 'engine', 2.2 * dt, state.pos, state.quat, state.vel, 'overheat'),
     );
   }
 
@@ -476,7 +484,13 @@ export function stepFlightPhysics(
 
     // Component of airflow along panel normal vs chordwise aft (+Z)
     const vn = v3Dot(flowDir, panel.normal);
-    const va = Math.max(0.15, flowDir.z); // airflow along +Z (nose->tail)
+    const va = flowDir.z; // signed: negative when flow comes from ahead of the panel (tail-first flight)
+    // Panel angle of attack. The old max(0.15, va) clamp folded angles past
+    // 90 degrees back into the linear range: in a down-loop exit the
+    // velocity lags so far that flowDir.z goes negative at the tail, alpha
+    // wrapped to the opposite sign, lift reversed, and the roll/yaw axes
+    // diverged into a spin. atan2 with the signed va keeps alpha continuous
+    // through 90 degrees (flat-plate regime, handled by computeCl).
     let alpha = Math.atan2(vn, va);
 
     // Control surface camber / effective angle shifts
@@ -489,10 +503,22 @@ export function stepFlightPhysics(
     if (panel.flapWeight > 0) {
       alpha += state.flapsPos * 0.145 * panel.flapWeight;
     }
+    // Elevator: split lift into base (flow over the tailplane at its local
+    // alpha) plus a control increment. When the tailplane is stalled (deep
+    // negative alpha in a down-loop entry, where velocity lags the nose),
+    // the base lift reverses sign and fights the elevator — the old model
+    // folded the deflection into alpha, so a stalled tail produced nose-up
+    // torque against full nose-down stick and the down-loop stalled out.
+    // A real elevator in separated flow still deflects the slipstream, so
+    // the increment keeps the correct sign with reduced authority.
+    let elevatorClAdd = 0;
     if (panel.elevatorWeight > 0) {
-      // Pitch up (+1) -> tail pushes DOWN (-Y); crisp War Thunder elevator authority up to 430 km/h
-      const speedCompress = 1 / (1 + Math.pow(state.iasKmh / 430, 2));
-      alpha -= state.elevatorDeflect * 0.40 * spec.pitchAuthority * speedCompress;
+      const speedCompress = 1 / (1 + Math.pow(state.iasKmh / 650, 2));
+      const baseStallRad = (panel.stallDeg * Math.PI) / 180;
+      const postStallExcessRad = Math.max(0, Math.abs(alpha) - baseStallRad);
+      const eff = 1 - 0.55 * clamp(postStallExcessRad / (15 * Math.PI / 180), 0, 1);
+      elevatorClAdd =
+        -state.elevatorDeflect * 0.40 * spec.pitchAuthority * speedCompress * panel.clSlope * eff;
     }
     if (panel.rudderWeight > 0) {
       // Yaw right (+1) -> tail pushes LEFT (-X), negative alpha shift on +X normal
@@ -505,7 +531,8 @@ export function stepFlightPhysics(
         : panel.clMax;
     const cl =
       computeCl(alpha, panel.clZero, panel.clSlope, clMaxPanel, panel.stallDeg) *
-      (panel.partId === 'wing_l' || panel.partId === 'wing_r' ? geLiftMul : 1);
+        (panel.partId === 'wing_l' || panel.partId === 'wing_r' ? geLiftMul : 1) +
+      elevatorClAdd;
     const cdInduced =
       ((cl * cl) / (Math.PI * panel.aspectRatio * spec.oswaldEfficiency)) *
       (panel.partId === 'wing_l' || panel.partId === 'wing_r' ? geInducedMul : 1);
@@ -571,6 +598,16 @@ export function stepFlightPhysics(
     torqueBody.x += -state.angVel.x * dampScale * 5.2;
     torqueBody.y += -state.angVel.y * dampScale * 7.5;
     torqueBody.z += -state.angVel.z * dampScale * (intactWingCount === 2 ? 7.5 : intactWingCount === 1 ? 5.2 : 2.8);
+    // Deep negative-alpha / high-beta flight (down-loop transit): wing lift
+    // slope flattens and reverses past the stall, so panel roll damping
+    // collapses and wz diverges into a spin. Fin + tailplane damping in
+    // separated flow keeps the roll axis sane through the maneuver.
+    const betaRad = Math.atan2(vBody.x, Math.max(12, -vBody.z));
+    const sepRoll = Math.max(
+      smoothstep(8, 14, -state.aoaDeg),
+      smoothstep(0.07, 0.14, Math.abs(betaRad)),
+    );
+    if (sepRoll > 0) torqueBody.z += -state.angVel.z * dampScale * 9.0 * sepRoll;
   } else {
     torqueBody.x += -state.angVel.x * dampScale * 0.35;
     torqueBody.y += -state.angVel.y * dampScale * 0.35;
@@ -589,28 +626,58 @@ export function stepFlightPhysics(
     }
   }
 
-  // Convert body aero force to world space & compute smoothed G-load + War Thunder cumulative G-LOC
+  // Convert body aero force to world space & compute smoothed G-load + physiological G-stamina & G-LOC
   const massKg = computeCurrentMassKg(spec, damage);
   const liftYBody = forceBody.y;
   const rawGLoad = liftYBody / (massKg * 9.81);
   state.gLoad = lerp(state.gLoad, rawGLoad, 1 - Math.exp(-18 * dt));
-  if (state.gLoad > 5.2) {
-    const rate = (state.gLoad - 4.9) * 0.145 + Math.max(0, state.gLoad - 7.5) * 0.12;
+
+  if (state.gLoad > 4.2) {
+    state.gStamina = clamp(state.gStamina - (state.gLoad - 4.2) * 0.085 * dt, 0, 1);
+  } else if (state.gLoad < -1.8) {
+    state.gStamina = clamp(state.gStamina - (-1.8 - state.gLoad) * 0.13 * dt, 0, 1);
+  } else if (state.gLoad <= 3.6 && state.gLoad >= -1.2) {
+    const stamRecRate = Math.abs(state.gLoad) < 2.2 ? 0.13 : 0.06;
+    state.gStamina = clamp(state.gStamina + stamRecRate * dt, 0, 1);
+  }
+
+  const posThresh = lerp(4.2, 5.8, state.gStamina);
+  const negThresh = lerp(-1.8, -2.7, state.gStamina);
+  if (state.gLoad > posThresh) {
+    const rate = (state.gLoad - posThresh) * 0.17 + Math.max(0, state.gLoad - 7.4) * 0.14;
     state.gBlackout = clamp(state.gBlackout + rate * dt, -1, 1);
-  } else if (state.gLoad < -2.4) {
-    const rate = (-2.2 - state.gLoad) * 0.24;
+  } else if (state.gLoad < negThresh) {
+    const rate = (negThresh - state.gLoad) * 0.25;
     state.gBlackout = clamp(state.gBlackout - rate * dt, -1, 1);
   } else {
-    const recRate = state.gLocActive ? 0.34 : 0.52;
+    const recRate = state.gLocActive ? 0.8 : 0.62;
     if (Math.abs(state.gBlackout) <= recRate * dt) {
       state.gBlackout = 0;
     } else {
       state.gBlackout -= Math.sign(state.gBlackout) * recRate * dt;
     }
   }
-  if (Math.abs(state.gBlackout) >= 0.96) {
+  // True unconsciousness needs SUSTAINED full blackout under a still-hard
+  // pull (~0.9 s pinned at |gBlackout| >= 0.96 with gLoad > 6.8). A normal
+  // loop pins blackout at entry (gLoad 6-7) but unloads through the top
+  // (gLoad falls below 6.8) before the timer fires - the pilot stays
+  // conscious (greyout authority scaling still applies) and flies the
+  // loop through. A sustained max-G turn keeps gLoad > 6.8 and blacks
+  // him out properly. Timer decays quickly once the pull eases.
+  // Negative-G unconsciousness needs a far harder pull than positive: a
+  // down-loop sustains gLoad -6..-7 with redout pinned for seconds and
+  // must stay flyable (the pilot is rotating through it, not holding a
+  // max-negative-G turn). Only a sustained extreme negative pull LOCs.
+  if (Math.abs(state.gBlackout) >= 0.96 && (state.gLoad > 6.8 || state.gLoad < -7.4)) {
+    state.gLocTimer += dt;
+  } else if (Math.abs(state.gBlackout) < 0.9) {
+    state.gLocTimer = 0;
+  } else {
+    state.gLocTimer *= Math.exp(-2.5 * dt);
+  }
+  if (state.gLocTimer > 0.9) {
     state.gLocActive = true;
-  } else if (Math.abs(state.gBlackout) <= 0.46) {
+  } else if (Math.abs(state.gBlackout) <= 0.68) {
     state.gLocActive = false;
   }
 

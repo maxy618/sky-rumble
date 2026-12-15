@@ -4,6 +4,7 @@ import { ColliderWorld } from '../world/colliderWorld';
 import { buildAirfield } from '../world/airfield';
 import { buildTownAndHarbor } from '../world/townAndHarbor';
 import { buildLivingProps } from '../world/livingProps';
+import { createRailCurve, RAIL_CONTROL_POINTS } from '../world/roadNetwork';
 import {
   buildIslandTerrainMesh,
   getVisualTerrainHeight,
@@ -93,5 +94,44 @@ describe('World Grounding, Twin-Frontline Theatre & Performance Budget', () => {
     expect(colliders.boxes.some((b) => b.id === 'carrier_hull')).toBe(true);
     expect(colliders.boxes.some((b) => b.id === 'factory_hall_0')).toBe(true);
     expect(colliders.boxes.some((b) => b.id === 'downtown_grand_spire_t0')).toBe(true);
+  });
+
+  it('keeps the railway corridor completely clear of building colliders so trains pass through', () => {
+    const scene = new THREE.Scene();
+    const colliders = new ColliderWorld();
+    buildIslandTerrainMesh(scene);
+    buildAirfield(scene, colliders);
+    buildTownAndHarbor(scene, colliders);
+    buildLivingProps(scene, colliders, () => {}, () => {});
+
+    // Sample the exact closed spline the train rides on (220 points).
+    const curve = createRailCurve();
+    expect(RAIL_CONTROL_POINTS.length).toBeGreaterThanOrEqual(20);
+    const railPts: Array<[number, number]> = [];
+    const N = 220;
+    for (let i = 0; i < N; i++) {
+      const p = curve.getPointAt(i / N);
+      railPts.push([p.x, p.z]);
+    }
+
+    const minDistToRail = (x: number, z: number): number => {
+      let best = Infinity;
+      for (const [rx, rz] of railPts) {
+        const d = Math.hypot(x - rx, z - rz);
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
+    // 0 building colliders whose footprint (expanded by 8 m) intersects the rail spline.
+    const offenders: string[] = [];
+    for (const b of colliders.boxes) {
+      if (b.kind !== 'building') continue;
+      const cx = (b.minX + b.maxX) / 2;
+      const cz = (b.minZ + b.maxZ) / 2;
+      const halfDiag = Math.hypot(b.maxX - b.minX, b.maxZ - b.minZ) / 2;
+      if (minDistToRail(cx, cz) < halfDiag + 8) offenders.push(`${b.id}@${cx.toFixed(0)},${cz.toFixed(0)}`);
+    }
+    expect(offenders, offenders.join(' | ')).toEqual([]);
   });
 });

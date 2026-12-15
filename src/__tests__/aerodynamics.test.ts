@@ -454,4 +454,69 @@ describe('I-16 Type 10 Aerodynamics & Ground Contact', () => {
     expect(gloc.gLocActive).toBe(false);
     expect(gloc.gBlackout).toBeLessThan(0.45);
   });
+
+  it('drains G-stamina under sustained high-G, keeps conscious blackout reactive, and unloads on true G-LOC', () => {
+    // 1. Sustained ~6G pull at 145 m/s drains stamina and builds blackout while still conscious.
+    const tired = createFlightState('gstam', { x: 0, y: 1200, z: 0 }, 0, 145, false);
+    const tiredDmg = createDamageState(spec);
+    let sawConsciousBlackout = false;
+    for (let i = 0; i < 120 * 6.0; i++) {
+      const spd = Math.hypot(tired.vel.x, tired.vel.y, tired.vel.z) || 145;
+      tired.vel = {
+        x: (tired.vel.x / spd) * 145,
+        y: (tired.vel.y / spd) * 145,
+        z: (tired.vel.z / spd) * 145,
+      };
+      stepFlightPhysics(
+        tired,
+        spec,
+        tiredDmg,
+        { roll: 0, pitch: 0.65, yaw: 0, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+      if (!tired.gLocActive && tired.gBlackout > 0.45 && tired.gBlackout < 0.9) sawConsciousBlackout = true;
+      if (tired.gLocActive) break;
+    }
+    expect(tired.gStamina).toBeLessThan(0.85);
+    expect(sawConsciousBlackout).toBe(true);
+
+    // 2. Conscious blackout (not G-LOC): instructor must still answer a roll input.
+    const conscious = createFlightState('gconscious', { x: 0, y: 1200, z: 0 }, 0, 120, false);
+    const consciousDmg = createDamageState(spec);
+    conscious.gBlackout = 0.65;
+    conscious.gLocActive = false;
+    const instC = new WarThunderInstructor({ x: 0, y: 0.015, z: -1 });
+    const cmdC = instC.update(conscious, spec, consciousDmg, { roll: 1, pitch: 0, yaw: 0 }, 1 / 120);
+    expect(Math.abs(cmdC.roll)).toBeGreaterThan(0.05);
+
+    // 3. True unconsciousness (G-LOC): controls relax to near-neutral damping only.
+    const uncons = createFlightState('gloc2', { x: 0, y: 1200, z: 0 }, 0, 120, false);
+    const unconsDmg = createDamageState(spec);
+    uncons.gBlackout = 1.0;
+    uncons.gLocActive = true;
+    uncons.angVel = { x: 0, y: 0, z: 0 };
+    const instU = new WarThunderInstructor({ x: 0, y: 0.015, z: -1 });
+    const cmdU = instU.update(uncons, spec, unconsDmg, { roll: 1, pitch: 1, yaw: 0 }, 1 / 120);
+    expect(Math.abs(cmdU.roll)).toBeLessThanOrEqual(0.25);
+    expect(Math.abs(cmdU.pitch)).toBeLessThanOrEqual(0.25);
+
+    // 4. Dropping the G unloads the pilot: stamina recovers and G-LOC clears.
+    tired.gLocActive = false;
+    tired.gBlackout = 0.2;
+    tired.gStamina = 0.4;
+    tired.angVel = { x: 0, y: 0, z: 0 };
+    for (let i = 0; i < 120 * 6.0; i++) {
+      stepFlightPhysics(
+        tired,
+        spec,
+        tiredDmg,
+        { roll: 0, pitch: 0, yaw: 0, throttle: 0.8, gearDown: false, flapsStage: 0, brake: 0 },
+        1 / 120,
+        openSky,
+      );
+    }
+    expect(tired.gStamina).toBeGreaterThan(0.4);
+    expect(tired.gLocActive).toBe(false);
+  });
 });

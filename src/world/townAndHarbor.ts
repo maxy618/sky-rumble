@@ -195,9 +195,14 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
   }
 
   const contColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x1ca898];
-  for (let k = 0; k < 10; k++) {
-    const cx = -990 + (k % 5) * 48;
-    const cz = -700 - Math.floor(k / 5) * 28;
+  // Container yard sits WEST of the railway corridor (rail passes ~(-835,-620) -> (-980,-790));
+  // keep every stack clear of the tracks so the train never clips through cargo.
+  const contSlots: Array<[number, number]> = [
+    [-990, -700], [-1038, -700], [-1086, -700], [-990, -728], [-1038, -728],
+    [-1086, -728], [-990, -756], [-1038, -756], [-1086, -756], [-1038, -784],
+  ];
+  for (let k = 0; k < contSlots.length; k++) {
+    const [cx, cz] = contSlots[k];
     const cont = new THREE.Mesh(
       new THREE.BoxGeometry(15, 7.0, 7.2),
       createToyMaterial({ color: contColors[k % contColors.length] }),

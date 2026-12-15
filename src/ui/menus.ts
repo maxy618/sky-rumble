@@ -11,7 +11,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.5.0';
+export const APP_VERSION = 'v0.5.1';
 
 function formatHourLabel(hour: number): string {
   const hNorm = ((hour % 24) + 24) % 24;
@@ -160,7 +160,6 @@ export class MenusView {
                 <button data-val="low">Low</button>
                 <button data-val="medium">Medium</button>
                 <button data-val="high">High</button>
-                <button data-val="ultra">Ultra RTX</button>
               </div>
             </div>
 

@@ -17,6 +17,7 @@ import {
   getVisualTerrainHeight,
   queryDrivableSurfaceHeight,
 } from './islandTerrain';
+import { createRailCurve, isNearRailway } from './roadNetwork';
 
 export interface LivingPropsRuntime {
   update: (dt: number, nightFactor?: number) => void;
@@ -157,6 +158,7 @@ export function buildLivingProps(
     if (Math.hypot(x + 240, z + 1080) < 210 || Math.hypot(x - 460, z + 1080) < 210 || Math.hypot(x + 1120, z + 1080) < 210) return false;
     if (Math.hypot(x + 520, z - 1480) < 160 || Math.hypot(x - 460, z + 1620) < 160) return false; // ground spawns
     if (computeTankRoadMask(x, z) > 0.18) return false;
+    if (isNearRailway(x, z, 22)) return false;
     return true;
   };
 
@@ -198,6 +200,7 @@ export function buildLivingProps(
     for (let k = 0; k < clusterN && blIdx < maxBroadleaf - 350; k++) {
       const cx = rx + (k === 0 ? 0 : (hash(i * 11.3 + k * 7) - 0.5) * 19);
       const cz = rz + (k === 0 ? 0 : (hash(i * 13.7 + k * 9) - 0.5) * 19);
+      if (isNearRailway(cx, cz, 20)) continue;
       const cty = k === 0 ? ty : getVisualTerrainHeight(cx, cz);
       if (cty < 4.5 || cty > 78) continue;
       const sc = 1.0 + hash(i * 7.1 + k) * 0.95;
@@ -511,41 +514,128 @@ export function buildLivingProps(
   rawGroup.add(fences);
 
   // Scenic Railway Loop routed cleanly around downtown core and crossing the Strait strictly via bridges
-  const railCurve = new THREE.CatmullRomCurve3(
-    [
-      new THREE.Vector3(640, 0, -240),
-      new THREE.Vector3(620, 0, 320),
-      new THREE.Vector3(360, 0, 560),
-      new THREE.Vector3(-420, 0, 580),
-      new THREE.Vector3(-760, 0, 180),
-      new THREE.Vector3(-820, 0, -560),
-      new THREE.Vector3(-1120, 0, -885),
-      new THREE.Vector3(-1120, 0, -1275),
-      new THREE.Vector3(-1240, 0, -1560),
-      new THREE.Vector3(-340, 0, -1620),
-      new THREE.Vector3(380, 0, -1580),
-      new THREE.Vector3(460, 0, -1275),
-      new THREE.Vector3(460, 0, -885),
-      new THREE.Vector3(620, 0, -540),
-    ],
-    true,
+  const railCurve = createRailCurve();
+  const railTrackHeight = (px: number, pz: number): number => {
+    // Bridge deck height with SMOOTH ramp blends on both approaches. The old
+    // hard switch at |z+1080|=185 made the ballast ribbon float at deck
+    // height over open water past the ramp feet (railway leaving the
+    // bridge, seen in survey tiles) and step abruptly at the boundary.
+    const deckY = Math.abs(px - 460) < 60 ? 22.15 : 26.15;
+    const dz = Math.abs(pz + 1080);
+    const groundY = Math.max(0.4, getVisualTerrainHeight(px, pz));
+    if (dz < 185) return deckY;
+    if (dz > 265) return groundY;
+    const t = (dz - 185) / 80;
+    return deckY + (groundY - deckY) * (t * t * (3 - 2 * t));
+  };
+
+  // Continuous crushed-gravel railway ballast embankment + twin metallic steel rails along entire spline (only 2 draw calls!)
+  const railSegs = 240;
+  const bPos: number[] = [];
+  const bIdx: number[] = [];
+  const rPos: number[] = [];
+  const rIdx: number[] = [];
+
+  for (let i = 0; i <= railSegs; i++) {
+    const u = (i % railSegs) / railSegs;
+    const p = railCurve.getPointAt(u);
+    const tan = railCurve.getTangentAt(u);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const rx = -tan.z / tLen;
+    const rz = tan.x / tLen;
+    const dzRail = Math.abs(p.z + 1080);
+    const gy = railTrackHeight(p.x, p.z);
+    // Blend bridge-deck profile into the embankment profile across the ramp
+    // zone (185..265 m) so crown/skirt never step at the seam, and sample
+    // side ground so the gravel bed never dips below side slopes on hills.
+    const bfRaw = Math.min(1, Math.max(0, (dzRail - 185) / 80));
+    const bf = bfRaw * bfRaw * (3 - 2 * bfRaw);
+    const sideY = Math.max(gy, getVisualTerrainHeight(p.x - rx * 2.5, p.z - rz * 2.5), getVisualTerrainHeight(p.x + rx * 2.5, p.z + rz * 2.5));
+    const baseY = gy + (sideY - gy) * bf;
+    const crownY = baseY + 0.08 + bf * 0.20;
+    const skirtY = baseY - 0.02 - bf * 0.53;
+
+    // Ballast 4-vertex trapezoid profile: outerL, topL, topR, outerR
+    bPos.push(
+      p.x - rx * 3.1, skirtY, p.z - rz * 3.1,
+      p.x - rx * 2.0, crownY, p.z - rz * 2.0,
+      p.x + rx * 2.0, crownY, p.z + rz * 2.0,
+      p.x + rx * 3.1, skirtY, p.z + rz * 3.1,
+    );
+
+    // Twin metallic rails (gauge ~2.3 m centered at +/- 1.15 m): 2 rectangular prism profiles per segment = 8 verts
+    const railBase = crownY + 0.02;
+    const railTop = crownY + 0.30;
+    for (const sideOffset of [-1.15, 1.15]) {
+      const cx = p.x + rx * sideOffset;
+      const cz = p.z + rz * sideOffset;
+      const hw = 0.13;
+      rPos.push(
+        cx - rx * hw, railBase, cz - rz * hw,
+        cx - rx * hw, railTop, cz - rz * hw,
+        cx + rx * hw, railTop, cz + rz * hw,
+        cx + rx * hw, railBase, cz + rz * hw,
+      );
+    }
+
+    if (i < railSegs) {
+      const bb0 = i * 4;
+      const bb1 = (i + 1) * 4;
+      for (let k = 0; k < 3; k++) {
+        bIdx.push(bb0 + k, bb0 + k + 1, bb1 + k, bb0 + k + 1, bb1 + k + 1, bb1 + k);
+      }
+
+      for (let side = 0; side < 2; side++) {
+        const rb0 = i * 8 + side * 4;
+        const rb1 = (i + 1) * 8 + side * 4;
+        for (let k = 0; k < 3; k++) {
+          rIdx.push(rb0 + k, rb0 + k + 1, rb1 + k, rb0 + k + 1, rb1 + k + 1, rb1 + k);
+        }
+      }
+    }
+  }
+
+  const ballastGeo = new THREE.BufferGeometry();
+  ballastGeo.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+  ballastGeo.setIndex(bIdx);
+  ballastGeo.computeVertexNormals();
+  const ballastMesh = new THREE.Mesh(
+    ballastGeo,
+    createToyMaterial({ color: 0x67625a, roughness: 0.94, rimStrength: 0.02 }),
   );
-  const tiesCount = 260;
+  ballastMesh.receiveShadow = true;
+  rawGroup.add(ballastMesh);
+
+  const railsGeo = new THREE.BufferGeometry();
+  railsGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+  railsGeo.setIndex(rIdx);
+  railsGeo.computeVertexNormals();
+  const railsMesh = new THREE.Mesh(
+    railsGeo,
+    createToyMaterial({ color: 0xc2ccd6, roughness: 0.26, metalness: 0.72 }),
+  );
+  rawGroup.add(railsMesh);
+
+  // Dense creosote wooden sleepers sitting cleanly inside gravel bed beneath the steel rails
+  const tiesCount = 460;
   const ties = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(5.2, 0.35, 2.2),
-    createToyMaterial({ color: 0x6b472a, roughness: 0.85 }),
+    new THREE.BoxGeometry(3.8, 0.22, 0.85),
+    createToyMaterial({ color: 0x4a311f, roughness: 0.88 }),
     tiesCount,
   );
   for (let i = 0; i < tiesCount; i++) {
     const p = railCurve.getPointAt(i / tiesCount);
     const tan = railCurve.getTangentAt(i / tiesCount);
-    const trackY =
-      Math.abs(p.z + 1080) < 185
-        ? Math.abs(p.x - 460) < 60
-          ? 22.3
-          : 26.3
-        : getVisualTerrainHeight(p.x, p.z) + 0.15;
-    dummy.position.set(p.x, Math.max(0.4, trackY), p.z);
+    const dzRail = Math.abs(p.z + 1080);
+    const gy = railTrackHeight(p.x, p.z);
+    const bfRaw = Math.min(1, Math.max(0, (dzRail - 185) / 80));
+    const bf = bfRaw * bfRaw * (3 - 2 * bfRaw);
+    const tLen = Math.hypot(tan.x, tan.z) || 1;
+    const rx = -tan.z / tLen;
+    const rz = tan.x / tLen;
+    const sideY = Math.max(gy, getVisualTerrainHeight(p.x - rx * 2.0, p.z - rz * 2.0), getVisualTerrainHeight(p.x + rx * 2.0, p.z + rz * 2.0));
+    const baseY = gy + (sideY - gy) * bf;
+    dummy.position.set(p.x, baseY + 0.04 + bf * 0.18, p.z);
     dummy.rotation.set(0, Math.atan2(tan.x, tan.z), 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -703,7 +793,7 @@ export function buildLivingProps(
   // 4. 14 Shootable Hot-Air Balloons with Burst Shreds & Physically Falling Wooden Baskets!
   const balloons: BalloonState[] = [];
   const balloonPositions: Array<[number, number, number, number]> = [
-    [-220, 175, 420, 0xff5a52],
+    [-520, 175, 420, 0xff5a52],
     [280, 195, -540, 0xffc83d],
     [1260, 215, -380, 0x3ec6ff],
     [-920, 220, 380, 0x56d86e],
@@ -857,8 +947,8 @@ export function buildLivingProps(
   let instUploadAccum = 0.05;
   return {
     setQuality(quality: QualityPreset) {
-      const isHighOrUltra = quality === 'high' || quality === 'ultra';
-      const treeScale = isHighOrUltra ? 1.0 : quality === 'medium' ? 0.45 : 0.18;
+      const isHigh = quality === 'high';
+      const treeScale = isHigh ? 1.0 : quality === 'medium' ? 0.45 : 0.18;
       blTrunks.count = Math.round(blIdx * treeScale);
       blCrowns.count = Math.round(blIdx * treeScale);
       pineTrunks.count = Math.round(pineIdx * treeScale);
@@ -871,7 +961,7 @@ export function buildLivingProps(
       patrolBoatsInst.visible = quality !== 'low';
       patrolWakesInst.visible = quality !== 'low';
 
-      const showMediumProps = isHighOrUltra;
+      const showMediumProps = isHigh;
       bales.visible = showMediumProps;
       fences.visible = showMediumProps;
       gulls.visible = showMediumProps;
@@ -889,19 +979,18 @@ export function buildLivingProps(
           const p = railCurve.getPointAt(u);
           const tan = railCurve.getTangentAt(u);
           const yaw = Math.atan2(tan.x, tan.z) + Math.PI;
-          const trackY =
-            Math.abs(p.z + 1080) < 185
-              ? Math.abs(p.x - 460) < 60
-                ? 22.4
-                : 26.4
-              : Math.max(0.4, getVisualTerrainHeight(p.x, p.z)) + 0.35;
-          dummy.position.set(p.x, trackY + 2.1, p.z);
+          // Ride the same blended track height as the ribbon/sleepers so the
+          // train ramps smoothly onto/off bridges instead of stepping at the
+          // old hard |z+1080|=185 switch (+0.38 on-deck rail top, +0.58 crown).
+          const trainBaseY =
+            railTrackHeight(p.x, p.z) + (Math.abs(p.z + 1080) < 185 ? 0.38 : 0.58);
+          dummy.position.set(p.x, trainBaseY + 1.60, p.z);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           trainBodiesInst.setMatrixAt(trainIdx * 5 + cIdx, dummy.matrix);
           if (cIdx === 0) {
-            dummy.position.set(p.x + Math.sin(yaw) * 3.0, trackY + 4.4, p.z + Math.cos(yaw) * 3.0);
+            dummy.position.set(p.x + Math.sin(yaw) * 3.0, trainBaseY + 3.9, p.z + Math.cos(yaw) * 3.0);
             dummy.updateMatrix();
             trainStacksInst.setMatrixAt(trainIdx, dummy.matrix);
           }

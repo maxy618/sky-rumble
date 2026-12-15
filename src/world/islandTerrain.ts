@@ -155,7 +155,9 @@ export interface TankRoadSegment {
 export const TANK_ROAD_SEGMENTS: readonly TankRoadSegment[] = [
   // Allied Alpha (0,2150) -> South Suburbs (-180,1180) -> Downtown/Industrial (140,-110)
   { ax: 0, az: 2150, ay: 10.5, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
-  { ax: -180, az: 1180, ay: 16.0, bx: 140, bz: -110, by: 14.0, halfWidth: 16, surface: 'asphalt' },
+  { ax: -180, az: 1180, ay: 16.0, bx: -160, bz: 600, by: 15.0, halfWidth: 16, surface: 'asphalt' },
+  { ax: -160, az: 600, ay: 15.0, bx: 140, bz: 160, by: 14.0, halfWidth: 16, surface: 'asphalt' },
+  { ax: 140, az: 160, ay: 14.0, bx: 140, bz: -110, by: 14.0, halfWidth: 16, surface: 'asphalt' },
   // Allied Motor Pool (-520,1480) -> Downtown
   { ax: -520, az: 1480, ay: 14.0, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
   // Downtown/Industrial (B) -> Harbor Port (A) & Quay
@@ -171,7 +173,9 @@ export const TANK_ROAD_SEGMENTS: readonly TankRoadSegment[] = [
   { ax: -710, az: -1850, ay: 14.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
   { ax: 460, az: -1620, ay: 14.0, bx: 0, bz: -2300, by: 10.5, halfWidth: 14, surface: 'asphalt' },
   // Strait east crossing: Rail Bridge (460) -> Enemy Depot
-  { ax: 140, az: -110, ay: 14.0, bx: 460, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
+  { ax: 140, az: -110, ay: 14.0, bx: 140, bz: -580, by: 14.0, halfWidth: 15, surface: 'asphalt' },
+  { ax: 140, az: -580, ay: 14.0, bx: 420, bz: -580, by: 13.0, halfWidth: 15, surface: 'asphalt' },
+  { ax: 420, az: -580, ay: 13.0, bx: 460, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
   { ax: 460, az: -1340, ay: 12.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
   // West Bay crossing: Harbor (A) -> West Bay Bridge (-1120) -> Northern City
   { ax: -1050, az: -220, ay: 14.0, bx: -1120, bz: -820, by: 12.0, halfWidth: 14, surface: 'asphalt' },

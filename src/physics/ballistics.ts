@@ -158,24 +158,25 @@ export function computeBallisticLeadPoint(
   let aimDir: Vec3 = distM > 1e-4 ? { x: dx0 / distM, y: dy0 / distM, z: dz0 / distM } : { x: 0, y: 0, z: -1 };
   let reqDisp: Vec3 = { x: dx0, y: dy0, z: dz0 };
 
-  // 6-iteration exact analytical quadratic-drag + gravity + shooter-velocity solver
+  // 6-iteration exact analytical quadratic-drag + gravity solver.
+  // MUST mirror fireGuns spawn model: bulletVel = fwd*max(0, shooterVel·fwd) + boreDir*muzzleVel.
+  // When the nose is on aimDir (AI lead-pursuit / test), fwd == aimDir, so the bullet leaves along
+  // aimDir at speed0 = muzzle + max(0, shooterVel·aimDir) — NOT with full shooter velocity added.
+  // Required displacement R(tof) = d0 + targetVel*tof + gravity compensation; aimDir = normalize(R);
+  // tof solves |R| = speed0 * dragT(tof) under quadratic drag.
   for (let i = 0; i < 6; i++) {
-    const vInitX = shooterVel.x + aimDir.x * muzzle;
-    const vInitY = shooterVel.y + aimDir.y * muzzle;
-    const vInitZ = shooterVel.z + aimDir.z * muzzle;
-    const speed0 = Math.hypot(vInitX, vInitY, vInitZ);
-    const ks = k * speed0;
-    const dragT = ks > 1e-6 ? Math.log(1 + ks * tof) / ks : tof;
-
     reqDisp = {
-      x: dx0 + targetVel.x * tof - shooterVel.x * dragT,
-      y: dy0 + targetVel.y * tof - shooterVel.y * dragT + 0.5 * 9.81 * tof * tof,
-      z: dz0 + targetVel.z * tof - shooterVel.z * dragT,
+      x: dx0 + targetVel.x * tof,
+      y: dy0 + targetVel.y * tof + 0.5 * 9.81 * tof * tof,
+      z: dz0 + targetVel.z * tof,
     };
     const dispLen = Math.hypot(reqDisp.x, reqDisp.y, reqDisp.z) || 1;
     aimDir = { x: reqDisp.x / dispLen, y: reqDisp.y / dispLen, z: reqDisp.z / dispLen };
 
-    const dragTNeeded = dispLen / muzzle;
+    const fwdSpeed = Math.max(0, shooterVel.x * aimDir.x + shooterVel.y * aimDir.y + shooterVel.z * aimDir.z);
+    const speed0 = muzzle + fwdSpeed;
+    const ks = k * speed0;
+    const dragTNeeded = dispLen / speed0;
     tof =
       ks > 1e-6
         ? clamp((Math.exp(clamp(ks * dragTNeeded, 0, 1.8)) - 1) / ks, 0.01, 2.4)
@@ -273,13 +274,13 @@ export class BallisticsSystem {
         gun.shotsFired += 1;
 
         const muzzleWorld = v3Add(flight.pos, qRotateVec(flight.quat, gun.localPos));
-        // Converge all 4 wing & cowling barrels cleanly at 350 m straight ahead of the nose
-        const convPoint = v3Add(flight.pos, v3Scale(fwd, 350));
+        // Converge all 4 wing & cowling barrels cleanly at 400 m straight ahead of the nose
+        const convPoint = v3Add(flight.pos, v3Scale(fwd, 400));
         const convDir = v3Sub(convPoint, muzzleWorld);
         const convLen = v3Len(convDir) || 1;
         const baseDir = v3Scale(convDir, 1 / convLen);
-        // Realistic slight gun dispersion (~0.0035 rad)
-        const spread = 0.0035;
+        // Realistic slight gun dispersion (~0.0032 rad)
+        const spread = 0.0032;
         const dir = {
           x: baseDir.x + (Math.random() - 0.5) * spread,
           y: baseDir.y + (Math.random() - 0.5) * spread,
@@ -287,7 +288,9 @@ export class BallisticsSystem {
         };
         const dirLen = v3Len(dir) || 1;
         const nDir = v3Scale(dir, 1 / dirLen);
-        const bulletVel = v3Add(flight.vel, v3Scale(nDir, gun.weapon.muzzleVelocityMs));
+        // Project inherited aircraft speed cleanly along the boresight forward axis so steep climbs/AoA never throw tracers off-sight
+        const fwdSpeed = Math.max(0, v3Dot(flight.vel, fwd));
+        const bulletVel = v3Add(v3Scale(fwd, fwdSpeed), v3Scale(nDir, gun.weapon.muzzleVelocityMs));
 
         this.spawnProjectile(
           ownerId,

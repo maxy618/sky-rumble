@@ -176,11 +176,12 @@ export class CameraRig {
 
       this.tmpDesiredLook.copy(this.tmpDesiredPos).addScaledVector(this.tmpRight, 50);
 
-      // Keep comfortable world-horizon bias in cockpit view while still feeling bank angles
-      this.camUp.set(0, 1, 0).applyQuaternion(q);
-      if (Math.abs(this.tmpRight.y) < 0.85) {
-        this.camUp.y += 0.35;
-      }
+      // Cockpit up = aircraft up, transported smoothly. NO world-horizon bias:
+      // pulling the head toward world-up during a loop/vertical spins the view.
+      this.tmpTargetUp.set(0, 1, 0).applyQuaternion(q);
+      this.tmpTargetUp.addScaledVector(this.tmpRight, -this.tmpTargetUp.dot(this.tmpRight)).normalize();
+      const upAlpha = 1 - Math.exp(-30 * dt);
+      this.camUp.lerp(this.tmpTargetUp, upAlpha);
       this.camUp.addScaledVector(this.tmpRight, -this.camUp.dot(this.tmpRight)).normalize();
 
       const baseFov = 76 + clamp(flight.iasKmh / 500, 0, 1) * 5;
@@ -310,7 +311,11 @@ export class CameraRig {
 
     camera.up.copy(this.camUp);
     camera.lookAt(this.smoothLook);
-    const targetNear = this.mode === 'hood' ? 0.08 : 0.45;
+    // Depth-precision split: hood view sits <1 m from cockpit geometry and
+    // needs near=0.08; chase/tight cameras are metres behind the aircraft
+    // with nothing closer than ~2 m, so pushing near out to 2.0 gains ~4-5x
+    // depth precision at range and kills distant-city z-fighting flicker.
+    const targetNear = this.mode === 'hood' ? 0.08 : 2.0;
     if (Math.abs(camera.near - targetNear) > 1e-3) {
       camera.near = targetNear;
     }

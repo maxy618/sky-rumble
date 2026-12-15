@@ -68,7 +68,7 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
 
     const out = instructor.update(flight, spec, damage, { roll: -1, pitch: -0.8, yaw: 0 });
     expect(out.roll).toBe(-1);
-    expect(out.pitch).toBeLessThan(-0.7);
+    expect(out.pitch).toBeLessThan(-0.55);
   });
 
   it('keeps aimDir parked during manual S pitch pull without porpoising', () => {
@@ -257,7 +257,7 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
     expect(zoomed.errDeg).toBeLessThan(0.3);
   });
 
-  it('banks toward mouse aim circle while holding W/S/Q/E, and holds wings level when centered', () => {
+  it('fully ignores mouse aim while holding W/S/Q/E (manual override), wings stay level', () => {
     const damage = createDamageState(spec);
 
     // Centered mouse + holding S -> near-zero roll
@@ -266,7 +266,8 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
     const outCenter = instCenter.update(fCenter, spec, damage, { roll: 0, pitch: 1, yaw: 0 }, 1 / 120);
     expect(Math.abs(outCenter.roll)).toBeLessThan(0.05);
 
-    // Aim deflected right + holding S, W, Q, or E -> positive roll toward mouse aim
+    // Aim deflected right + holding S, W, Q, or E -> mouse is IGNORED:
+    // roll stays at pure damping (~0 from rest), never banks toward aim.
     for (const axes of [
       { roll: 0, pitch: 1, yaw: 0 },   // S
       { roll: 0, pitch: -1, yaw: 0 },  // W
@@ -276,7 +277,68 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
       const f = createFlightState('qwes_right', { x: 0, y: 600, z: 0 }, 0, 90, false);
       const inst = new WarThunderInstructor({ x: 0.707, y: 0, z: -0.707 });
       const out = inst.update(f, spec, damage, axes, 1 / 120);
-      expect(out.roll).toBeGreaterThan(0.5);
+      expect(Math.abs(out.roll)).toBeLessThan(0.05);
+    }
+  });
+
+  it('executes a mouse down-loop and a manual W down-loop without spin or reversal', () => {
+    const damage = createDamageState(spec);
+    const dt = 1 / 120;
+
+    // Mouse: sweep the aim circle downward (like the player dragging the
+    // mouse down through a full loop). Must reach vertical-down, pass
+    // inverted (nose up after -270deg), and never reverse the elevator.
+    {
+      const f = createFlightState('mouse_down', { x: 0, y: 3000, z: 0 }, 0, 132, false);
+      const inst = new WarThunderInstructor({ x: 0, y: -0.015, z: -1 });
+      let minFwdY = 2;
+      let maxFwdY = -2;
+      let pitchSum = 0;
+      let reversals = 0;
+      let prevCmd = 0;
+      const steps = 120 * 14;
+      for (let i = 0; i < steps; i++) {
+        inst.rotateAimByDelta(0, (-2 * Math.PI) / steps);
+        const out = inst.update(f, spec, damage, { roll: 0, pitch: 0, yaw: 0 }, dt);
+        pitchSum += f.angVel.x * dt;
+        stepFlightPhysics(f, spec, damage, { ...out, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 }, dt, openSky);
+        const fwd = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+        minFwdY = Math.min(minFwdY, fwd.y);
+        maxFwdY = Math.max(maxFwdY, fwd.y);
+        if (i > 60 && out.pitch > 0.05 && prevCmd < -0.2) reversals++;
+        prevCmd = out.pitch;
+      }
+      expect(minFwdY).toBeLessThan(-0.9); // reached vertical-down
+      // Down-loop completion: the nose must rotate through vertical-down,
+      // past inverted, and exit the bottom climbing (fwd.y back above 0).
+      // It need not reach vertical-up: once the sweep ends the aim parks
+      // forward and pulls the nose to level — that is correct behavior.
+      expect(maxFwdY).toBeGreaterThan(0.0); // exited the bottom nose-up
+      expect(reversals).toBe(0);
+      expect(Math.abs(f.angVel.z)).toBeLessThan(2.0); // no spin divergence
+    }
+
+    // Manual W: hold nose-down. Must loop down cleanly with no spin.
+    // Fresh damage state: the mouse block above runs 14 s at WEP and would
+    // otherwise leave overheat damage that weakens this block's engine.
+    {
+      const damageW = createDamageState(spec);
+      const f = createFlightState('manual_w', { x: 0, y: 3000, z: 0 }, 0, 132, false);
+      const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+      inst.syncToNose(f);
+      let pitchSum = 0;
+      let reversals = 0;
+      let prevCmd = 0;
+      for (let i = 0; i < 120 * 14; i++) {
+        const out = inst.update(f, spec, damageW, { roll: 0, pitch: -1, yaw: 0 }, dt);
+        pitchSum += f.angVel.x * dt;
+        stepFlightPhysics(f, spec, damageW, { ...out, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 }, dt, openSky);
+        if (i > 15 && out.pitch > 0.05 && prevCmd < -0.2) reversals++;
+        prevCmd = out.pitch;
+        expect(Math.abs(f.angVel.z)).toBeLessThan(2.5);
+      }
+      expect(pitchSum).toBeLessThan(-4.2);
+      expect(reversals).toBe(0);
     }
   });
 

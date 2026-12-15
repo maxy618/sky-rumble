@@ -40,6 +40,11 @@ interface PooledEnemyMarker {
   distEl: HTMLDivElement;
 }
 
+interface KillFeedEntry {
+  el: HTMLDivElement;
+  ttl: number;
+}
+
 function formatFuelClock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   const mm = Math.floor(s / 60);
@@ -65,11 +70,16 @@ export class HudView {
   private readonly radarCtx: CanvasRenderingContext2D;
   private readonly toastEl: HTMLElement;
   private readonly installBtn: HTMLButtonElement;
+  private readonly killFeedEl: HTMLElement;
+  private readonly bailRingEl: HTMLElement;
+  private readonly bailArcEl: SVGCircleElement;
+  private readonly bailSecEl: HTMLElement;
 
   public readonly damageDoll: DamageDoll;
   private toastTimer = 0;
   private toastPriority = 0;
   private hitTimer = 0;
+  private killFeedEntries: KillFeedEntry[] = [];
   private projVec = new THREE.Vector3();
   private tmpPos = new THREE.Vector3();
   private tmpAim = new THREE.Vector3();
@@ -113,7 +123,7 @@ export class HudView {
 
       <div class="hud-top-right">
         <div class="quick-icons">
-          <button class="icon-pill" id="btn-respawn" title="Respawn on Runway (J)">
+          <button class="icon-pill" id="btn-respawn" title="Bailout (hold J) / Respawn">
             <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           </button>
           <button class="icon-pill" id="btn-settings" title="Settings (Esc)">
@@ -124,6 +134,18 @@ export class HudView {
           </button>
         </div>
         <canvas class="mini-radar" width="112" height="112"></canvas>
+        <div class="kill-feed" id="kill-feed"></div>
+      </div>
+
+      <div class="bail-ring hidden" id="bail-ring">
+        <svg viewBox="0 0 96 96" width="92" height="92">
+          <circle class="bail-track" cx="48" cy="48" r="38" />
+          <circle class="bail-arc" id="bail-arc" cx="48" cy="48" r="38" />
+        </svg>
+        <div class="bail-copy">
+          <span class="bail-title">BAIL OUT</span>
+          <span class="bail-sec" id="bail-sec">2.0s</span>
+        </div>
       </div>
 
       <div class="hud-fps hidden" id="hud-fps">60 FPS</div>
@@ -160,6 +182,10 @@ export class HudView {
     this.radarCanvas = this.root.querySelector('.mini-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
     this.installBtn = this.root.querySelector('#btn-install-hud')!;
+    this.killFeedEl = this.root.querySelector('#kill-feed')!;
+    this.bailRingEl = this.root.querySelector('#bail-ring')!;
+    this.bailArcEl = this.root.querySelector('#bail-arc')!;
+    this.bailSecEl = this.root.querySelector('#bail-sec')!;
 
     this.damageDoll = new DamageDoll(this.root);
 
@@ -174,6 +200,51 @@ export class HudView {
 
   public setInstallAvailable(avail: boolean): void {
     this.installBtn.classList.toggle('hidden', !avail);
+  }
+
+  public setBailProgress(progress: number, active: boolean, totalHoldSec = 2.0): void {
+    if (!active || progress <= 0.001) {
+      this.bailRingEl.classList.add('hidden');
+      return;
+    }
+    const p = clamp(progress, 0, 1);
+    const circ = 2 * Math.PI * 38;
+    this.bailRingEl.classList.remove('hidden');
+    this.bailArcEl.style.strokeDasharray = `${circ.toFixed(1)}`;
+    this.bailArcEl.style.strokeDashoffset = `${(circ * (1 - p)).toFixed(1)}`;
+    this.bailSecEl.textContent = `${Math.max(0, (1 - p) * totalHoldSec).toFixed(1)}s`;
+  }
+
+  public pushKillFeed(
+    attackerName: string,
+    attackerTeam: 'blue' | 'red' | 'neutral',
+    victimName: string,
+    victimTeam: 'blue' | 'red',
+  ): void {
+    const row = document.createElement('div');
+    row.className = 'kill-feed-row';
+    const attCls = attackerTeam === 'blue' ? 'kf-blue' : attackerTeam === 'red' ? 'kf-red' : 'kf-neut';
+    const vicCls = victimTeam === 'blue' ? 'kf-blue' : 'kf-red';
+    const attSpan = document.createElement('span');
+    attSpan.className = attCls;
+    attSpan.textContent = attackerName;
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'kf-icon';
+    iconSpan.textContent = attackerTeam === 'neutral' ? '✕' : '✈';
+    const vicSpan = document.createElement('span');
+    vicSpan.className = vicCls;
+    vicSpan.textContent = victimName;
+    if (attackerTeam === 'neutral') {
+      row.append(vicSpan, iconSpan, attSpan);
+    } else {
+      row.append(attSpan, iconSpan, vicSpan);
+    }
+    this.killFeedEl.prepend(row);
+    this.killFeedEntries.unshift({ el: row, ttl: 4.8 });
+    while (this.killFeedEntries.length > 5) {
+      const removed = this.killFeedEntries.pop();
+      removed?.el.remove();
+    }
   }
 
   public showToast(msg: string, duration = 2.6, style: ToastStyle = 'info'): void {
@@ -230,9 +301,21 @@ export class HudView {
     showFps = false,
     interpAlpha = 1,
     teamStats?: HudTeamStats,
+    isCockpitView = false,
   ): void {
     const f = player.flight;
     const alpha = clamp(interpAlpha, 0, 1);
+
+    for (let i = this.killFeedEntries.length - 1; i >= 0; i--) {
+      this.killFeedEntries[i].ttl -= dt;
+      if (this.killFeedEntries[i].ttl <= 0.6) {
+        this.killFeedEntries[i].el.classList.add('is-fading');
+      }
+      if (this.killFeedEntries[i].ttl <= 0) {
+        this.killFeedEntries[i].el.remove();
+        this.killFeedEntries.splice(i, 1);
+      }
+    }
 
     if (this.toastTimer > 0) {
       this.toastTimer -= dt;
@@ -256,7 +339,7 @@ export class HudView {
       const innerPct = Math.max(0, (1 - absG * 1.18) * 58);
       const midPct = Math.min(100, innerPct + 24);
       const edgeAlpha = clamp(absG * 1.16, 0, 1);
-      const centerAlpha = f.gBlackout >= 0 ? clamp((absG - 0.72) / 0.25, 0, 0.96) : clamp((absG - 0.8) / 0.2, 0, 0.72);
+      const centerAlpha = f.gBlackout >= 0 ? clamp((absG - 0.72) / 0.25, 0, 0.96) : clamp((absG - 0.8) / 0.2, 0, 0.45);
       this.gVignetteEl.style.background = `radial-gradient(circle at center, rgba(${rgb}, ${centerAlpha.toFixed(2)}) ${innerPct.toFixed(1)}%, rgba(${rgb}, ${(edgeAlpha * 0.88).toFixed(2)}) ${midPct.toFixed(1)}%, rgba(${rgb}, ${edgeAlpha.toFixed(2)}) 100%)`;
       this.gVignetteEl.style.opacity = '1';
     } else {
@@ -357,10 +440,14 @@ export class HudView {
     // 3. Top-Center Critical Flight & System Warnings (borderless War Thunder typography)
     const centerWarns: string[] = [];
     if (f.gLocActive) {
-      centerWarns.push(`<div class="center-warn warn-red">LOST CONTROL</div>`);
-    } else if (Math.abs(f.gLoad) > 5.8) {
+      centerWarns.push(`<div class="center-warn warn-red">LOST CONTROL (G-LOC)</div>`);
+    } else if (f.gBlackout > 0.55) {
+      centerWarns.push(`<div class="center-warn warn-red">BLACKOUT ${gTxt}G</div>`);
+    } else if (f.gBlackout < -0.55) {
+      centerWarns.push(`<div class="center-warn warn-red">REDOUT ${gTxt}G</div>`);
+    } else if (Math.abs(f.gLoad) > 5.4) {
       centerWarns.push(
-        `<div class="center-warn ${Math.abs(f.gLoad) > 7.5 ? 'warn-red' : 'warn-amber'}">OVERLOAD ${gTxt}G</div>`,
+        `<div class="center-warn ${Math.abs(f.gLoad) > 7.2 ? 'warn-red' : 'warn-amber'}">OVERLOAD ${gTxt}G</div>`,
       );
     }
     if (f.isStalling) {
@@ -456,11 +543,15 @@ export class HudView {
       this.cursorCircle.classList.add('hidden');
     }
 
-    this.tmpNose.set(0, 0, -800).applyQuaternion(this.tmpQ).add(this.tmpPos);
+    this.tmpNose.set(0, 0, -400).applyQuaternion(this.tmpQ).add(this.tmpPos);
     const noseScreen = this.projectToScreen(this.tmpNose, camera, w, h);
     if (noseScreen) {
-      this.noseCross.classList.remove('hidden');
-      this.noseCross.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (isCockpitView) {
+        this.noseCross.classList.add('hidden');
+      } else {
+        this.noseCross.classList.remove('hidden');
+        this.noseCross.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
       this.hitMarker.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     } else {
       this.noseCross.classList.add('hidden');

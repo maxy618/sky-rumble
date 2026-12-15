@@ -98,9 +98,9 @@ export class WeatherSystem {
     this.rainPositions[idx + 1] = y;
     this.rainPositions[idx + 2] = z;
     // Slight wind slant
-    this.rainPositions[idx + 3] = x + 0.35;
-    this.rainPositions[idx + 4] = y - 2.6;
-    this.rainPositions[idx + 5] = z + 0.2;
+    this.rainPositions[idx + 3] = x + 0.18;
+    this.rainPositions[idx + 4] = y - 1.15;
+    this.rainPositions[idx + 5] = z + 0.1;
   }
 
   public setMode(mode: WeatherMode): void {
@@ -157,7 +157,7 @@ export class WeatherSystem {
     }
 
     this.rainLines.visible = true;
-    this.rainMat.opacity = clamp(this.state.rainIntensity * 0.42, 0, 0.48);
+    this.rainMat.opacity = clamp(this.state.rainIntensity * 0.30, 0, 0.32);
     this.rainLines.position.set(0, 0, 0);
 
     const fallSpeed = 42 + this.state.rainIntensity * 22;

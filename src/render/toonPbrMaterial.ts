@@ -7,14 +7,14 @@ export const GLOBAL_LIGHT_UNIFORMS = {
   uSkyColor: { value: new THREE.Color(0x9bd2f7) },
   uDayLight: { value: 1.0 },
   uNightFactor: { value: 0.0 },
-  uRtxMode: { value: 0.0 },
   uWetness: { value: 0.0 },
+  uFogColor: { value: new THREE.Color(0x9bd2f7) },
+  uFogDensity: { value: 0.00013 },
 };
 
 export function updateGlobalLightingUniforms(
   theme: AtmosphereTheme,
   overcast: number,
-  rtxMode = false,
   wetness = 0,
 ): void {
   const activeDir = theme.sunDir.y > -0.05 ? theme.sunDir : theme.moonDir;
@@ -24,8 +24,9 @@ export function updateGlobalLightingUniforms(
   GLOBAL_LIGHT_UNIFORMS.uNightFactor.value = theme.nightFactor;
   const dayClear = (1 - theme.nightFactor) * (1 - overcast * 0.65);
   GLOBAL_LIGHT_UNIFORMS.uDayLight.value = Math.max(0.06, dayClear);
-  GLOBAL_LIGHT_UNIFORMS.uRtxMode.value = rtxMode ? 1.0 : 0.0;
   GLOBAL_LIGHT_UNIFORMS.uWetness.value = Math.max(0, Math.min(1, wetness));
+  GLOBAL_LIGHT_UNIFORMS.uFogColor.value.copy(theme.fogColor);
+  GLOBAL_LIGHT_UNIFORMS.uFogDensity.value = theme.fogDensity;
 }
 
 export interface ToyToonOptions {
@@ -60,6 +61,7 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
   mat.userData.rimUniform = { value: rimCol };
   mat.userData.rimStrengthUniform = { value: rimStrength };
 
+  const roughVal = (mat as THREE.MeshStandardMaterial).roughness ?? 0.85;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = mat.userData.rimUniform;
     shader.uniforms.uRimStrength = mat.userData.rimStrengthUniform;
@@ -68,8 +70,9 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
     shader.uniforms.uGlobalSkyColor = GLOBAL_LIGHT_UNIFORMS.uSkyColor;
     shader.uniforms.uGlobalDayLight = GLOBAL_LIGHT_UNIFORMS.uDayLight;
     shader.uniforms.uGlobalNightFactor = GLOBAL_LIGHT_UNIFORMS.uNightFactor;
-    shader.uniforms.uGlobalRtxMode = GLOBAL_LIGHT_UNIFORMS.uRtxMode;
     shader.uniforms.uGlobalWetness = GLOBAL_LIGHT_UNIFORMS.uWetness;
+    shader.uniforms.uGlobalFogColor = GLOBAL_LIGHT_UNIFORMS.uFogColor;
+    shader.uniforms.uGlobalFogDensity = GLOBAL_LIGHT_UNIFORMS.uFogDensity;
 
     shader.fragmentShader =
       `
@@ -80,8 +83,9 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
       uniform vec3 uGlobalSkyColor;
       uniform float uGlobalDayLight;
       uniform float uGlobalNightFactor;
-      uniform float uGlobalRtxMode;
       uniform float uGlobalWetness;
+      uniform vec3 uGlobalFogColor;
+      uniform float uGlobalFogDensity;
       ` + shader.fragmentShader;
 
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -99,20 +103,12 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
       float skyBounce = pow(max(1e-4, worldN.y), 1.8);
       outgoingLight += uGlobalSkyColor * skyBounce * (0.05 + 0.12 * uGlobalDayLight) * diffuseColor.rgb;
       outgoingLight += diffuseColor.rgb * 0.14 * uGlobalDayLight;
+      float sunFace = clamp(dot(worldN, normalize(uGlobalSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+      outgoingLight *= mix(vec3(0.92, 0.98, 1.08), vec3(1.06, 1.00, 0.90), sunFace * uGlobalDayLight);
+      float aerialFog = 1.0 - exp(-uGlobalFogDensity * uGlobalFogDensity * length(vViewPosition) * length(vViewPosition));
+      outgoingLight = mix(outgoingLight, uGlobalFogColor * (0.25 + 0.75 * uGlobalDayLight), clamp(aerialFog, 0.0, 1.0) * 0.55);
       float viewMie = pow(max(1e-4, dot(-viewDir, sunViewDir)), 6.0);
       outgoingLight += uGlobalSunColor * viewMie * 0.06 * uGlobalDayLight * diffuseColor.rgb;
-      if (uGlobalRtxMode > 0.5) {
-        float rtxF = 0.04 + 0.96 * pow(max(1e-4, 1.0 - saturate(dot(normal, viewDir))), 4.5);
-        vec3 rtxHalf = normalize(viewDir + sunViewDir);
-        float rtxSpecExp = mix(48.0, 128.0, uGlobalWetness);
-        float rtxSpec = pow(max(1e-4, dot(normal, rtxHalf)), rtxSpecExp) * mix(0.16, 0.58, uGlobalWetness);
-        float rtxUpMask = 0.35 + 0.65 * smoothstep(-0.2, 0.7, worldN.y);
-        outgoingLight += uGlobalSkyColor * rtxF * (0.07 + 0.20 * uGlobalWetness) * rtxUpMask * (0.28 + 0.72 * uGlobalDayLight);
-        outgoingLight += uGlobalSunColor * rtxSpec * (0.18 + 0.78 * uGlobalDayLight) * (0.35 + 0.65 * rtxF);
-        float sideSunBounce = max(0.0, dot(worldN, -normalize(uGlobalSunDir))) * 0.12;
-        outgoingLight += vec3(0.32, 0.26, 0.18) * groundBounce * 0.42 * uGlobalDayLight * diffuseColor.rgb;
-        outgoingLight += mix(uGlobalSunColor, uGlobalSkyColor, 0.45) * sideSunBounce * uGlobalDayLight * diffuseColor.rgb;
-      }
       float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
       float toonBoost = mix(mix(1.02, 0.86, uGlobalNightFactor), mix(1.16, 1.04, uGlobalNightFactor), smoothstep(0.16, 0.62, lum));
       outgoingLight *= toonBoost;
@@ -120,7 +116,7 @@ function injectToyRimAndBounce<T extends THREE.MeshStandardMaterial | THREE.Mesh
       `,
     );
   };
-  mat.customProgramCacheKey = () => cacheTag;
+  mat.customProgramCacheKey = () => cacheTag + '-r' + roughVal.toFixed(2);
   return mat;
 }
 

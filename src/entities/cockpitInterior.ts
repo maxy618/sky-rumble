@@ -6,7 +6,7 @@ import { getSharedToyMaterial } from '../render/toonPbrMaterial';
 
 export interface CockpitInteriorRig {
   group: THREE.Group;
-  update: (flight: FlightState) => void;
+  update: (flight: FlightState, dt?: number) => void;
 }
 
 let cachedGaugeTex: THREE.CanvasTexture | null = null;
@@ -207,11 +207,11 @@ export function createCockpitInterior(): CockpitInteriorRig {
     // Left throttle quadrant housing
     makeColoredBox(0.055, 0.075, 0.16, -0.275, 0.81, -0.09, 0x1a1e22),
     // Stick rubber dust boot & base bracket on center console
-    makeColoredBox(0.085, 0.038, 0.085, 0, 0.765, -0.085, 0x171a1d),
+    makeColoredBox(0.085, 0.038, 0.085, 0, 0.765, -0.03, 0x171a1d),
     // Right trim wheel & map box
     makeColoredBox(0.04, 0.075, 0.14, 0.29, 0.805, -0.10, 0x22292e),
-    // OP-1 Reflector gunsight pedestal base
-    makeColoredBox(0.048, 0.036, 0.068, 0, 0.96, -0.29, 0x1b2025),
+    // OP-1 Reflector gunsight pedestal base (bore-aligned to eye (0, 1.015, 0.22))
+    makeColoredBox(0.048, 0.052, 0.068, 0, 0.972, -0.29, 0x1b2025),
     // Twin rudder guide rails
     makeColoredBox(0.38, 0.018, 0.09, 0, 0.745, -0.22, 0x23292e),
   ];
@@ -275,12 +275,12 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
   // Animated Control Stick (РУС / Joystick — raised into crisp lower-center sightline)
   const stickPivot = new THREE.Group();
-  stickPivot.position.set(0, 0.765, -0.085);
+  stickPivot.position.set(0, 0.765, -0.03);
   const stickParts: THREE.BufferGeometry[] = [
-    makeColoredBox(0.022, 0.155, 0.022, 0, 0.078, 0, 0x2f373e), // steel shaft
-    makeColoredBox(0.034, 0.058, 0.036, 0, 0.172, 0.004, 0x16181c), // grip
-    makeColoredBox(0.016, 0.014, 0.012, 0, 0.20, -0.008, 0xd83b2d), // red trigger button
-    makeColoredBox(0.012, 0.022, 0.018, 0, 0.182, -0.020, 0xc79a3b), // brass trigger
+    makeColoredBox(0.03, 0.19, 0.03, 0, 0.095, 0, 0x6b7681), // steel shaft (lighter metal: reads against the dark panel)
+    makeColoredBox(0.045, 0.075, 0.048, 0, 0.218, 0.004, 0x3a3f46), // grip (lighter than pure black)
+    makeColoredBox(0.02, 0.018, 0.014, 0, 0.248, -0.008, 0xd83b2d), // red trigger button
+    makeColoredBox(0.014, 0.026, 0.02, 0, 0.226, -0.022, 0xc79a3b), // brass trigger
   ];
   const mergedStick = mergeGeometries(stickParts, false);
   for (const g of stickParts) g.dispose();
@@ -305,10 +305,10 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
   // Animated Rudder Pedals
   const pedalL = new THREE.Mesh(
-    new THREE.BoxGeometry(0.085, 0.055, 0.018),
-    getSharedToyMaterial({ color: 0x3b444d, roughness: 0.55 }),
+    new THREE.BoxGeometry(0.12, 0.08, 0.02),
+    getSharedToyMaterial({ color: 0x8b96a1, roughness: 0.45 }),
   );
-  pedalL.position.set(-0.13, 0.76, -0.22);
+  pedalL.position.set(-0.13, 0.79, -0.22);
   const pedalR = pedalL.clone();
   pedalR.position.x = 0.13;
   group.add(pedalL, pedalR);
@@ -343,7 +343,7 @@ export function createCockpitInterior(): CockpitInteriorRig {
   group.add(frontWindGlass);
 
   const combiner = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.068, 0.068),
+    new THREE.PlaneGeometry(0.072, 0.072),
     new THREE.MeshBasicMaterial({
       color: 0x7fd6ff,
       transparent: true,
@@ -352,43 +352,76 @@ export function createCockpitInterior(): CockpitInteriorRig {
       side: THREE.DoubleSide,
     }),
   );
-  combiner.position.set(0, 0.99, -0.29);
+  combiner.position.set(0, 1.014, -0.29);
   combiner.rotation.x = Math.PI * 0.24;
   group.add(combiner);
 
   const reticleMat = new THREE.MeshBasicMaterial({
-    color: 0xffbe3b,
+    color: 0xffd24c,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.95,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     toneMapped: false,
     side: THREE.DoubleSide,
   });
-  const reticleRing = new THREE.Mesh(new THREE.RingGeometry(0.015, 0.0175, 24), reticleMat);
-  reticleRing.position.set(0, 0.99, -0.287);
+  const reticleRing = new THREE.Mesh(new THREE.RingGeometry(0.017, 0.020, 28), reticleMat);
+  reticleRing.position.set(0, 1.014, -0.287);
   const reticleDot = new THREE.Mesh(new THREE.CircleGeometry(0.0028, 12), reticleMat);
   reticleDot.position.copy(reticleRing.position);
   group.add(reticleRing, reticleDot);
 
-  // Reused temporaries for horizon extraction
+  // 4 short collimator tick bars matching optical sight center
+  const tickGeoH = new THREE.PlaneGeometry(0.008, 0.0022);
+  const tickGeoV = new THREE.PlaneGeometry(0.0022, 0.008);
+  const tickOffsets: Array<[THREE.PlaneGeometry, number, number]> = [
+    [tickGeoH, -0.023, 0],
+    [tickGeoH, 0.023, 0],
+    [tickGeoV, 0, 0.023],
+    [tickGeoV, 0, -0.023],
+  ];
+  for (const [geo, ox, oy] of tickOffsets) {
+    const tk = new THREE.Mesh(geo, reticleMat);
+    tk.position.set(ox, 1.014 + oy, -0.287);
+    group.add(tk);
+  }
+
+  // Reused temporaries & low-pass smoothing state so stick/pedals move fluidly without Instructor twitching
   const qTmp = new THREE.Quaternion();
   const upTmp = new THREE.Vector3();
   const fwdTmp = new THREE.Vector3();
+  let smoothPitch = 0;
+  let smoothRoll = 0;
+  let smoothThr = 0;
+  let smoothRud = 0;
 
   return {
     group,
-    update: (flight: FlightState) => {
-      // 1. Control Stick (elevator pitch + aileron roll)
-      stickPivot.rotation.x = flight.elevatorDeflect * 0.34;
-      stickPivot.rotation.z = -flight.aileronDeflect * 0.36;
+    update: (flight: FlightState, dt = 1 / 60) => {
+      const a = 1 - Math.exp(-7.2 * Math.min(0.05, Math.max(0.001, dt)));
+      const dead = (v: number) => (Math.abs(v) < 0.03 ? 0 : v);
+      smoothPitch = lerp(smoothPitch, dead(flight.elevatorDeflect), a);
+      smoothRoll = lerp(smoothRoll, dead(flight.aileronDeflect), a);
+      smoothRud = lerp(smoothRud, dead(flight.rudderDeflect), a);
+      smoothThr = lerp(smoothThr, clamp(flight.throttle / 1.1, 0, 1), a * 1.4);
+
+      // 1. Control Stick (smoothly damped elevator pitch + aileron roll)
+      // Fore-aft throw is along the view axis (foreshortened), so it needs a
+      // larger angle than roll to read clearly from the pilot seat. Pivot
+      // sits aft of the panel; at full push the grip stops well short of it.
+      stickPivot.rotation.x = smoothPitch * 0.52;
+      stickPivot.rotation.z = -smoothRoll * 0.36;
 
       // 2. Left Throttle Lever (tilts aft at 0%, upright ~50%, forward to WEP)
-      throttlePivot.rotation.x = lerp(0.56, -0.58, clamp(flight.throttle / 1.1, 0, 1));
+      throttlePivot.rotation.x = lerp(0.56, -0.58, smoothThr);
 
       // 3. Rudder Pedals shift forward/back
-      pedalL.position.z = -0.22 + flight.rudderDeflect * 0.042;
-      pedalR.position.z = -0.22 - flight.rudderDeflect * 0.042;
+      // Rudder pedals: travel + tilt so rudder input reads at a glance
+      // (yaw right -> right pedal forward/down, left pedal back/up).
+      pedalL.position.z = -0.22 + smoothRud * 0.075;
+      pedalR.position.z = -0.22 - smoothRud * 0.075;
+      pedalL.rotation.x = -smoothRud * 0.5;
+      pedalR.rotation.x = smoothRud * 0.5;
 
       // 4. Analog Dial Needles (clockwise sweep mapped from zero-angle top)
       const dialAngle = (norm: number) => 2.25 - clamp(norm, 0, 1) * 4.5;

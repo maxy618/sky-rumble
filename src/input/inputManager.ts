@@ -26,6 +26,7 @@ export interface InputActions {
   cycleCameraPressed: boolean;
   reloadPressed: boolean;
   respawnPressed: boolean;
+  respawnHeld: boolean;
   pausePressed: boolean;
 }
 
@@ -184,7 +185,6 @@ export class InputManager {
         if (e.code === kb.flaps) this.cycleFlapsQueued = true;
         if (e.code === kb.camera) this.cycleCameraQueued = true;
         if (e.code === kb.reload) this.reloadQueued = true;
-        if (e.code === kb.respawn) this.respawnQueued = true;
         if (e.code === 'Escape') this.pauseQueued = true;
       },
       { capture: true },
@@ -346,7 +346,7 @@ export class InputManager {
       pitch: pitchKey,
       yaw: yawKey,
       throttle: this.throttle,
-      firing: (this.mouseFiring || this.touchFiring) && !this.altCursorMode,
+      firing: (this.mouseFiring || this.touchFiring || this.keys.has('Space')) && !this.altCursorMode,
       zooming: this.zooming && !this.altCursorMode,
       freeLook: this.keys.has(kb.freeLook),
       freeLookYawDelta: this.freeLookDeltaX * freeSens,
@@ -364,6 +364,7 @@ export class InputManager {
       cycleCameraPressed: this.cycleCameraQueued,
       reloadPressed: this.reloadQueued,
       respawnPressed: this.respawnQueued,
+      respawnHeld: this.keys.has(kb.respawn),
       pausePressed: this.pauseQueued,
     };
 

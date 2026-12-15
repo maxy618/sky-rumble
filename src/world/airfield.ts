@@ -22,6 +22,9 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   });
   const apronMat = createToyMaterial({ color: 0x4a525d, roughness: 0.92, rimStrength: 0.03 });
   const paintMat = createToyMaterial({ color: 0xe6e8eb, roughness: 0.92, metalness: 0.0, rimStrength: 0.04 });
+  paintMat.polygonOffset = true;
+  paintMat.polygonOffsetFactor = -3;
+  paintMat.polygonOffsetUnits = -5;
   const edgeLightMat = createToyMaterial({
     color: 0xffd27a,
     emissive: 0xffb833,
@@ -72,7 +75,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
   let mIdx = 0;
   const addMark = (mx: number, mz: number, mw: number, md: number) => {
     if (mIdx >= 360) return;
-    markDummy.position.set(mx, y + 0.14, mz);
+    markDummy.position.set(mx, y + 0.17, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     markMesh.setMatrixAt(mIdx++, markDummy.matrix);
@@ -102,18 +105,18 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     rawGroup.add(rwy);
 
     const apron = new THREE.Mesh(new THREE.BoxGeometry(162, 0.22, 560), apronMat);
-    apron.position.set(L(119), y - 0.01, centerZ);
+    apron.position.set(L(119), y - 0.05, centerZ);
     apron.receiveShadow = true;
     rawGroup.add(apron);
 
     const taxiway = new THREE.Mesh(new THREE.BoxGeometry(16, 0.22, len - 110), apronMat);
-    taxiway.position.set(L(54), y - 0.01, centerZ);
+    taxiway.position.set(L(54), y - 0.05, centerZ);
     taxiway.receiveShadow = true;
     rawGroup.add(taxiway);
 
     for (const cz of [minZ + 90, centerZ, maxZ - 90]) {
       const conn = new THREE.Mesh(new THREE.BoxGeometry(44, 0.22, 18), apronMat);
-      conn.position.set(L(34), y - 0.01, cz);
+      conn.position.set(L(34), y - 0.03, cz);
       conn.receiveShadow = true;
       rawGroup.add(conn);
     }
@@ -279,6 +282,18 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
       const wall = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11, 4.2, 8, 1, true), bunkerMat);
       wall.position.set(bx, y + 2.0, bz);
       rawGroup.add(wall);
+      // Solid collider for the revetment ring (was missing — aircraft flew
+      // straight through the round concrete pads left of the runway).
+      colliders.addBox({
+        id: `${prefix}_revetment_${b}`,
+        minX: bx - 11.5,
+        maxX: bx + 11.5,
+        minY: y,
+        maxY: y + 4.4,
+        minZ: bz - 11.5,
+        maxZ: bz + 11.5,
+        kind: 'building',
+      });
     }
 
     // Animated Windsock (Blue/White for Allied South, Red/White for Enemy North)
@@ -330,6 +345,16 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
       crate.position.set(L(95), y + 0.8, tz + 6);
       crate.castShadow = true;
       rawGroup.add(crate);
+      colliders.addBox({
+        id: `${prefix}_crate_${t}`,
+        minX: Math.min(L(93.6), L(96.4)),
+        maxX: Math.max(L(93.6), L(96.4)),
+        minY: y,
+        maxY: y + 1.8,
+        minZ: tz + 4.6,
+        maxZ: tz + 7.4,
+        kind: 'building',
+      });
     }
   };
 
