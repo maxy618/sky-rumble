@@ -16,10 +16,10 @@ import {
   GROUND_CAPTURE_ZONES,
   GROUND_SPAWN_BASES,
   WORLD_LANDMARKS,
-  computeTankRoadMask,
   getVisualTerrainHeight,
 } from './islandTerrain';
-import { buildRibbonRoadMesh, getAsphaltRoadTex, getUrbanPlazaTex, isNearRailway } from './roadNetwork';
+import { getUrbanPlazaTex, isNearRailway } from './roadNetwork';
+import { isNearRoadGraph } from './roadGraph';
 
 export interface CityBuildResult {
   streetLampPositions: Array<{ x: number; y: number; z: number }>;
@@ -193,15 +193,7 @@ export function buildOrganicCities(
   });
   plazaTexMat.polygonOffset = false;
 
-  const roadRibbonMat = createToyMaterial({
-    color: 0xffffff,
-    roughness: 0.88,
-    rimStrength: 0.04,
-    map: getAsphaltRoadTex(),
-  });
-  roadRibbonMat.polygonOffset = true;
-  roadRibbonMat.polygonOffsetFactor = -2;
-  roadRibbonMat.polygonOffsetUnits = -4;
+  // (Road ribbons are rendered by roadNetwork from the road graph.)
 
   const stoneMat = createToyMaterial({ color: 0xd9d1c2, roughness: 0.82, map: getStoneWallTex() });
   const darkStoneMat = createToyMaterial({ color: 0x7e7971, roughness: 0.88 });
@@ -243,19 +235,12 @@ export function buildOrganicCities(
         return true;
       }
     }
-    // 2. Keep all highways, avenues, dirt roads and railway right-of-way free of buildings
-    if (computeTankRoadMask(x, z) > 0.16) return true;
+    // 2. Keep every graph road (highways, avenues, streets, dirt lanes)
+    //    and the railway right-of-way free of buildings. The graph is the
+    //    single source of truth — no ad-hoc avenue math, no drift between
+    //    the road ribbons and where houses may spawn.
+    if (isNearRoadGraph(x, z, 15, true)) return true;
     if (isNearRailway(x, z, 52)) return true;
-    // Harbor radial avenues (cityBuilder cross-city ribbons) are NOT in the
-    // tank-road mask, so infill houses used to spawn ON the carriageway
-    // (survey tile_r04_c03: houses straddling the E/W and N/S avenues).
-    // Keep a 20 m corridor along both avenue centrelines clear.
-    {
-      const dEW = Math.abs(z + 220 - (x + 1050) * 0.045);
-      if (dEW < 20 && x > -1330 && x < -790) return true;
-      const dNS = Math.abs(x + 1050 - (z + 220) * 0.012);
-      if (dNS < 20 && z > -720 && z < 85) return true;
-    }
     // 3. Industrial city, refinery & freight yard footprints
     if (x > -120 && x < 425 && z > -345 && z < 110) return true;
     if (Math.hypot(x - WORLD_LANDMARKS.refinery.x, z - WORLD_LANDMARKS.refinery.z) < 165) return true;
@@ -300,24 +285,9 @@ export function buildOrganicCities(
   const wCz = -220;
   const wBaseY = getVisualTerrainHeight(wCx, wCz);
 
-  // Curved Outer Ring Boulevard & Waterfront Esplanade (organic elliptical urban loop!)
-  const harborRingPts: Array<[number, number]> = [];
-  const ringSegs = 18;
-  for (let i = 0; i < ringSegs; i++) {
-    const a = (i / ringSegs) * Math.PI * 2;
-    const rx = 215 + Math.cos(a * 2) * 28;
-    const rz = 205 + Math.sin(a * 3) * 22;
-    const px = wCx + Math.cos(a) * rx;
-    const pz = wCz + Math.sin(a) * rz;
-    harborRingPts.push([px, pz]);
-  }
-  rawGroup.add(buildRibbonRoadMesh(harborRingPts, 17, 10, roadRibbonMat, 0.36, true));
-
-  // Cross-city radial avenues passing cleanly beside the Central Plaza.
-  // W/E avenue ends overlap the ring boulevard (ring rx 215±28); N/S avenue
-  // ends overlap the ring and terminate ON the quay deck (z=-686..-715 quay).
-  rawGroup.add(buildRibbonRoadMesh([[-1310, -210], [-1120, -218], [wCx, wCz], [-960, -215], [-810, -205]], 16, 10, roadRibbonMat, 0.42));
-  rawGroup.add(buildRibbonRoadMesh([[-1055, 65], [-1052, -90], [wCx, wCz], [-1040, -420], [-1020, -700]], 16, 10, roadRibbonMat, 0.46));
+  // Harbor ring boulevard + cross avenues are graph edges rendered by
+  // roadNetwork (harbor_ring / harbor_ave_ew / harbor_ave_ns) — the single
+  // source of truth. Buildings below keep clear of them via isNearRoadGraph.
 
   // Circular Cobble Plaza Roundabout at Zone A center (sits strictly below road ribbons)
   const plazaDisc = new THREE.Mesh(new THREE.CylinderGeometry(72, 74, 0.45, 24), plazaTexMat);
@@ -325,9 +295,14 @@ export function buildOrganicCities(
   plazaDisc.receiveShadow = true;
   rawGroup.add(plazaDisc);
 
-  // Ring Boulevard Streetlamps (warm amber urban glow at night!)
-  for (let i = 0; i < ringSegs; i++) {
-    const [lx, lz] = harborRingPts[i];
+  // Ring Boulevard Streetlamps (warm amber urban glow at night!) — placed
+  // on the graph ring ellipse (same wobble formula as roadGraph harbor_ring).
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    const rxL = 215 + Math.cos(a * 2) * 28;
+    const rzL = 205 + Math.sin(a * 3) * 22;
+    const lx = wCx + Math.cos(a) * rxL;
+    const lz = wCz + Math.sin(a) * rzL;
     const outDirX = (lx - wCx) / 220;
     const outDirZ = (lz - wCz) / 210;
     const px = lx + outDirX * 11;
@@ -610,7 +585,7 @@ export function buildOrganicCities(
 
   // Harbor Waterfront Warehouses (framing the Quay cleanly!)
   for (let w = 0; w < 3; w++) {
-    const wx = -1140 + w * 115;
+    const wx = -1140 + w * 115 + (w === 1 ? 35 : w === 0 ? -25 : 0); // warehouses clear of the N/S quay avenue + ring
     const wz = -650;
     const wy = getVisualTerrainHeight(wx, wz);
     const wh = buildToyHouse(44, 13, 24, 0x9aa4ae, 0x3b4856, winMat, false, false);
@@ -661,8 +636,8 @@ export function buildOrganicCities(
       const by = getVisualTerrainHeight(bx, bz);
       if (by < 5.5) continue;
 
-      // Keep major radial roads clear!
-      if (Math.abs(bz + 215) < 22 || Math.abs(bx + 1045) < 22) continue;
+      // Keep the ring boulevard + radial avenues clear (graph truth)
+      if (isNearRoadGraph(bx, bz, 16, true)) continue;
 
       bSerial++;
       const yaw = -a + Math.PI / 2 + (hash1(bSerial * 3) - 0.5) * 0.2;
@@ -701,7 +676,7 @@ export function buildOrganicCities(
           const offX = bx + Math.cos(yaw) * 18;
           const offZ = bz - Math.sin(yaw) * 18;
           const offY = getVisualTerrainHeight(offX, offZ);
-          if (offY > 5.5 && harborExclusionCheck(offX, offZ)) {
+          if (offY > 5.5 && harborExclusionCheck(offX, offZ) && !isNearRoadGraph(offX, offZ, 15, true)) {
             const partner = buildToyHouse(
               13,
               11 + (bSerial % 6),
@@ -807,7 +782,7 @@ export function buildOrganicCities(
     [-195, -45, 0.12, true],
     [-205, 85, -0.08, false],
     [-255, -265, 0.42, true],
-    [-135, 215, 0.25, false],
+    [-310, 235, 0.25, false], // inside the x -460..-160 / z 160..-110 block, off all avenues
     [15, 225, -0.15, true],
   ];
   workerCoords.forEach(([wx, wz, rotY, isU], idx) => {
@@ -852,14 +827,8 @@ export function buildOrganicCities(
   const nCz = -1850;
   const nY = getVisualTerrainHeight(nCx, nCz);
 
-  // Curved Star-Citadel Ring Boulevard + Cobble Parade Square
-  const northRingPts: Array<[number, number]> = [];
-  for (let i = 0; i < 14; i++) {
-    const a = (i / 14) * Math.PI * 2;
-    const rad = 165 + Math.cos(a * 4) * 18;
-    northRingPts.push([nCx + Math.cos(a) * rad, nCz + Math.sin(a) * rad]);
-  }
-  rawGroup.add(buildRibbonRoadMesh(northRingPts, 16, 10, roadRibbonMat, 0.36, true));
+  // Star-Citadel ring boulevard + outer ring + connectors are graph edges
+  // (north_ring / north_outer_ring / north_link_*) rendered by roadNetwork.
 
   const citadelSquare = new THREE.Mesh(new THREE.CylinderGeometry(82, 86, 0.45, 8), plazaTexMat);
   citadelSquare.position.set(nCx, nY - 0.04, nCz);
@@ -937,8 +906,8 @@ export function buildOrganicCities(
       const rad = nr.rad + (hash1(k * 11 + rIdx * 9) - 0.5) * 26;
       const bx = nCx + Math.cos(a) * rad * 1.06;
       const bz = nCz + Math.sin(a) * rad * 0.96;
-      // Leave Southern Quay Avenue, East Highway Exit & railway corridor clear
-      if (Math.abs(bx - nCx) < 24 && bz > nCz) continue;
+      // Keep every graph road (rings, connectors, highways) + railway clear
+      if (isNearRoadGraph(bx, bz, 17, true)) continue;
       if (bz < -2180 || bz > -1470) continue;
       if (isNearRailway(bx, bz, 28)) continue;
       const by = getVisualTerrainHeight(bx, bz);
@@ -1014,6 +983,7 @@ export function buildOrganicCities(
       const hz = vz + Math.sin(a) * rad;
       const hy = getVisualTerrainHeight(hx, hz);
       if (hy < 5.0) continue;
+      if (isNearRoadGraph(hx, hz, 14, true)) continue; // off Hwy1/Hwy2 through the hamlet
       const cottage = buildToyHouse(
         13 + (h % 4),
         9 + (h % 5),
@@ -1065,6 +1035,7 @@ export function buildOrganicCities(
       const hx = cx + Math.cos(a) * rad;
       const hz = cz + Math.sin(a) * rad;
       if (Math.hypot(hx - chX, hz - chZ) < 28) continue;
+      if (isNearRoadGraph(hx, hz, 15, true)) continue; // keep cottages off the crossroads dirt roads
       const hy = getVisualTerrainHeight(hx, hz);
       if (hy < 5.0) continue;
       const cottage = buildToyHouse(
@@ -1176,8 +1147,8 @@ export function buildOrganicCities(
 
     // HERO 2+3: Twin Glass Towers (-320,-610) 134 m / (-170,-610) 122 m with helipads
     const twinSpecs: Array<[number, number, number, number]> = [
-      [-320, -610, 134, 30],
-      [-170, -610, 122, 27],
+      [-320, -645, 134, 30],
+      [-170, -645, 122, 27],
     ];
     twinSpecs.forEach(([tx, tz, th, tw], ti) => {
       const g = new THREE.Group();
@@ -1288,6 +1259,7 @@ export function buildOrganicCities(
         const jx = gx + (hash1(tSeed * 3.1) - 0.5) * 22;
         const jz = gz + (hash1(tSeed * 7.7) - 0.5) * 22;
         if (nearAvenue(jx, jz, 26)) continue;
+        if (isNearRoadGraph(jx, jz, 19, true)) continue; // graph edge clearance (tower half ~18m)
         if (Math.hypot(jx + 240, jz + 340) < 92) continue;
         if (Math.hypot(jx - WORLD_LANDMARKS.industrial.x, jz - WORLD_LANDMARKS.industrial.z) < 105) continue;
         if (Math.hypot(jx - WORLD_LANDMARKS.grandSpire.x, jz - WORLD_LANDMARKS.grandSpire.z) < 42) continue;
@@ -1398,27 +1370,19 @@ export function buildOrganicCities(
       roofBlocks.push({ x, y: y + h, z, w: w * 1.04, d: d * 1.04, h: 1.1, yaw });
     };
 
-    // Tier 2 mid-city: crisp avenues & town blocks snugly ringing Harbor, Downtown fringe, and Northern Citadel
+    // Tier 2 mid-city: town blocks ringing Harbor & Northern Citadel.
+    // (The old tier-2 ring RIBBONS are gone: they duplicated the main rings
+    // in parallel and the downtown-fringe ring cut diagonally across the
+    // whole city — the graph rings are the only streets now. Blocks keep
+    // clear of every graph road via isBlockedForInfill.)
     const midCenters: Array<[number, number, number, number]> = [
       // cx, cz, rMin, rMax
       [-1050, -220, 145, 310],
-      [-40, -190, 560, 680],
       [-710, -1850, 125, 250],
     ];
     let bSeed = 1000;
     for (const [ccx, ccz, rMin, rMax] of midCenters) {
       const midR = (rMin + rMax) * 0.5;
-      const ringPts: Array<[number, number]> = [];
-      for (let k = 0; k < 14; k++) {
-        const a = (k / 14) * Math.PI * 2;
-        const rx = ccx + Math.cos(a) * midR;
-        const rz = ccz + Math.sin(a) * midR * 0.92;
-        if (Math.abs(rz + 1080) < 190) continue;
-        ringPts.push([rx, rz]);
-      }
-      if (ringPts.length >= 6) {
-        rawGroup.add(buildRibbonRoadMesh(ringPts, 13, 10, roadRibbonMat, 0.40, true));
-      }
       const count = 34;
       for (let i = 0; i < count; i++) {
         bSeed++;
@@ -1428,13 +1392,6 @@ export function buildOrganicCities(
         const bx = ccx + Math.cos(a) * rad;
         const bz = ccz + Math.sin(a) * rad * 0.92;
         if (bz < -1080 + 190 && bz > -1080 - 190) continue; // strait band
-        if (Math.abs(bx + 40) < 570 && Math.abs(bz + 190) < 590) continue; // downtown core handled above
-        // Harbor radial avenues: skip slots whose block would sit on the road
-        if (ccx === -1050) {
-          const dEW = Math.abs(bz + 220 - (bx + 1050) * 0.045);
-          const dNS = Math.abs(bx + 1050 - (bz + 220) * 0.012);
-          if ((dEW < 26 && bx > -1330 && bx < -790) || (dNS < 26 && bz > -720 && bz < 85)) continue;
-        }
         if (isBlockedForInfill(bx, bz, true)) continue;
         pushBlock(midBlocks, bx, bz, 17, 25, 13, 25, bSeed);
       }
@@ -1451,19 +1408,8 @@ export function buildOrganicCities(
     for (const [qcx, qcz, qRad] of subQuarters) {
       const qy = getVisualTerrainHeight(qcx, qcz);
       if (qy < 4.5) continue;
-      // Asphalt ring street + cross streets hugging terrain (no flat floating disc!)
-      const streetPts: Array<[number, number]> = [];
-      for (let s = 0; s < 14; s++) {
-        const a = (s / 14) * Math.PI * 2;
-        streetPts.push([qcx + Math.cos(a) * (qRad * 0.68), qcz + Math.sin(a) * (qRad * 0.68)]);
-      }
-      rawGroup.add(buildRibbonRoadMesh(streetPts, 11, 10, roadRibbonMat, 0.34, true));
-      // Cross streets end AT the ring street (0.68*qRad = ring centerline).
-      // The old 1.02*qRad overshoot left ribbon ends floating in grass past
-      // the ring — the "fork branch just ends" defect from the survey.
-      rawGroup.add(buildRibbonRoadMesh([[qcx - qRad * 0.68, qcz], [qcx + qRad * 0.68, qcz]], 10, 10, roadRibbonMat, 0.44));
-      rawGroup.add(buildRibbonRoadMesh([[qcx, qcz - qRad * 0.68], [qcx, qcz + qRad * 0.68]], 10, 10, roadRibbonMat, 0.52));
-
+      // Ring + cross streets are graph edges (see roadGraph.ts) rendered
+      // by roadNetwork; houses below keep clear of them via the graph.
       const houseSlots = 22;
       for (let i = 0; i < houseSlots; i++) {
         bSeed++;
@@ -1544,13 +1490,7 @@ export function buildOrganicCities(
       seedBase: number, idPrefix: string, chaletStyle: boolean,
     ) => {
       const vy = getVisualTerrainHeight(vx, vz);
-      // Small paved village square loop + cross paths hugging the hillside
-      const vRing: Array<[number, number]> = [];
-      for (let s = 0; s < 10; s++) {
-        const a = (s / 10) * Math.PI * 2;
-        vRing.push([vx + Math.cos(a) * (rad * 0.45), vz + Math.sin(a) * (rad * 0.45)]);
-      }
-      rawGroup.add(buildRibbonRoadMesh(vRing, 9, 10, roadRibbonMat, 0.36, true));
+      // Village square loop is a graph edge (see roadGraph.ts).
       for (let h = 0; h < count; h++) {
         const a = (h / count) * Math.PI * 2 + 0.3;
         const rr = rad * (0.55 + (h % 3) * 0.22);
@@ -1558,6 +1498,7 @@ export function buildOrganicCities(
         const hz = vz + Math.sin(a) * rr;
         const hy = getVisualTerrainHeight(hx, hz);
         if (hy < 4.0 || isNearRailway(hx, hz, 28)) continue;
+        if (isNearRoadGraph(hx, hz, 13, true)) continue; // off the village loop / through roads
         const cottage = buildToyHouse(
           12 + (h % 4),
           chaletStyle ? 10 + (h % 4) : 8 + (h % 4),

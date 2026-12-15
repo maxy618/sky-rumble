@@ -49,6 +49,7 @@ export class WarThunderInstructor {
    *  relaxation of aimUp must stay OFF during an active loop, otherwise the
    *  aim frame twists around the nose axis and the aircraft spins at the top. */
   private aimPitchIdleSec = 99;
+  private sinceGroundSec = 99;
   /** Previous-frame aim direction, to measure how fast the mouse is
    *  sweeping the aim circle (loop chase feedforward). */
   private prevAimDir: Vec3 | null = null;
@@ -129,6 +130,10 @@ export class WarThunderInstructor {
     if (damage.destroyed) {
       return { roll: 0, pitch: 0, yaw: 0 };
     }
+
+    // Seconds since the wheels last touched: drives the takeoff assist below.
+    if (state.isOnGround) this.sinceGroundSec = 0;
+    else this.sinceGroundSec += dt;
 
     const manualPitchActive = Math.abs(manual.pitch) > 0.05;
     const manualRollActive = Math.abs(manual.roll) > 0.05;
@@ -234,9 +239,9 @@ export class WarThunderInstructor {
         : clamp(yawErr * 2.4 + state.angVel.y * 0.75, -1.0, 1.0);
       const pitchGround = manualPitchActive
         ? manual.pitch
-        : state.iasKmh > 105 && pitchErr > 0.01
-          ? clamp(pitchErr * 3.2, -0.25, 0.9)
-          : clamp(pitchErr * 1.4, -0.22, 0.35);
+        : state.iasKmh > 105
+          ? clamp(0.8 + pitchErr * 2.0 - state.angVel.x * 0.45, -0.22, 1.0)
+          : clamp(pitchErr * 1.4 - state.angVel.x * 0.3, -0.22, 0.35);
       return {
         roll: rollGround,
         pitch: pitchGround,
@@ -424,6 +429,15 @@ export class WarThunderInstructor {
           dir > 0 ? Math.max(chaseMag, minFloor) : Math.min(Math.max(chaseMag, minFloor), negCap);
         const floor = state.isStalling ? mag * 0.62 : mag;
         pitchCmd = dir > 0 ? Math.max(pitchCmd, floor) : Math.min(pitchCmd, -floor);
+      }
+      if (
+        this.sinceGroundSec < 6 &&
+        state.iasKmh > 110 &&
+        state.vel.y < 3.5 &&
+        state.gLoad < 1.6 &&
+        !state.isStalling
+      ) {
+        pitchCmd = clamp(Math.max(pitchCmd, 0.72), -1, 1);
       }
     }
 

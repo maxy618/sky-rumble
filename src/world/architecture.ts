@@ -968,8 +968,8 @@ export function buildRefinery(
 
   // 2 Spherical Gas Hortonspheres on legs
   for (let s = 0; s < 2; s++) {
-    const sx = 34;
-    const sz = -26 + s * 38;
+    const sx = -2;
+    const sz = -30 + s * 52;
     const sph = new THREE.Mesh(new THREE.SphereGeometry(10, 14, 10), tankMat);
     sph.position.set(sx, 14, sz);
     sph.castShadow = true;
@@ -981,7 +981,7 @@ export function buildRefinery(
 
   // Tall Red-and-White Striped Smokestacks
   for (let c = 0; c < 2; c++) {
-    const sx = 68;
+    const sx = 125;
     const sz = -18 + c * 32;
     for (let seg = 0; seg < 4; seg++) {
       const stack = new THREE.Mesh(
@@ -995,7 +995,7 @@ export function buildRefinery(
   }
 
   const depot = buildToyHouse(26, 11, 18, 0xd8dce2, 0x3b5875, winMat, false, false);
-  depot.position.set(-10, 0, 42);
+  depot.position.set(-38, 0, 42);
   rg.add(depot);
 
   for (let t = 0; t < 4; t++) {
@@ -1004,13 +1004,13 @@ export function buildRefinery(
     colliders.addCylinder(`refinery_tank_${t}`, cx + tx, cz + tz, 12.0, y - 1, y + 15.5, 'building');
   }
   for (let s = 0; s < 2; s++) {
-    const sz = -26 + s * 38;
-    colliders.addCylinder(`refinery_sphere_${s}`, cx + 34, cz + sz, 10.0, y - 1, y + 24.0, 'building');
+    const sz = -30 + s * 52;
+    colliders.addCylinder(`refinery_sphere_${s}`, cx - 2, cz + sz, 10.0, y - 1, y + 24.0, 'building');
   }
   colliders.addBox({
     id: 'refinery_depot',
-    minX: cx - 23,
-    maxX: cx + 3,
+    minX: cx - 51,
+    maxX: cx - 25,
     minY: y - 1,
     maxY: y + 14,
     minZ: cz + 33,
@@ -1019,7 +1019,7 @@ export function buildRefinery(
   });
   for (let c = 0; c < 2; c++) {
     const sz = -18 + c * 32;
-    colliders.addCylinder(`refinery_stack_${c}`, cx + 68, cz + sz, 2.8, y - 1, y + 44.0, 'building');
+    colliders.addCylinder(`refinery_stack_${c}`, cx + 125, cz + sz, 2.8, y - 1, y + 44.0, 'building');
   }
 
   return rg;
@@ -1130,31 +1130,24 @@ export function buildIndustrialCity(
   const darkBrickMat = createToyMaterial({ color: 0x8f4636, roughness: 0.8 });
   const steelMat = createToyMaterial({ color: 0x5c6876, roughness: 0.55 });
   const hallMat = createToyMaterial({ color: 0xbec7d1, roughness: 0.52 });
-  const asphaltMat = createToyMaterial({ color: 0x4b525c, roughness: 0.9, rimStrength: 0.04 });
   const gantryMat = createToyMaterial({ color: 0xf0ad24, roughness: 0.48 });
   const whiteMat = createToyMaterial({ color: 0xf4f2ec, roughness: 0.45 });
   const redMat = createToyMaterial({ color: 0xd93829, roughness: 0.48 });
 
-  // Paved Main Factory Boulevards (widened 32m combined-arms tank corridors!)
-  for (const [rx, rz, rw, rd] of [
-    [0, 0, 580, 32],
-    [0, -145, 540, 24],
-    [0, 145, 540, 24],
-    [-125, 0, 28, 540],
-    [145, 0, 28, 540],
-  ] as const) {
-    const road = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.25, rd), asphaltMat);
-    road.position.set(rx, 0.14, rz);
-    road.receiveShadow = true;
-    ig.add(road);
-  }
+  // (Factory boulevards removed: the downtown avenue grid from the road
+  // graph already provides the paved corridors here — the old interior
+  // boxes duplicated them and cut through the halls.)
 
   // 4 Sawtooth-Roof Brick Factory Halls positioned neatly outside Central Factory Square Plaza
+  // Halls sit in the four sub-blocks around the old central square, kept
+  // clear of the avenue grid (x=140/420, z=-340/-110) that frames the site.
+  // Local coords relative to the industrial landmark (285,-225). Halls sit
+  // in the x 140..420 / z -340..-110 block, clear of every avenue edge.
   const halls: Array<[number, number, number, number, number]> = [
-    [-105, -82, 82, 16, 48],
-    [-105, 86, 82, 16, 48],
-    [95, -82, 74, 18, 46],
-    [225, 76, 88, 19, 54],
+    [-85, -70, 82, 16, 48],
+    [-85, 65, 82, 16, 48],
+    [80, -70, 74, 18, 46],
+    [80, 60, 74, 19, 46],
   ];
   halls.forEach(([hx, hz, hw, hh, hd], idx) => {
     const body = new THREE.Mesh(new THREE.BoxGeometry(hw, hh, hd), idx % 2 === 0 ? brickMat : darkBrickMat);
@@ -1197,7 +1190,7 @@ export function buildIndustrialCity(
   const stacks: Array<[number, number]> = [
     [-10, -210],
     [95, -210],
-    [240, -185],
+    [205, -195],
   ];
   stacks.forEach(([sx, sz], idx) => {
     for (let seg = 0; seg < 6; seg++) {
@@ -1212,10 +1205,10 @@ export function buildIndustrialCity(
     colliders.addCylinder(`factory_stack_${idx}`, cx + sx, cz + sz, 3.6, y - 2, y + 62, 'building');
   });
 
-  // Twin Yellow Overhead Gantry Cranes over Steel Freight Yard (210, -70)
+  // Twin Yellow Overhead Gantry Cranes over Steel Freight Yard (120, -40)
   for (let g = 0; g < 2; g++) {
-    const gx = 210 + g * 38;
-    const gz = -70;
+    const gx = 120 + g * 38;
+    const gz = -40;
     for (const sx of [-12, 12]) {
       for (const sz of [-24, 24]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(2.2, 24, 2.2), gantryMat);

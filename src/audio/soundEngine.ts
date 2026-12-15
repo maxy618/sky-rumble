@@ -16,7 +16,6 @@ const ALL_SLOTS: readonly AudioSlotId[] = [
   'engine_radial',
   'mg_762',
   'cannon_20',
-  'wind',
   'hit_metal',
   'wing_rip',
   'gear_click',
@@ -70,7 +69,16 @@ export class SoundEngine {
 
       this.sfxGain.connect(this.masterGain);
       this.musicGain.connect(this.masterGain);
-      this.masterGain.connect(this.ctx.destination);
+      // Gentle bus compressor so the louder engine/wind never clip harshly.
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 18;
+      comp.ratio.value = 8;
+      comp.attack.value = 0.004;
+      comp.release.value = 0.18;
+      this.masterGain.disconnect();
+      this.masterGain.connect(comp);
+      comp.connect(this.ctx.destination);
       this.applyVolumes();
     }
     if (this.ctx.state === 'suspended') {
@@ -174,19 +182,42 @@ export class SoundEngine {
       this.engineGain = gain;
     }
 
-    const windBuf = this.buffers.get('wind');
-    if (windBuf && !this.windSource) {
+    // Wind: synthesized pink-ish noise (the recorded wind file whistled
+    // horribly through the lowpass). One-pole pink approximation + slow
+    // gust LFO = a deep, pleasant rush with no whistle.
+    if (!this.windSource) {
+      const sr = this.ctx.sampleRate;
+      const len = sr * 4;
+      const buf = this.ctx.createBuffer(1, len, sr);
+      const data = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029591;
+        b1 = 0.985 * b1 + white * 0.032534;
+        b2 = 0.95 * b2 + white * 0.048056;
+        data[i] = (b0 + b1 + b2 + white * 0.05) * 3.2;
+      }
       const src = this.ctx.createBufferSource();
-      src.buffer = windBuf;
+      src.buffer = buf;
       src.loop = true;
 
       const wFilter = this.ctx.createBiquadFilter();
       wFilter.type = 'lowpass';
-      wFilter.Q.value = 0.5;
-      wFilter.frequency.value = 720;
+      wFilter.Q.value = 0.4;
+      wFilter.frequency.value = 380;
 
       const gain = this.ctx.createGain();
       gain.gain.value = 0.0;
+
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 0.13;
+      const lfoGain = this.ctx.createGain();
+      lfoGain.gain.value = 0.04;
+      lfo.connect(lfoGain);
+      lfoGain.connect(gain.gain);
+      lfo.start();
+
       src.connect(wFilter);
       wFilter.connect(gain);
       gain.connect(this.sfxGain);
@@ -236,16 +267,16 @@ export class SoundEngine {
         if (this.engineNotch && this.engineLowShelf) {
           this.engineNotch.frequency.setTargetAtTime(1180 * clamp(rate, 0.75, 1.15), now, 0.1);
         }
-        const targetGain = inFlight ? 0.22 + rpm * 0.30 : 0.14;
+        const targetGain = inFlight ? 0.34 + rpm * 0.42 : 0.22;
         this.engineGain.gain.setTargetAtTime(targetGain, now, 0.08);
       }
     }
 
     if (this.windGain) {
-      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.85) * 0.42, 0.02, 0.46) : 0.02;
-      this.windGain.gain.setTargetAtTime(windLevel, now, 0.08);
+      const windLevel = inFlight ? clamp(Math.pow(iasKmh / 440, 1.6) * 0.30, 0.015, 0.30) : 0.015;
+      this.windGain.gain.setTargetAtTime(windLevel, now, 0.12);
       if (this.windFilter) {
-        this.windFilter.frequency.setTargetAtTime(650 + clamp(iasKmh / 450, 0, 1) * 700, now, 0.1);
+        this.windFilter.frequency.setTargetAtTime(300 + clamp(iasKmh / 450, 0, 1) * 420, now, 0.15);
       }
     }
   }

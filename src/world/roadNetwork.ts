@@ -1,6 +1,13 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createToyMaterial } from '../render/toonPbrMaterial';
 import { getVisualTerrainHeight } from './islandTerrain';
+import {
+  getSampledRoads,
+  getJunctionNodes,
+  getRoadEdgeWidth,
+  type RoadKind,
+} from './roadGraph';
 
 const roadTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -164,7 +171,7 @@ export function buildRibbonRoadMesh(
     const maxY = Math.max(0.4, hL, hC, hR, hLM, hRM) + 0.55;
 
     const ly = maxY + yOffset;
-    const cy = maxY + yOffset + 0.12;
+    const cy = maxY + yOffset + 0.22;
     const ry = maxY + yOffset;
 
     const vCoord = accumDist / 26;
@@ -285,107 +292,78 @@ export function buildRoadNetwork(
   dirtMat.polygonOffsetFactor = -2;
   dirtMat.polygonOffsetUnits = -3;
 
-  const pavedHighways: Array<{ pts: Array<[number, number]>; w: number }> = [
-    // 1. Allied Alpha (0,2150) -> South Suburbs (-180,1180) -> Downtown/Industrial (140,-110)
-    //    Final leg rides the x=-160 / x=140 avenues instead of cutting diagonally
-    //    through downtown blocks (survey tile_r04_c05: road through buildings).
-    //    Single straight road north from the runway threshold; the castle lane
-    //    (Hwy13) branches off it at (-60,1700) — the old design forked two
-    //    ribbons at the threshold itself into a crooked Y (user screenshot).
-    { pts: [[0, 2150], [-60, 1700], [-180, 1180], [-160, 600], [140, 160], [140, -110]], w: 18 },
-    // 2. Allied Motor Pool (-520,1480) -> South Suburbs -> Downtown southwest corner
-    { pts: [[-520, 1480], [-360, 1180], [-180, 1180], [-300, 500], [-460, 160]], w: 16 },
-    // 3. Downtown (B) -> Harbor Metropolis (A) -> Harbor Quay
-    { pts: [[140, -110], [-180, -145], [-520, -165], [-810, -205], [-1050, -220]], w: 19 },
-    { pts: [[-1050, -220], [-1038, -460], [-1020, -686]], w: 18 },
-    // 4. Harbor Causeway -> Harbor Bridge south ramp foot (deck cz-180, ramp to cz-265;
-    //    road must overlap the ramp base at z=-860, never stop short in the grass)
-    { pts: [[-520, -165], [-340, -490], [-240, -865]], w: 19 },
-    // 5. Harbor Bridge north ramp foot (cz+180 deck end, ramp to cz+265 => z=-815... north side z=-1345) -> Northern City -> Northern Quay
-    { pts: [[-240, -1320], [-430, -1610], [-710, -1850]], w: 19 },
-    { pts: [[-710, -1850], [-710, -1610], [-710, -1365]], w: 17 },
-    // 6. Northern City -> Enemy Depot (460,-1620) -> Enemy Alpha (0,-2300)
-    { pts: [[-710, -1850], [-360, -1720], [55, -1620], [460, -1620]], w: 18 },
-    { pts: [[460, -1620], [220, -1980], [0, -2300]], w: 18 },
-    // 7. Downtown -> Rail Bridge south ramp foot (460,-865). Rides the avenue
-    //    grid (x=140 north, z=-580 east) — the old diagonal cut straight
-    //    through downtown tower blocks (survey tile_r04_c05).
-    { pts: [[140, -110], [140, -580], [420, -580], [460, -865]], w: 19 },
-    // 8. Rail Bridge north ramp foot (460,-1320) -> Enemy Depot
-    { pts: [[460, -1320], [410, -1430], [460, -1620]], w: 19 },
-    // 9. Harbor (A) -> West Bay Bridge south ramp foot (-1120,-865)
-    { pts: [[-1050, -220], [-1080, -520], [-1120, -865]], w: 18 },
-    // 10. West Bay Bridge north ramp foot (-1120,-1320) -> Northern City
-    { pts: [[-1120, -1320], [-900, -1600], [-710, -1850]], w: 18 },
-    // 11. Enemy Bravo (2550,-1400) -> Eastern farms -> Enemy Depot
-    { pts: [[2550, -1400], [1900, -1550], [1200, -1700], [460, -1620]], w: 17 },
-    // 12. Allied Bravo (-2650,1050) -> West Valley Hamlet (-1820,720) -> Harbor
-    { pts: [[-2650, 1050], [-2250, 880], [-1820, 720], [-1400, 420], [-1050, -220]], w: 17 },
-    // 13. Allied Alpha (0,2150) -> SE Alpine Chalets (1020,1780) & Castle (1480,2380)
-    //     Branches off Hwy1 at (-60,1700) instead of forking at the runway
-    //     threshold — one clean junction disc there, no crooked Y at spawn.
-    { pts: [[-60, 1700], [520, 2000], [1020, 1780], [1280, 2100], [1480, 2380]], w: 15 },
-    // 14. Enemy Alpha (0,-2300) -> NW Coastal Village (-1250,-3100) -> Northern City (-710,-1850)
-    //     Extra waypoints soften the village hairpin (survey tile_r01_c02:
-    //     CatmullRom looped back on itself at the sharp turn).
-    { pts: [[0, -2300], [-650, -2750], [-1250, -3100], [-1080, -2820], [-1150, -2450], [-950, -2150], [-710, -1850]], w: 15 },
-    // 15. West Coastal Highway: Harbor (-1050,-220) -> West Coast (-2600,-350) -> branch off Hwy12 at (-2250,880)
-    { pts: [[-1050, -220], [-1750, -300], [-2550, -280], [-2650, 420], [-2650, 760], [-2400, 840], [-2250, 880]], w: 15 },
-    // 16. Harbor Cathedral & Stadium Connector Avenues + South Motor Pool Link.
-    //     Stadium bypass runs on the EAST side (x=-620): the old line passed
-    //     straight through the stadium bowl at (-740,240) (survey tile_r05_c04).
-    { pts: [[-1050, -220], [-920, -260], [-620, -60], [-620, 160], [-460, 160]], w: 15 },
-    { pts: [[-1020, -686], [-890, -686], [-620, -580], [-460, -580]], w: 16 },
-    // Downtown avenue grid (22 m wide). The z=-340 avenue detours AROUND the
-    // Central Park lake (center -240,-340, r=48) on a smooth arc at r=104 so
-    // the road is continuous W->E with zero stubs ending in the lawn.
-    { pts: [[-460, -580], [420, -580]], w: 22 },
-    { pts: [[-460, -340], [-360, -340], [-318, -386], [-240, -444], [-162, -386], [-120, -340], [420, -340]], w: 22 },
-    { pts: [[-460, -110], [420, -110]], w: 22 },
-    { pts: [[-460, 160], [420, 160]], w: 22 },
-    { pts: [[-460, 160], [-460, -580]], w: 22 },
-    { pts: [[-160, 160], [-160, -580]], w: 22 },
-    { pts: [[140, 160], [140, -580]], w: 22 },
-    { pts: [[420, 160], [420, -580]], w: 22 },
-  ];
+  // =========================================================================
+  // ROAD GRAPH RENDER: every road on the island comes from roadGraph.ts
+  // (the single source of truth). Ribbons are merged per surface into ONE
+  // asphalt mesh + ONE dirt mesh — the old per-road meshes cost ~40 draw
+  // calls, which the merged graph frees for detailed vehicles/city life.
+  // Per-edge lift jitter (8 mm steps) keeps crossings from z-fighting.
+  // =========================================================================
+  const KIND_LIFT: Record<RoadKind, number> = {
+    highway: 0.5,
+    avenue: 0.46,
+    street: 0.38,
+    dirt: 0.42,
+  };
+  const asphaltGeos: THREE.BufferGeometry[] = [];
+  const dirtGeos: THREE.BufferGeometry[] = [];
+  const sampled = getSampledRoads();
+  sampled.forEach((road, idx) => {
+    const lift = (road.edge.yOffset ?? KIND_LIFT[road.edge.kind]) + idx * 0.008;
+    const mesh = buildRibbonRoadMesh(
+      road.points as Array<[number, number]>,
+      getRoadEdgeWidth(road.edge),
+      8,
+      asphaltMat,
+      lift,
+      !!road.edge.closed,
+    );
+    const geo = mesh.geometry;
+    if (road.edge.kind === 'dirt') dirtGeos.push(geo);
+    else asphaltGeos.push(geo);
+  });
 
-  const dirtRoads: Array<{ pts: Array<[number, number]>; w: number }> = [
-    // Downtown (B) -> Crossroads (C, 1120,260) -> Canyon Viaduct west rim (1480,-180)
-    { pts: [[140, -110], [560, 60], [1120, 260], [1300, 60], [1480, -180]], w: 14 },
-    // Canyon Viaduct east rim (1820,-180) -> East Bay Village (2750,-400) -> Lighthouse (3180,-1720)
-    { pts: [[1820, -180], [2280, -320], [2750, -400], [2880, -1100], [3180, -1720]], w: 13 },
-    // SW Farmstead Valley -> Windmill Highland Ridge (-2300,1500) -> SW Loop
-    { pts: [[-520, 1480], [-1000, 1200], [-1500, 1100], [-1900, 1300], [-2300, 1500], [-2350, 1150], [-2250, 880]], w: 13 },
-    // Harbor south suburbs -> SW farm valley
-    { pts: [[-1050, -220], [-960, 220], [-1100, 650], [-1500, 1100]], w: 13 },
-    // Alpine chalet lane: Crossroads -> Saddle (1020,1780)
-    { pts: [[1120, 260], [1050, 1000], [1020, 1780]], w: 12 },
-    // NE Farm Belt Loop from Enemy Depot -> Enemy Bravo -> East Bay link
-    { pts: [[460, -1620], [900, -1900], [1400, -2150], [2000, -1800], [2550, -1400]], w: 12 },
-    // SE farms loop: Crossroads -> eastern fields -> Canyon reservoir dam (1650,320)
-    //    Ends at the dam TOE powerhouse apron (1650,272), not in the reservoir:
-    //    the old last point (1650,320) sat on open water north of the wall.
-    { pts: [[1120, 260], [1400, 500], [1580, 400], [1650, 272]], w: 12 },
-  ];
+  // Junction discs at every degree>=3 graph node (merged into the asphalt
+  // mesh): without them, ribbon ends at a fork leave a grass wedge notch
+  // at the apex. UVs rescaled so asphalt density matches the ribbons.
+  for (const j of getJunctionNodes()) {
+    const jy = getVisualTerrainHeight(j.x, j.z);
+    const discGeo = new THREE.CircleGeometry(j.radius, 20);
+    discGeo.rotateX(-Math.PI / 2);
+    const uv = discGeo.getAttribute('uv');
+    const uvScale = (j.radius * 2) / 26;
+    for (let vi = 0; vi < uv.count; vi++) {
+      uv.setXY(vi, uv.getX(vi) * uvScale, uv.getY(vi) * uvScale);
+    }
+    discGeo.translate(j.x, Math.max(0.4, jy) + 0.92, j.z);
+    asphaltGeos.push(discGeo);
+  }
 
-  for (const hwy of pavedHighways) {
-    rawGroup.add(buildRibbonRoadMesh(hwy.pts, hwy.w, 8, asphaltMat, 0.50));
-  }
-  for (const dr of dirtRoads) {
-    rawGroup.add(buildRibbonRoadMesh(dr.pts, dr.w, 10, dirtMat, 0.42));
-  }
+  const addMerged = (geos: THREE.BufferGeometry[], mat: THREE.Material) => {
+    if (geos.length === 0) return;
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (!merged) return;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    rawGroup.add(mesh);
+  };
+  addMerged(asphaltGeos, asphaltMat);
+  addMerged(dirtGeos, dirtMat);
 
   // Roadside lamp & utility poles along primary paved highways & bridge approaches (1 InstancedMesh!)
   const roadsideLampPositions: Array<{ x: number; y: number; z: number }> = [];
   const poleSpots: Array<[number, number, number]> = [];
   const dummy = new THREE.Object3D();
 
-  for (let hIdx = 0; hIdx < pavedHighways.length; hIdx++) {
+  const lampEdges = sampled.filter((r) => r.edge.kind === 'highway' || r.edge.kind === 'avenue');
+  for (let hIdx = 0; hIdx < lampEdges.length; hIdx++) {
     const curve = new THREE.CatmullRomCurve3(
-      pavedHighways[hIdx].pts.map(([x, z]) => new THREE.Vector3(x, 0, z)),
-      false,
+      lampEdges[hIdx].edge.pts.map(([x, z]) => new THREE.Vector3(x, 0, z)),
+      !!lampEdges[hIdx].edge.closed,
       'catmullrom',
-      0.45,
+      lampEdges[hIdx].edge.closed ? 0 : 0.45,
     );
     const len = curve.getLength();
     const count = Math.max(2, Math.floor(len / 95));
@@ -397,8 +375,8 @@ export function buildRoadNetwork(
       const rx = -tan.z / tLen;
       const rz = tan.x / tLen;
       const side = k % 2 === 0 ? 1 : -1;
-      const px = p.x + rx * side * (pavedHighways[hIdx].w * 0.56);
-      const pz = p.z + rz * side * (pavedHighways[hIdx].w * 0.56);
+      const px = p.x + rx * side * (getRoadEdgeWidth(lampEdges[hIdx].edge) * 0.56);
+      const pz = p.z + rz * side * (getRoadEdgeWidth(lampEdges[hIdx].edge) * 0.56);
       const py = getVisualTerrainHeight(px, pz);
       if (py < 3.0) continue;
       poleSpots.push([px, py, pz]);
@@ -426,31 +404,6 @@ export function buildRoadNetwork(
     poles.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
     rawGroup.add(poles, bulbs);
-  }
-
-  // Junction discs where two ribbons meet at a sharp fork but neither has a
-  // centreline node to blend through. The castle lane branches off Hwy1 at
-  // (-60,1700) with a clean disc; without it the two ribbon ends leave a
-  // grass wedge notch at the fork apex.
-  const junctionSpots: Array<[number, number, number]> = [
-    [-60, 1700, 16],
-    [-2250, 880, 15],
-  ];
-  for (const [jx, jz, jr] of junctionSpots) {
-    const jy = getVisualTerrainHeight(jx, jz);
-    const discGeo = new THREE.CircleGeometry(jr, 24);
-    // Rescale UVs so asphalt density matches the ribbons (CircleGeometry
-    // ships 0..1 UVs — unscaled, the texture stretched over the whole disc).
-    const uv = discGeo.getAttribute('uv');
-    const uvScale = (jr * 2) / 26;
-    for (let vi = 0; vi < uv.count; vi++) {
-      uv.setXY(vi, uv.getX(vi) * uvScale, uv.getY(vi) * uvScale);
-    }
-    const disc = new THREE.Mesh(discGeo, asphaltMat);
-    disc.rotation.x = -Math.PI / 2;
-    disc.position.set(jx, jy + 0.95, jz);
-    disc.receiveShadow = true;
-    rawGroup.add(disc);
   }
 
   // =========================================================================

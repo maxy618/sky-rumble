@@ -11,7 +11,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.5.1';
+export const APP_VERSION = 'v0.5.3';
 
 function formatHourLabel(hour: number): string {
   const hNorm = ((hour % 24) + 24) % 24;

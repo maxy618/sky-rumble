@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { QualityPreset } from '../input/settings';
-import { createToyMaterial } from '../render/toonPbrMaterial';
+import { createToyMaterial, getSharedToyMaterial } from '../render/toonPbrMaterial';
 import {
   buildToyBarn,
   buildToyHouse,
@@ -18,6 +18,228 @@ import {
   queryDrivableSurfaceHeight,
 } from './islandTerrain';
 import { createRailCurve, isNearRailway } from './roadNetwork';
+import { buildRoute, pointAtDistance, type BuiltRoute } from './roadGraph';
+
+// ---------------------------------------------------------------------------
+// Detailed toy vehicles (vertex-colored merged geometries, ONE shared
+// material for every type — body tint comes from instanceColor). Forward
+// is +Z, origin at ground centre, matching rotY = atan2(dx, dz).
+// ---------------------------------------------------------------------------
+
+const vehicleMat = getSharedToyMaterial({
+  color: 0xffffff,
+  roughness: 0.55,
+  metalness: 0.08,
+  rimStrength: 0.12,
+  vertexColors: true,
+});
+
+function vBox(
+  w: number, h: number, d: number,
+  x: number, y: number, z: number,
+  hex: number,
+  ry = 0,
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+  if (ry) g.rotateY(ry);
+  g.translate(x, y, z);
+  const c = new THREE.Color(hex);
+  const count = g.attributes.position.count;
+  const cols = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+
+function vCyl(
+  rTop: number, rBot: number, h: number, seg: number,
+  x: number, y: number, z: number,
+  hex: number,
+  rx = 0,
+): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(rTop, rBot, h, seg).toNonIndexed();
+  if (rx) g.rotateX(rx);
+  g.translate(x, y, z);
+  const c = new THREE.Color(hex);
+  const count = g.attributes.position.count;
+  const cols = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+  return merged ?? parts[0];
+}
+
+const GLASS = 0x24333f;
+const TIRE = 0x1c1f24;
+const CHROME = 0xb9c4cf;
+const HEADLIGHT = 0xffe9a8;
+const TAILLIGHT = 0xd83b2d;
+
+function wheelParts(wheelR: number, wheelW: number, xs: number[], zs: number[]): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const x of xs) {
+    for (const z of zs) {
+      parts.push(vBox(wheelW, wheelR * 2, wheelR * 2, x, wheelR, z, TIRE));
+      parts.push(vBox(wheelW + 0.04, wheelR * 0.9, wheelR * 0.9, x, wheelR, z, CHROME));
+    }
+  }
+  return parts;
+}
+
+function lightParts(halfW: number, y: number, frontZ: number, backZ: number): THREE.BufferGeometry[] {
+  return [
+    vBox(0.36, 0.16, 0.08, -halfW, y, frontZ, HEADLIGHT),
+    vBox(0.36, 0.16, 0.08, halfW, y, frontZ, HEADLIGHT),
+    vBox(0.36, 0.16, 0.08, -halfW, y, backZ, TAILLIGHT),
+    vBox(0.36, 0.16, 0.08, halfW, y, backZ, TAILLIGHT),
+  ];
+}
+
+function buildSedanGeo(withSign: boolean): THREE.BufferGeometry {
+  const parts = [
+    vBox(1.8, 0.55, 4.4, 0, 0.58, 0, 0xffffff), // body (instanceColor tint)
+    vBox(1.84, 0.22, 0.25, 0, 0.42, 2.2, CHROME),
+    vBox(1.84, 0.22, 0.25, 0, 0.42, -2.2, CHROME),
+    vBox(1.6, 0.52, 2.2, 0, 1.08, -0.25, GLASS), // glasshouse
+    vBox(1.64, 0.1, 2.3, 0, 1.38, -0.25, 0xffffff), // roof (tinted)
+    ...wheelParts(0.31, 0.3, [-0.82, 0.82], [1.45, -1.45]),
+    ...lightParts(0.55, 0.66, 2.21, -2.21),
+  ];
+  if (withSign) {
+    parts.push(vBox(0.72, 0.3, 0.42, 0, 1.58, -0.25, 0xf7c948)); // taxi sign
+    parts.push(vBox(0.5, 0.12, 0.3, 0, 1.58, -0.25, 0x2b2f36));
+  }
+  return mergeParts(parts);
+}
+
+function buildPickupGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(1.85, 0.62, 4.6, 0, 0.62, 0, 0xffffff),
+    vBox(1.7, 0.66, 1.8, 0, 1.22, 0.95, GLASS), // cab glass
+    vBox(1.74, 0.1, 1.9, 0, 1.6, 0.95, 0xffffff), // cab roof
+    vBox(0.14, 0.52, 2.3, -0.86, 1.12, -1.15, 0xffffff), // bed walls
+    vBox(0.14, 0.52, 2.3, 0.86, 1.12, -1.15, 0xffffff),
+    vBox(1.85, 0.52, 0.14, 0, 1.12, -2.28, 0xffffff), // tailgate
+    vBox(1.2, 0.72, 1.3, 0, 1.22, -1.35, 0xa9743f), // cargo crate
+    vBox(0.9, 0.5, 0.9, 0.1, 1.1, -0.55, 0x8a5a33), // spare crate
+    ...wheelParts(0.37, 0.34, [-0.85, 0.85], [1.55, -1.55]),
+    ...lightParts(0.58, 0.7, 2.31, -2.36),
+  ];
+  return mergeParts(parts);
+}
+
+function buildTruckGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(1.9, 1.5, 1.7, 0, 1.2, 2.35, 0xffffff), // cab
+    vBox(1.94, 0.62, 0.1, 0, 1.62, 3.22, GLASS), // windshield
+    vBox(2.1, 2.1, 4.6, 0, 1.55, -1.15, 0xffffff), // cargo box (tinted)
+    vBox(2.14, 0.18, 4.64, 0, 2.68, -1.15, CHROME), // cargo roof rail
+    vBox(1.9, 0.3, 7.2, 0, 0.45, 0, 0x2b2f36), // chassis
+    ...wheelParts(0.42, 0.36, [-0.88, 0.88], [2.3, -1.6, -2.7]),
+    ...lightParts(0.62, 0.85, 3.21, -3.46),
+  ];
+  return mergeParts(parts);
+}
+
+function buildBusGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(2.2, 2.3, 7.6, 0, 1.5, 0, 0xffffff), // body (tinted)
+    vBox(2.26, 0.85, 7.2, 0, 1.95, 0, GLASS), // window band
+    vBox(2.24, 0.3, 7.64, 0, 0.62, 0, CHROME), // skirt stripe
+    vBox(1.2, 0.4, 0.1, 0, 2.45, 3.82, HEADLIGHT), // route sign
+    ...wheelParts(0.45, 0.38, [-0.98, 0.98], [2.4, -2.4]),
+    ...lightParts(0.7, 0.95, 3.81, -3.81),
+  ];
+  return mergeParts(parts);
+}
+
+function buildLocoGeo(): THREE.BufferGeometry {
+  const parts = [
+    vCyl(0.95, 0.95, 5.6, 10, 0, 1.85, 1.4, 0xffffff, Math.PI / 2), // boiler (tinted)
+    vBox(2.6, 2.6, 2.4, 0, 1.9, -2.2, 0xffffff), // cab
+    vBox(2.7, 0.3, 2.6, 0, 3.35, -2.2, 0x2b2f36), // cab roof
+    vBox(2.64, 0.8, 0.12, 0, 2.5, -0.98, GLASS), // cab window
+    vCyl(0.42, 0.62, 1.7, 8, 0, 3.3, 3.6, 0x2b2f36), // chimney
+    vCyl(0.55, 0.55, 0.8, 8, 0, 2.95, 1.6, 0xc79a3b), // steam dome
+    vBox(2.4, 0.5, 9.2, 0, 0.55, 0, 0x2b2f36), // frame
+    vBox(2.5, 0.7, 0.5, 0, 1.1, 4.45, 0xd83b2d), // cowcatcher beam
+    ...wheelParts(0.62, 0.3, [-1.05, 1.05], [2.8, 0.6, -2.2]),
+  ];
+  return mergeParts(parts);
+}
+
+function buildBoxcarGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(2.7, 2.5, 9.4, 0, 1.95, 0, 0xffffff), // body (tinted)
+    vBox(2.8, 0.25, 9.5, 0, 3.3, 0, 0x2b2f36), // roof
+    vBox(2.76, 1.6, 2.2, 0, 1.9, 0, 0x000000), // door shade (tinted dark)
+    vBox(2.4, 0.5, 9.2, 0, 0.55, 0, 0x2b2f36),
+    ...wheelParts(0.55, 0.3, [-1.05, 1.05], [3.2, -3.2]),
+  ];
+  return mergeParts(parts);
+}
+
+function buildTankerGeo(): THREE.BufferGeometry {
+  const parts = [
+    vCyl(1.25, 1.25, 8.6, 12, 0, 1.95, 0, 0xffffff, Math.PI / 2), // tank (tinted)
+    vCyl(0.5, 0.5, 0.7, 8, 0, 3.35, 0, 0x2b2f36), // filler dome
+    vBox(1.6, 0.8, 0.5, 0, 0.75, 3.4, 0x2b2f36), // saddles
+    vBox(1.6, 0.8, 0.5, 0, 0.75, -3.4, 0x2b2f36),
+    vBox(2.4, 0.5, 9.2, 0, 0.55, 0, 0x2b2f36),
+    ...wheelParts(0.55, 0.3, [-1.05, 1.05], [3.2, -3.2]),
+  ];
+  return mergeParts(parts);
+}
+
+function buildShipHullGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(11, 5, 30, 0, 2.2, -2, 0xffffff), // hull (tinted)
+    vBox(8.5, 4.6, 9, 0, 2.0, 16.5, 0xffffff, Math.PI / 4), // bow wedge
+    vBox(11.4, 1.1, 30.4, 0, 4.6, -2, 0x2b2f36), // deck stripe
+    vBox(9, 1.2, 8, 0, 5.2, 8, 0x8a5a33), // foredeck cargo hatch
+  ];
+  return mergeParts(parts);
+}
+
+function buildShipSuperGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(8, 3.2, 10, 0, 6.6, -4, 0xf7f5ef), // bridge block
+    vBox(8.2, 1.0, 10.2, 0, 8.6, -4, GLASS), // bridge windows
+    vCyl(1.5, 1.7, 5.5, 8, 0, 9.5, -9.5, 0xd83b2d), // funnel
+    vCyl(1.55, 1.55, 1.2, 8, 0, 11.6, -9.5, 0x2b2f36), // funnel cap
+    vBox(0.35, 7, 0.35, 0, 8.5, 6, 0x6b4a2f), // mast
+    vBox(3.4, 0.3, 0.3, 0, 11.4, 6, 0x6b4a2f), // mast yard
+    vBox(2.2, 1.6, 2.2, -2.6, 5.6, -13, 0xa9743f), // deck crates
+    vBox(2.2, 1.6, 2.2, 2.6, 5.6, -13, 0x8a5a33),
+    vBox(1.8, 1.3, 1.8, 0, 5.4, -16, 0xa9743f),
+  ];
+  return mergeParts(parts);
+}
+
+function buildPedestrianGeo(): THREE.BufferGeometry {
+  const parts = [
+    vBox(0.34, 0.62, 0.24, 0, 0.31, 0, 0xffffff), // legs (tinted)
+    vBox(0.52, 0.66, 0.3, 0, 0.95, 0, 0xffffff), // torso (tinted)
+    vBox(0.34, 0.34, 0.34, 0, 1.48, 0, 0xe8b88a), // head
+    vBox(0.4, 0.12, 0.4, 0, 1.7, 0, 0xffffff), // hat (tinted)
+  ];
+  return mergeParts(parts);
+}
 
 export interface LivingPropsRuntime {
   update: (dt: number, nightFactor?: number) => void;
@@ -25,7 +247,7 @@ export interface LivingPropsRuntime {
 }
 
 interface ShipState {
-  group: THREE.Group;
+  index: number;
   centerX: number;
   centerZ: number;
   rx: number;
@@ -35,12 +257,15 @@ interface ShipState {
 }
 
 interface RoadVehicleState {
-  waypoints: Array<[number, number]>;
-  wpIndex: number;
-  posX: number;
-  posZ: number;
-  rotY: number;
+  route: BuiltRoute;
+  dist: number;
+  dir: 1 | -1;
   speedMs: number;
+  lane: number; // right-hand lane offset (m)
+  offroad: boolean;
+  yaw: number;
+  type: number; // index into vehicle IMs
+  slot: number; // instance slot within its type IM
 }
 
 interface PatrolBoatState {
@@ -644,31 +869,29 @@ export function buildLivingProps(
   ties.instanceMatrix.needsUpdate = true;
   rawGroup.add(ties);
 
-  // Dual Animated Trains (2 trains x 5 cars = 10 instances -> only 2 draw calls!)
-  const trainBodiesInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(4.0, 3.2, 10.2),
-    createToyMaterial({ color: 0xffffff }),
-    10,
-  );
-  trainBodiesInst.castShadow = true;
-  trainBodiesInst.frustumCulled = false;
-  const locoChimneyGeo = new THREE.CylinderGeometry(0.75, 0.9, 2.8, 7);
-  const trainStacksInst = new THREE.InstancedMesh(
-    locoChimneyGeo,
-    createToyMaterial({ color: 0x2a313a }),
-    2,
-  );
-  trainStacksInst.frustumCulled = false;
-  const locoColors = [0xd93829, 0x2b7de9, 0xf2a922, 0x27ae60, 0xd9483b];
-  for (let i = 0; i < 10; i++) {
-    trainBodiesInst.setColorAt(i, c.setHex(locoColors[i % 5]));
+  // Dual Animated Trains: detailed loco + mixed consists (3 InstancedMeshes)
+  const locoInst = new THREE.InstancedMesh(buildLocoGeo(), vehicleMat, 2);
+  const boxcarInst = new THREE.InstancedMesh(buildBoxcarGeo(), vehicleMat, 6);
+  const tankerInst = new THREE.InstancedMesh(buildTankerGeo(), vehicleMat, 4);
+  for (const im of [locoInst, boxcarInst, tankerInst]) {
+    im.castShadow = true;
+    im.frustumCulled = false;
   }
-  if (trainBodiesInst.instanceColor) trainBodiesInst.instanceColor.needsUpdate = true;
-  rawGroup.add(trainBodiesInst, trainStacksInst);
+  const locoColors = [0xd93829, 0x2b7de9];
+  const freightColors = [0xe08d28, 0x35966a, 0xd9483b, 0x3f8ae2, 0xf2a922, 0x27ae60];
+  locoInst.setColorAt(0, c.setHex(locoColors[0]));
+  locoInst.setColorAt(1, c.setHex(locoColors[1]));
+  for (let i = 0; i < 6; i++) boxcarInst.setColorAt(i, c.setHex(freightColors[i % freightColors.length]));
+  for (let i = 0; i < 4; i++) tankerInst.setColorAt(i, c.setHex(0xd8dde3));
+  for (const im of [locoInst, boxcarInst, tankerInst]) {
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  }
+  rawGroup.add(locoInst, boxcarInst, tankerInst);
 
-  // 2. 6 Animated Toy Ships cruising open water channels
+  // 7 Animated Toy Ships cruising open water channels (3 InstancedMeshes:
+  // tinted hulls + fixed-color superstructures + wakes)
   const ships: ShipState[] = [];
-  const hullColors = [0xd93829, 0x2b7de9, 0x1ca898, 0xe59a24, 0xd9483b, 0x3f8ae2];
+  const hullColors = [0xd93829, 0x2b7de9, 0x1ca898, 0xe59a24, 0xd9483b, 0x3f8ae2, 0x2ea87e];
   const shipRoutes = [
     { cx: 110, cz: -1080, rx: 900, rz: 45, ang: 0.0, spd: 0.024 },
     { cx: 1650, cz: -320, rx: 28, rz: 420, ang: 1.5, spd: 0.030 },
@@ -679,30 +902,18 @@ export function buildLivingProps(
     { cx: -2450, cz: -1120, rx: 120, rz: 90, ang: 0.7, spd: 0.018 },
   ];
   const wakeMat = new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.42 });
-  const whiteShipMat = createToyMaterial({ color: 0xf7f5ef });
-  const darkFunnelMat = createToyMaterial({ color: 0x2a313a });
-
+  const shipHullInst = new THREE.InstancedMesh(buildShipHullGeo(), vehicleMat, shipRoutes.length);
+  const shipSuperInst = new THREE.InstancedMesh(buildShipSuperGeo(), vehicleMat, shipRoutes.length);
+  const shipWakeInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(10, 30), wakeMat, shipRoutes.length);
+  shipWakeInst.geometry.rotateX(-Math.PI / 2);
+  for (const im of [shipHullInst, shipSuperInst, shipWakeInst]) im.frustumCulled = false;
+  shipHullInst.castShadow = true;
   shipRoutes.forEach((rt, idx) => {
-    const sg = new THREE.Group();
-    sg.name = `ship_${idx}`;
-    sg.userData.dynamic = true;
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(11, 5.5, 34), createToyMaterial({ color: hullColors[idx % hullColors.length] }));
-    hull.position.y = 2.2;
-    hull.castShadow = true;
-    sg.add(hull);
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(8, 6.5, 13), whiteShipMat);
-    cabin.position.set(0, 7.5, -2);
-    sg.add(cabin);
-    const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.6, 6, 8), darkFunnelMat);
-    funnel.position.set(0, 12.2, 2);
-    sg.add(funnel);
-    const wake = new THREE.Mesh(new THREE.PlaneGeometry(10, 26), wakeMat);
-    wake.rotation.x = -Math.PI / 2;
-    wake.position.set(0, 0.35, 29);
-    sg.add(wake);
-    rawGroup.add(sg);
-    ships.push({ group: sg, centerX: rt.cx, centerZ: rt.cz, rx: rt.rx, rz: rt.rz, angle: rt.ang, speed: rt.spd });
+    shipHullInst.setColorAt(idx, c.setHex(hullColors[idx % hullColors.length]));
+    ships.push({ index: idx, centerX: rt.cx, centerZ: rt.cz, rx: rt.rx, rz: rt.rz, angle: rt.ang, speed: rt.spd });
   });
+  if (shipHullInst.instanceColor) shipHullInst.instanceColor.needsUpdate = true;
+  rawGroup.add(shipHullInst, shipSuperInst, shipWakeInst);
 
   // 2b. 12 Animated Coastal Patrol & Fishing Boats (2 InstancedMeshes = 2 draw calls!)
   const boatRoutes: PatrolBoatState[] = [
@@ -740,55 +951,258 @@ export function buildLivingProps(
   if (patrolBoatsInst.instanceColor) patrolBoatsInst.instanceColor.needsUpdate = true;
   rawGroup.add(patrolBoatsInst, patrolWakesInst);
 
-  // 3. 36 Instanced Highway & City Vehicles patrolling all islands, bridges & airfields (2 draw calls total!)
-  const roadLoops: Array<Array<[number, number]>> = [
-    [[-180, 1180], [-180, 520], [140, -110], [-180, 520]],
-    [[140, -110], [-520, -165], [-1050, -220], [-520, -165]],
-    [[140, -110], [1120, 260], [140, -110], [-180, 1180]],
-    [[-240, -820], [-240, -1340], [-710, -1850], [360, -1520], [-710, -1850], [-240, -1340]],
-    [[-180, 1180], [-1500, 1000], [-2300, 1500], [-1500, 1000]],
-    [[-1120, -820], [-1120, -1340], [-1820, 720], [-1120, -820]],
-    [[0, -2300], [0, -2975], [2550, -1975], [0, -2300]],
-    [[-460, 160], [420, 160], [420, -580], [-460, -580]],
-    [[460, -820], [460, -1340], [460, -1620], [460, -1340]],
-    [[0, 2150], [1020, 1780], [1480, 2380], [1020, 1780]],
-    [[0, -2300], [-1250, -3100], [-710, -1850], [-1250, -3100]],
-    [[-1050, -220], [-2550, -280], [-2650, 1050], [-2550, -280]],
+  // 3. Detailed traffic on the road GRAPH: sedans, taxis, pickups, box
+  //    trucks and buses drive the exact graph centrelines (right-hand
+  //    lane), plus off-road pickups roaming the farm valleys. One
+  //    InstancedMesh per type, all sharing the vertex-color material.
+  const offroadRoute = (wps: Array<[number, number]>, closed: boolean): BuiltRoute => {
+    const curve = new THREE.CatmullRomCurve3(wps.map(([x, z]) => new THREE.Vector3(x, 0, z)), closed, 'catmullrom', closed ? 0 : 0.45);
+    const len = curve.getLength();
+    const n = Math.max(16, Math.ceil(len / 8));
+    const points: Array<[number, number]> = [];
+    const cumulative: number[] = [0];
+    let prev: [number, number] | null = null;
+    for (let i = 0; i <= n; i++) {
+      const q = curve.getPointAt(i / n);
+      const pt: [number, number] = [q.x, q.z];
+      if (prev) cumulative.push(cumulative[cumulative.length - 1] + Math.hypot(pt[0] - prev[0], pt[1] - prev[1]));
+      points.push(pt);
+      prev = pt;
+    }
+    return { points, cumulative, length: cumulative[cumulative.length - 1], closed };
+  };
+
+  interface RouteSpec { route: BuiltRoute; offroad: boolean; lane: number }
+  const ROAD_ROUTES: Record<string, RouteSpec> = {
+    harborRing: { route: buildRoute(['harbor_ring'], true), offroad: false, lane: 2.4 },
+    northRing: { route: buildRoute(['north_ring'], true), offroad: false, lane: 2.2 },
+    northOuter: { route: buildRoute(['north_outer_ring'], true), offroad: false, lane: 2.0 },
+    downtownLoop: { route: buildRoute(['dt_z160', 'dt_x420', 'dt_z-580', 'dt_x-460'], true), offroad: false, lane: 2.6 },
+    hwy1: { route: buildRoute(['hwy1_alpha_downtown']), offroad: false, lane: 2.4 },
+    hwy2: { route: buildRoute(['hwy2_motorpool_downtown']), offroad: false, lane: 2.4 },
+    harborRun: { route: buildRoute(['hwy3_downtown_harbor', 'harbor_ave_ew']), offroad: false, lane: 2.4 },
+    bridgeRun: { route: buildRoute(['hwy4_harbor_bridge_s']), offroad: false, lane: 2.4 },
+    northRun: { route: buildRoute(['hwy6_north_depot', 'hwy6b_depot_alpha']), offroad: false, lane: 2.4 },
+    eastRun: { route: buildRoute(['hwy11_bravo_depot']), offroad: false, lane: 2.4 },
+    westRun: { route: buildRoute(['hwy12_bravo_harbor', 'hwy15_coastal']), offroad: false, lane: 2.4 },
+    nwRun: { route: buildRoute(['hwy14_alpha_north']), offroad: false, lane: 2.2 },
+    castleRun: { route: buildRoute(['hwy13_castle']), offroad: false, lane: 2.2 },
+    canyonDirt: { route: buildRoute(['dirt_crossroads_canyon_w']), offroad: false, lane: 2.0 },
+    damDirt: { route: buildRoute(['dirt_se_farms_dam']), offroad: false, lane: 2.0 },
+    swFarm: { route: offroadRoute([[-520, 1480], [-1000, 1200], [-1500, 1100], [-1900, 1300], [-2270, 1468], [-2350, 1150], [-2250, 880], [-1820, 720], [-1400, 420]], false), offroad: true, lane: 0 },
+    neFarm: { route: offroadRoute([[460, -1620], [900, -1900], [1400, -2150], [2000, -1800], [2550, -1400]], false), offroad: true, lane: 0 },
+    coast: { route: offroadRoute([[-1050, -220], [-1750, -300], [-2550, -280], [-2650, 420]], false), offroad: true, lane: 0 },
+  };
+
+  const vehicleIMs = [
+    new THREE.InstancedMesh(buildSedanGeo(false), vehicleMat, 30), // 0 sedan (+parked)
+    new THREE.InstancedMesh(buildSedanGeo(true), vehicleMat, 5), // 1 taxi
+    new THREE.InstancedMesh(buildPickupGeo(), vehicleMat, 14), // 2 pickup (road + off-road + parked)
+    new THREE.InstancedMesh(buildTruckGeo(), vehicleMat, 7), // 3 box truck
+    new THREE.InstancedMesh(buildBusGeo(), vehicleMat, 3), // 4 bus
   ];
-  const roadVehicles: RoadVehicleState[] = [];
-  const carColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22, 0xe8edf2, 0x7b8896];
-  const vehicleTotal = 36;
-  const vehicleChassis = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(3.2, 1.8, 6.2),
-    createToyMaterial({ color: 0xffffff }),
-    vehicleTotal,
-  );
-  const vehicleCabins = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(2.8, 1.3, 3.0),
-    whiteShipMat,
-    vehicleTotal,
-  );
-  vehicleChassis.frustumCulled = false;
-  vehicleCabins.frustumCulled = false;
-  for (let i = 0; i < vehicleTotal; i++) {
-    const wps = roadLoops[i % roadLoops.length];
-    const startWp = Math.floor(i / roadLoops.length) % wps.length;
-    const nextWp = (startWp + 1) % wps.length;
-    const [ax, az] = wps[startWp];
-    const [bx, bz] = wps[nextWp];
-    const t0 = ((i * 0.37) % 0.85) + 0.05;
-    roadVehicles.push({
-      waypoints: wps,
-      wpIndex: nextWp,
-      posX: ax + (bx - ax) * t0,
-      posZ: az + (bz - az) * t0,
-      rotY: Math.atan2(bx - ax, bz - az),
-      speedMs: 14 + (i % 6) * 2.2,
-    });
-    vehicleChassis.setColorAt(i, c.setHex(carColors[i % carColors.length]));
+  for (const im of vehicleIMs) {
+    im.castShadow = true;
+    im.frustumCulled = false;
+    rawGroup.add(im);
   }
-  if (vehicleChassis.instanceColor) vehicleChassis.instanceColor.needsUpdate = true;
-  rawGroup.add(vehicleChassis, vehicleCabins);
+  const typeSlot = [0, 0, 0, 0, 0];
+  const carColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22, 0xe8edf2, 0x7b8896, 0x9b59b6];
+  const roadVehicles: RoadVehicleState[] = [];
+  const addVehicle = (type: number, routeKey: string, speedMs: number, colorHex: number) => {
+    const spec = ROAD_ROUTES[routeKey];
+    const slot = typeSlot[type]++;
+    const dist = ((slot * 0.618 + type * 0.23) % 0.9 + 0.05) * spec.route.length;
+    const dir: 1 | -1 = slot % 2 === 0 ? 1 : -1;
+    const p0 = pointAtDistance(spec.route, dist);
+    roadVehicles.push({
+      route: spec.route,
+      dist,
+      dir,
+      speedMs,
+      lane: spec.lane,
+      offroad: spec.offroad,
+      yaw: Math.atan2(p0.dx * dir, p0.dz * dir),
+      type,
+      slot,
+    });
+    vehicleIMs[type].setColorAt(slot, c.setHex(colorHex));
+  };
+  // Sedans: city rings + downtown + highways
+  addVehicle(0, 'harborRing', 13, carColors[0]);
+  addVehicle(0, 'harborRing', 12, carColors[1]);
+  addVehicle(0, 'northRing', 12, carColors[2]);
+  addVehicle(0, 'northOuter', 13, carColors[3]);
+  addVehicle(0, 'downtownLoop', 11, carColors[4]);
+  addVehicle(0, 'downtownLoop', 12, carColors[5]);
+  addVehicle(0, 'hwy1', 16, carColors[6]);
+  addVehicle(0, 'harborRun', 16, carColors[7]);
+  addVehicle(0, 'eastRun', 17, carColors[1]);
+  addVehicle(0, 'westRun', 16, carColors[2]);
+  // Taxis downtown + harbor
+  addVehicle(1, 'downtownLoop', 12, 0xf7c948);
+  addVehicle(1, 'downtownLoop', 12, 0xf7c948);
+  addVehicle(1, 'harborRing', 12, 0xf7c948);
+  addVehicle(1, 'harborRun', 15, 0xf7c948);
+  // Pickups: farm dirt + off-road roaming
+  addVehicle(2, 'canyonDirt', 11, 0x27ae60);
+  addVehicle(2, 'damDirt', 11, 0xe67e22);
+  addVehicle(2, 'swFarm', 9, 0xd94436);
+  addVehicle(2, 'swFarm', 10, 0x2f80ed);
+  addVehicle(2, 'neFarm', 9, 0xf2a922);
+  addVehicle(2, 'neFarm', 10, 0xe8edf2);
+  addVehicle(2, 'coast', 10, 0x7b8896);
+  addVehicle(2, 'nwRun', 13, 0x35966a);
+  // Box trucks: freight corridors + bridges
+  addVehicle(3, 'bridgeRun', 12, 0xe8edf2);
+  addVehicle(3, 'northRun', 13, 0xdfe6ee);
+  addVehicle(3, 'harborRun', 12, 0xe8edf2);
+  addVehicle(3, 'eastRun', 13, 0xdfe6ee);
+  addVehicle(3, 'hwy2', 12, 0xe8edf2);
+  // Buses: downtown loop + harbor ring
+  addVehicle(4, 'downtownLoop', 10, 0x2b7de9);
+  addVehicle(4, 'harborRing', 10, 0xd93829);
+
+  // Parked cars along downtown avenues + harbor ring (static instances in
+  // the same IMs — zero extra draw calls, cities feel inhabited).
+  const parkDummy = new THREE.Object3D();
+  const parkCar = (type: number, x: number, z: number, yaw: number, colorHex: number) => {
+    const slot = typeSlot[type]++;
+    if (slot >= vehicleIMs[type].count) return;
+    const y = Math.max(0, queryDrivableSurfaceHeight(x, z).height);
+    parkDummy.position.set(x, y, z);
+    parkDummy.rotation.set(0, yaw, 0);
+    parkDummy.scale.set(1, 1, 1);
+    parkDummy.updateMatrix();
+    vehicleIMs[type].setMatrixAt(slot, parkDummy.matrix);
+    vehicleIMs[type].setColorAt(slot, c.setHex(colorHex));
+  };
+  for (let i = 0; i < 5; i++) {
+    const z = 90 - i * 62;
+    parkCar(0, 140 - 8.6, z, 0, carColors[i % carColors.length]);
+    parkCar(0, -160 + 8.6, z - 30, Math.PI, carColors[(i + 3) % carColors.length]);
+  }
+  for (let i = 0; i < 4; i++) {
+    const x = -380 + i * 62;
+    parkCar(0, x, -110 + 8.6, Math.PI / 2, carColors[(i + 1) % carColors.length]);
+  }
+  parkCar(2, 420 - 8.6, -260, 0, 0x27ae60);
+  parkCar(2, -460 + 8.6, -420, Math.PI, 0xe67e22);
+  for (const im of vehicleIMs) {
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.instanceMatrix.needsUpdate = true;
+  }
+
+  // 3b. Pedestrians strolling sidewalk loops (1 InstancedMesh, bobbing).
+  interface PedState { cx: number; cz: number; rx: number; rz: number; angle: number; speed: number; phase: number }
+  const pedsInst = new THREE.InstancedMesh(buildPedestrianGeo(), vehicleMat, 18);
+  pedsInst.frustumCulled = false;
+  pedsInst.castShadow = true;
+  rawGroup.add(pedsInst);
+  const pedColors = [0xd94436, 0x2f80ed, 0xf2a922, 0x27ae60, 0xe67e22, 0x9b59b6, 0xe8edf2, 0x3ec6ff];
+  const peds: PedState[] = [
+    // Downtown block sidewalks (offset inside the avenue grid)
+    { cx: -310, cz: -225, rx: 120, rz: 95, angle: 0.4, speed: 0.055, phase: 0 },
+    { cx: -310, cz: -225, rx: 120, rz: 95, angle: 2.9, speed: 0.05, phase: 2 },
+    { cx: 280, cz: -225, rx: 105, rz: 95, angle: 1.2, speed: 0.058, phase: 4 },
+    { cx: 280, cz: 25, rx: 105, rz: 100, angle: 5.0, speed: 0.052, phase: 1 },
+    { cx: -20, cz: 25, rx: 110, rz: 100, angle: 3.4, speed: 0.056, phase: 3 },
+    // Harbor plaza + ring sidewalk
+    { cx: -1050, cz: -220, rx: 62, rz: 58, angle: 0.9, speed: 0.09, phase: 0 },
+    { cx: -1050, cz: -220, rx: 62, rz: 58, angle: 3.8, speed: 0.085, phase: 5 },
+    { cx: -1050, cz: -220, rx: 190, rz: 180, angle: 2.1, speed: 0.045, phase: 2 },
+    // Northern parade ring
+    { cx: -710, cz: -1850, rx: 120, rz: 120, angle: 1.7, speed: 0.05, phase: 1 },
+    { cx: -710, cz: -1850, rx: 120, rz: 120, angle: 4.6, speed: 0.047, phase: 4 },
+    // Crossroads market + south hamlet + motor pool
+    { cx: 1120, cz: 260, rx: 45, rz: 40, angle: 0.2, speed: 0.1, phase: 0 },
+    { cx: 1120, cz: 260, rx: 45, rz: 40, angle: 3.0, speed: 0.095, phase: 3 },
+    { cx: -180, cz: 1180, rx: 55, rz: 50, angle: 1.1, speed: 0.08, phase: 2 },
+    { cx: -520, cz: 1480, rx: 42, rz: 34, angle: 2.4, speed: 0.07, phase: 5 },
+    { cx: 460, cz: -1620, rx: 42, rz: 34, angle: 5.2, speed: 0.07, phase: 1 },
+    { cx: -240, cz: -340, rx: 70, rz: 62, angle: 0.7, speed: 0.06, phase: 4 },
+  ];
+  peds.forEach((_ped, i) => {
+    pedsInst.setColorAt(i, c.setHex(pedColors[i % pedColors.length]));
+  });
+  if (pedsInst.instanceColor) pedsInst.instanceColor.needsUpdate = true;
+
+  // 3c. City-life dressing: market stalls, harbor + construction cranes,
+  //     container stacks and crate clusters — ONE merged static mesh.
+  {
+    const parts: THREE.BufferGeometry[] = [];
+    const put = (g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0) => {
+      if (ry) g.rotateY(ry);
+      g.translate(x, y, z);
+      parts.push(g);
+    };
+    const groundAt = (x: number, z: number) => Math.max(0, getVisualTerrainHeight(x, z));
+    // Market stalls around Harbor plaza (canopies in alternating stripes)
+    const stallCols = [0xd9483b, 0x2b7de9, 0xf2a922, 0x27ae60, 0xe67e22, 0x9b59b6];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.5;
+      const sx = -1050 + Math.cos(a) * 52;
+      const sz = -220 + Math.sin(a) * 48;
+      const sy = groundAt(sx, sz);
+      const ry = -a + Math.PI / 2;
+      for (const [ox, oz] of [[-1.6, -1.2], [1.6, -1.2], [-1.6, 1.2], [1.6, 1.2]] as const) {
+        put(vBox(0.16, 2.6, 0.16, 0, 1.3, 0, 0x6b4a2f), sx + ox * Math.cos(ry), sy, sz - ox * Math.sin(ry) + oz * Math.cos(ry));
+      }
+      put(vBox(4.2, 0.18, 3.4, 0, 2.75, 0, stallCols[i % stallCols.length]), sx, sy + 2.75, sz, ry);
+      put(vBox(3.6, 0.9, 2.4, 0, 0.9, 0, 0xa9743f), sx, sy + 0.9, sz, ry); // counter crate
+      put(vBox(1.1, 0.7, 1.1, 1.1, 1.7, 0.2, 0xf7c948), sx, sy + 1.7, sz, ry); // goods pile
+    }
+    // Harbor quay crane (lattice mast + jib over the water edge)
+    {
+      const cx0 = -955;
+      const cz0 = -700;
+      const cy0 = 6.2;
+      put(vBox(3, 26, 3, 0, 13, 0, 0xe08d28), cx0, cy0 + 13, cz0);
+      put(vBox(2.2, 2.2, 2.2, 0, 26.5, 0, 0x2b2f36), cx0, cy0 + 26.5, cz0);
+      put(vBox(1.2, 1.2, 30, 0, 25.5, -13, 0xe08d28), cx0, cy0 + 25.5, cz0 - 13); // jib toward water (south = -z? quay at -715, water further -z)
+      put(vBox(0.18, 16, 0.18, 0, 17, -26, 0x2b2f36), cx0, cy0 + 17, cz0 - 26); // cable
+      put(vBox(5, 2.4, 2.4, 0, 8.4, -26, 0x35966a), cx0, cy0 + 8.4, cz0 - 26); // lifted container
+      put(vBox(6, 2.6, 2.6, 3, 1.3, 4, 0xd9483b), cx0 + 3, cy0 + 1.3, cz0 + 4); // stacked containers
+      put(vBox(6, 2.6, 2.6, 3, 3.9, 4, 0x2b7de9), cx0 + 3, cy0 + 3.9, cz0 + 4);
+    }
+    // Downtown construction site (tower crane + half-built frame + barriers)
+    {
+      const cx0 = 285;
+      const cz0 = -225;
+      const cy0 = groundAt(cx0, cz0);
+      put(vBox(2, 34, 2, 0, 17, 0, 0xf2a922), cx0 - 18, cy0 + 17, cz0 - 14);
+      put(vBox(1, 1, 26, 0, 33, 8, 0xf2a922), cx0 - 18, cy0 + 33, cz0 - 14 + 8);
+      put(vBox(0.15, 12, 0.15, 0, 27, 18, 0x2b2f36), cx0 - 18, cy0 + 27, cz0 - 14 + 18);
+      put(vBox(4, 2, 2, 0, 20.5, 18, 0xd8dde3), cx0 - 18, cy0 + 20.5, cz0 - 14 + 18);
+      // unfinished concrete frame
+      for (const [ox, oz] of [[-6, -5], [6, -5], [-6, 5], [6, 5]] as const) {
+        put(vBox(0.8, 11, 0.8, 0, 5.5, 0, 0xb9c0c7), cx0 + ox, cy0 + 5.5, cz0 + oz);
+      }
+      put(vBox(14, 0.5, 12, 0, 11.2, 0, 0xb9c0c7), cx0, cy0 + 11.2, cz0);
+      put(vBox(14, 0.5, 12, 0, 5.6, 0, 0xb9c0c7), cx0, cy0 + 5.6, cz0);
+      // striped barriers around the site
+      for (let i = 0; i < 6; i++) {
+        const bx = cx0 - 20 + i * 8;
+        put(vBox(5.5, 0.9, 0.3, 0, 0.9, 0, i % 2 ? 0xe8e8e8 : 0xd63a2a), bx, cy0 + 0.9, cz0 + 16);
+      }
+    }
+    // Crate + barrel clusters at motor pools and the crossroads market
+    const clusters: Array<[number, number]> = [
+      [-520, 1445], [-485, 1505], [460, -1585], [425, -1655], [1085, 225], [-1010, -660], [-880, -690],
+    ];
+    clusters.forEach(([px, pz], ci) => {
+      const py = groundAt(px, pz);
+      put(vBox(2.2, 1.6, 2.2, 0, 0.8, 0, 0xa9743f), px, py + 0.8, pz, ci * 0.7);
+      put(vBox(1.8, 1.3, 1.8, 0, 2.2, 0, 0x8a5a33), px + 0.3, py + 2.2, pz, ci * 1.1);
+      put(vCyl(0.55, 0.55, 1.3, 8, 1.9, 0.65, 0.6, 0x3b9eff), px, py, pz);
+      put(vCyl(0.55, 0.55, 1.3, 8, -1.8, 0.65, -0.5, 0xd9483b), px, py, pz);
+    });
+    const merged = mergeParts(parts);
+    const lifeMesh = new THREE.Mesh(merged, vehicleMat);
+    lifeMesh.castShadow = true;
+    lifeMesh.receiveShadow = true;
+    rawGroup.add(lifeMesh);
+  }
 
   // 4. 14 Shootable Hot-Air Balloons with Burst Shreds & Physically Falling Wooden Baskets!
   const balloons: BalloonState[] = [];
@@ -938,11 +1352,6 @@ export function buildLivingProps(
   const batchedProps = mergeStaticGroup(rawGroup, 'living_props_batched');
   scene.add(batchedProps);
 
-  // Re-bind dynamic references to compacted pivots
-  for (const s of ships) {
-    s.group = (batchedProps.getObjectByName(s.group.name) as THREE.Group) ?? s.group;
-  }
-
   let t = 0;
   let instUploadAccum = 0.05;
   return {
@@ -956,8 +1365,8 @@ export function buildLivingProps(
       palmTrunks.count = Math.round(palmIdx * treeScale);
       palmCrowns.count = Math.round(palmIdx * treeScale);
       boulders.visible = quality !== 'low';
-      vehicleChassis.visible = quality !== 'low';
-      vehicleCabins.visible = quality !== 'low';
+      for (const im of vehicleIMs) im.visible = quality !== 'low';
+      pedsInst.visible = quality !== 'low';
       patrolBoatsInst.visible = quality !== 'low';
       patrolWakesInst.visible = quality !== 'low';
 
@@ -972,32 +1381,36 @@ export function buildLivingProps(
       farmWinMat.emissiveIntensity = 0.04 + nightFactor * 1.45;
 
       const baseProg = (t * 0.0065) % 1;
+      // Consists: [loco, boxcar, tanker, boxcar, boxcar] and mirrored.
+      const consists: Array<Array<0 | 1 | 2>> = [
+        [0, 1, 2, 1, 1],
+        [0, 2, 1, 2, 1],
+      ];
+      const consistSlot = [0, 0, 0];
       for (let trainIdx = 0; trainIdx < 2; trainIdx++) {
         const offsetU = trainIdx * 0.5;
         for (let cIdx = 0; cIdx < 5; cIdx++) {
           const u = (baseProg + offsetU - cIdx * 0.0024 + 2) % 1;
-          const p = railCurve.getPointAt(u);
+          const pt = railCurve.getPointAt(u);
           const tan = railCurve.getTangentAt(u);
           const yaw = Math.atan2(tan.x, tan.z) + Math.PI;
           // Ride the same blended track height as the ribbon/sleepers so the
           // train ramps smoothly onto/off bridges instead of stepping at the
           // old hard |z+1080|=185 switch (+0.38 on-deck rail top, +0.58 crown).
           const trainBaseY =
-            railTrackHeight(p.x, p.z) + (Math.abs(p.z + 1080) < 185 ? 0.38 : 0.58);
-          dummy.position.set(p.x, trainBaseY + 1.60, p.z);
+            railTrackHeight(pt.x, pt.z) + (Math.abs(pt.z + 1080) < 185 ? 0.38 : 0.58);
+          dummy.position.set(pt.x, trainBaseY + 0.55, pt.z);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          trainBodiesInst.setMatrixAt(trainIdx * 5 + cIdx, dummy.matrix);
-          if (cIdx === 0) {
-            dummy.position.set(p.x + Math.sin(yaw) * 3.0, trainBaseY + 3.9, p.z + Math.cos(yaw) * 3.0);
-            dummy.updateMatrix();
-            trainStacksInst.setMatrixAt(trainIdx, dummy.matrix);
-          }
+          const kind = consists[trainIdx][cIdx];
+          const im = kind === 0 ? locoInst : kind === 1 ? boxcarInst : tankerInst;
+          im.setMatrixAt(consistSlot[kind]++, dummy.matrix);
         }
       }
-      trainBodiesInst.instanceMatrix.needsUpdate = true;
-      trainStacksInst.instanceMatrix.needsUpdate = true;
+      locoInst.instanceMatrix.needsUpdate = true;
+      boxcarInst.instanceMatrix.needsUpdate = true;
+      tankerInst.instanceMatrix.needsUpdate = true;
 
       for (const s of ships) {
         s.angle += s.speed * dt;
@@ -1005,9 +1418,22 @@ export function buildLivingProps(
         const nz = s.centerZ + Math.sin(s.angle) * s.rz;
         const dx = -Math.sin(s.angle) * s.rx;
         const dz = Math.cos(s.angle) * s.rz;
-        s.group.position.set(nx, Math.sin(t * 1.5 + s.angle) * 0.25, nz);
-        s.group.rotation.y = Math.atan2(dx, dz) + Math.PI;
+        const yaw = Math.atan2(dx, dz) + Math.PI;
+        const bobY = Math.sin(t * 1.5 + s.angle) * 0.25;
+        dummy.position.set(nx, bobY, nz);
+        dummy.rotation.set(Math.sin(t * 0.9 + s.index * 2.1) * 0.012, yaw, Math.sin(t * 1.2 + s.index) * 0.015);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        shipHullInst.setMatrixAt(s.index, dummy.matrix);
+        shipSuperInst.setMatrixAt(s.index, dummy.matrix);
+        dummy.position.set(nx - Math.sin(yaw) * 24, 0.32, nz - Math.cos(yaw) * 24);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.updateMatrix();
+        shipWakeInst.setMatrixAt(s.index, dummy.matrix);
       }
+      shipHullInst.instanceMatrix.needsUpdate = true;
+      shipSuperInst.instanceMatrix.needsUpdate = true;
+      shipWakeInst.instanceMatrix.needsUpdate = true;
 
       if (patrolBoatsInst.visible) {
         for (let i = 0; i < boatRoutes.length; i++) {
@@ -1031,33 +1457,70 @@ export function buildLivingProps(
         patrolWakesInst.instanceMatrix.needsUpdate = true;
       }
 
-      if (vehicleChassis.visible) {
-        for (let i = 0; i < roadVehicles.length; i++) {
-          const v = roadVehicles[i];
-          const [tx, tz] = v.waypoints[v.wpIndex];
-          const dx = tx - v.posX;
-          const dz = tz - v.posZ;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 10) {
-            v.wpIndex = (v.wpIndex + 1) % v.waypoints.length;
-          } else {
-            const step = Math.min(dist, v.speedMs * dt);
-            v.posX += (dx / dist) * step;
-            v.posZ += (dz / dist) * step;
-            v.rotY = Math.atan2(dx, dz);
-          }
-          const gy = Math.max(0, queryDrivableSurfaceHeight(v.posX, v.posZ).height);
-          dummy.position.set(v.posX, gy + 1.4, v.posZ);
-          dummy.rotation.set(0, v.rotY, 0);
-          dummy.scale.setScalar(1);
+      if (pedsInst.visible) {
+        for (let i = 0; i < peds.length; i++) {
+          const ped = peds[i];
+          ped.angle += ped.speed * dt;
+          const px = ped.cx + Math.cos(ped.angle) * ped.rx;
+          const pz = ped.cz + Math.sin(ped.angle) * ped.rz;
+          const dx = -Math.sin(ped.angle) * ped.rx;
+          const dz = Math.cos(ped.angle) * ped.rz;
+          const gy = Math.max(0, getVisualTerrainHeight(px, pz));
+          const bob = Math.abs(Math.sin(t * 6.5 + ped.phase * 3)) * 0.09;
+          dummy.position.set(px, gy + bob, pz);
+          dummy.rotation.set(0, Math.atan2(dx, dz), 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          vehicleChassis.setMatrixAt(i, dummy.matrix);
-          dummy.position.set(v.posX - Math.sin(v.rotY) * 0.6, gy + 2.8, v.posZ - Math.cos(v.rotY) * 0.6);
-          dummy.updateMatrix();
-          vehicleCabins.setMatrixAt(i, dummy.matrix);
+          pedsInst.setMatrixAt(i, dummy.matrix);
         }
-        vehicleChassis.instanceMatrix.needsUpdate = true;
-        vehicleCabins.instanceMatrix.needsUpdate = true;
+        pedsInst.instanceMatrix.needsUpdate = true;
+      }
+
+      {
+        const yawLerp = 1 - Math.exp(-dt * 5);
+        for (const v of roadVehicles) {
+          v.dist += v.speedMs * v.dir * dt;
+          if (v.route.closed) {
+            if (v.dist > v.route.length) v.dist -= v.route.length;
+            else if (v.dist < 0) v.dist += v.route.length;
+          } else if (v.dist > v.route.length) {
+            v.dist = v.route.length;
+            v.dir = -1;
+          } else if (v.dist < 0) {
+            v.dist = 0;
+            v.dir = 1;
+          }
+          const p = pointAtDistance(v.route, v.dist);
+          const travelYaw = Math.atan2(p.dx * v.dir, p.dz * v.dir);
+          let dy = travelYaw - v.yaw;
+          while (dy > Math.PI) dy -= Math.PI * 2;
+          while (dy < -Math.PI) dy += Math.PI * 2;
+          v.yaw += dy * yawLerp;
+          // Right-hand lane: right vector of travel = (-dz, dx) * dir.
+          const rx = -p.dz * v.dir;
+          const rz = p.dx * v.dir;
+          const px = p.x + rx * v.lane;
+          const pz = p.z + rz * v.lane;
+          let gy: number;
+          let pitch = 0;
+          let roll = 0;
+          if (v.offroad) {
+            gy = Math.max(0, getVisualTerrainHeight(px, pz)) + 0.15;
+            const aheadY = Math.max(0, getVisualTerrainHeight(px + Math.sin(v.yaw) * 3, pz + Math.cos(v.yaw) * 3));
+            const behindY = Math.max(0, getVisualTerrainHeight(px - Math.sin(v.yaw) * 3, pz - Math.cos(v.yaw) * 3));
+            pitch = Math.atan2(behindY - aheadY, 6) * 0.7;
+            roll = Math.sin(t * 6 + v.slot * 1.7) * 0.03;
+            gy += Math.abs(Math.sin(t * 7 + v.slot * 2.3)) * 0.07;
+          } else {
+            gy = Math.max(0, queryDrivableSurfaceHeight(px, pz).height);
+          }
+          dummy.position.set(px, gy, pz);
+          dummy.rotation.set(pitch, v.yaw, roll);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          vehicleIMs[v.type].setMatrixAt(v.slot, dummy.matrix);
+        }
+        for (const im of vehicleIMs) im.instanceMatrix.needsUpdate = true;
       }
 
       // Integrate actively falling wicker baskets EVERY frame for crisp high-gravity plummet

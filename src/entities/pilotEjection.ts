@@ -164,12 +164,16 @@ export class PilotEjectionSystem {
     const agl = this.pos.y - groundY;
 
     if (this.phase === 'leap') {
-      this.vel.y -= 9.81 * dt;
-      this.vel.multiplyScalar(Math.max(0, 1 - 0.85 * dt));
+      // Fast free-fall: heavy gravity, light drag (terminal ~150 m/s).
+      this.vel.y -= 70 * dt;
+      this.vel.multiplyScalar(Math.max(0, 1 - 0.25 * dt));
+      if (this.vel.y < -220) this.vel.y = -220;
       this.pos.addScaledVector(this.vel, dt);
       this.pilotGroup.rotation.x += 1.6 * dt;
 
-      if (this.phaseTimer >= 0.72 || (agl < 85 && this.phaseTimer >= 0.25)) {
+      // Canopy opens low (near the ground) — but never waits forever:
+      // after 3.4 s of falling it opens wherever the pilot is.
+      if ((agl < 70 && this.phaseTimer >= 0.7) || this.phaseTimer >= 1.8) {
         this.phase = 'chute';
         this.phaseTimer = 0;
         this.chuteGroup.visible = true;
@@ -180,11 +184,12 @@ export class PilotEjectionSystem {
       const canopyHeight = lerp(0.4, 1.0, this.chuteOpen);
       this.chuteGroup.scale.set(canopyRadius, canopyHeight, canopyRadius);
 
-      // Parachute horizontal damping & steady smooth terminal descent ~ 6.2 m/s
+      // Parachute descent: sink speed scales with height so the canopy
+      // ride is always ~3 s (fast from altitude, gentle near the ground).
       const horizDecay = Math.max(0, 1 - 2.4 * dt);
       this.vel.x *= horizDecay;
       this.vel.z *= horizDecay;
-      const targetSink = -6.2;
+      const targetSink = -clamp(agl / 2.0, 14, 130);
       this.vel.y = lerp(this.vel.y, targetSink, clamp(dt * 4.5, 0, 1));
       this.pos.addScaledVector(this.vel, dt);
 
@@ -199,7 +204,7 @@ export class PilotEjectionSystem {
       this.chuteGroup.scale.y = lerp(this.chuteGroup.scale.y, 0.15, clamp(dt * 4, 0, 1));
       this.chuteGroup.scale.x = lerp(this.chuteGroup.scale.x, 1.15, clamp(dt * 3, 0, 1));
       this.chuteGroup.scale.z = this.chuteGroup.scale.x;
-      if (this.phaseTimer >= 1.25) {
+      if (this.phaseTimer >= 0.6) {
         this.finished = true;
       }
     }
@@ -211,7 +216,7 @@ export class PilotEjectionSystem {
       this.phaseTimer = 0;
     }
 
-    if (this.totalTimer >= 10.5) {
+    if (this.totalTimer >= 10) {
       this.finished = true;
     }
 
@@ -233,7 +238,7 @@ export class PilotEjectionSystem {
       this.tmpTargetPos.set(this.pos.x, this.pos.y + 0.56, this.pos.z);
       // Watch tumbling empty aircraft below during early leap, then horizon with parachute sway
       this.tmpTargetLook.set(planePos.x, planePos.y, planePos.z);
-      const planeBias = clamp(1 - this.totalTimer * 0.22, 0.25, 0.9);
+      const planeBias = clamp(1 - this.totalTimer * 0.45, 0.0, 0.55);
       this.tmpDir
         .set(
           Math.sin(this.group.rotation.y) * -28,

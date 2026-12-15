@@ -290,10 +290,6 @@ async function bootstrap(): Promise<void> {
       menus.setClockHour(sky.hour);
       menus.openSettings(true);
     },
-    onRespawn: () => {
-      respawnPlayer(false);
-      hud.showToast('I-16 on Runway');
-    },
     onInstallPwa: () => {
       void triggerInstallPwa();
     },
@@ -582,6 +578,10 @@ async function bootstrap(): Promise<void> {
       gBlackout: Number(player.flight.gBlackout.toFixed(3)),
       gLocActive: player.flight.gLocActive,
       bellyScraping: player.flight.bellyScraping,
+      elevatorDeflect: Number(player.flight.elevatorDeflect.toFixed(3)),
+      angVelX: Number(player.flight.angVel.x.toFixed(3)),
+      onGround: player.flight.isOnGround,
+      aoaDeg: Number(player.flight.aoaDeg.toFixed(2)),
       brake: Number(player.flight.brake.toFixed(2)),
       fuselageHp: Math.round(player.damage.parts.fuselage.hp),
       fuselageMaxHp: player.damage.parts.fuselage.maxHp,
@@ -629,6 +629,7 @@ async function bootstrap(): Promise<void> {
   const tick = (now: number) => {
     requestAnimationFrame(tick);
     const frameDt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    const realDt = Math.min(0.25, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
     elapsedTime += frameDt;
     smoothedFps = lerp(smoothedFps, 1 / frameDt, 0.08);
@@ -712,7 +713,7 @@ async function bootstrap(): Promise<void> {
         bailHoldSec = 0;
         hud.setBailProgress(0, false);
       } else if (actions.respawnHeld && !player.damage.pilotDead && !player.damage.destroyed) {
-        bailHoldSec = Math.min(2.0, bailHoldSec + frameDt);
+        bailHoldSec = Math.min(2.0, bailHoldSec + realDt);
         hud.setBailProgress(bailHoldSec / 2.0, true, 2.0);
         if (bailHoldSec >= 2.0) {
           bailHoldSec = 0;
@@ -726,7 +727,7 @@ async function bootstrap(): Promise<void> {
           hud.showToast('BAILING OUT · PARACHUTE ARMED', 2.4, 'info');
         }
       } else if (bailHoldSec > 0) {
-        bailHoldSec = Math.max(0, bailHoldSec - frameDt * 3.4);
+        bailHoldSec = Math.max(0, bailHoldSec - realDt * 3.4);
         hud.setBailProgress(bailHoldSec / 2.0, bailHoldSec > 0.02, 2.0);
       } else {
         hud.setBailProgress(0, false);
@@ -1026,12 +1027,17 @@ async function bootstrap(): Promise<void> {
       }
 
       if (ejection.active) {
-        ejection.update(frameDt, getVisualTerrainHeight);
+        ejection.update(realDt, getVisualTerrainHeight);
         if (ejection.isFinished() && aiFleet.matchWinner === null) {
           respawnPlayer(false);
           hud.showToast('Safe Landing · I-16 on Runway', 2.2);
         }
       } else if (player.damage.destroyed && bailHoldSec <= 0) {
+        // Keep the death camera above the terrain while the wreck tumbles.
+        const camGroundY = queryGroundHeight(sceneMgr.camera.position.x, sceneMgr.camera.position.z);
+        if (sceneMgr.camera.position.y < camGroundY + 2.2) {
+          sceneMgr.camera.position.y = camGroundY + 2.2;
+        }
         respawnDelayTimer += frameDt;
         if (respawnDelayTimer > 3.2 && aiFleet.matchWinner === null) {
           respawnPlayer(false);

@@ -20,7 +20,13 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     rimStrength: 0.03,
     map: getRunwayAsphaltTex(),
   });
+  rwyMat.polygonOffset = true;
+  rwyMat.polygonOffsetFactor = -1;
+  rwyMat.polygonOffsetUnits = -2;
   const apronMat = createToyMaterial({ color: 0x4a525d, roughness: 0.92, rimStrength: 0.03 });
+  apronMat.polygonOffset = true;
+  apronMat.polygonOffsetFactor = -1;
+  apronMat.polygonOffsetUnits = -2;
   const paintMat = createToyMaterial({ color: 0xe6e8eb, roughness: 0.92, metalness: 0.0, rimStrength: 0.04 });
   paintMat.polygonOffset = true;
   paintMat.polygonOffsetFactor = -3;

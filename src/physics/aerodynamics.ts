@@ -907,6 +907,9 @@ export function stepFlightPhysics(
   if (state.isOnGround && !damage.destroyed) {
     torqueBody.y += -state.angVel.y * 6500;
     torqueBody.z += -state.angVel.z * 3200;
+    if (state.iasKmh > 100) {
+      torqueBody.x += state.elevatorDeflect * clamp((state.iasKmh - 100) / 60, 0, 1) * 30000;
+    }
   }
 
   // Zero-creep static parking lock when idle on ground

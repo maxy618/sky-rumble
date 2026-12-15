@@ -40,8 +40,8 @@ export class InputManager {
   public touchFiring = false;
   /** Mobile hold-to-bailout (feeds respawnHeld, same 2 s hold-J logic). */
   public touchBailout = false;
-  /** Mobile hold free-look (same as holding C on keyboard). */
-  public touchFreeLook = false;
+  /** Mobile free-look MODE (toggle): while on, touch drags look around instead of steering. */
+  public touchLookMode = false;
   public touchRoll = 0;
   public zooming = false;
   public pointerLocked = false;
@@ -132,8 +132,13 @@ export class InputManager {
   }
 
   public addTouchAimDelta(dx: number, dy: number): void {
-    this.aimDeltaX += dx;
-    this.aimDeltaY += dy;
+    if (this.touchLookMode) {
+      this.freeLookDeltaX += dx;
+      this.freeLookDeltaY += dy;
+    } else {
+      this.aimDeltaX += dx;
+      this.aimDeltaY += dy;
+    }
   }
 
   public queueGearToggle(): void {
@@ -352,7 +357,7 @@ export class InputManager {
       throttle: this.throttle,
       firing: (this.mouseFiring || this.touchFiring || this.keys.has('Space')) && !this.altCursorMode,
       zooming: this.zooming && !this.altCursorMode,
-      freeLook: this.keys.has(kb.freeLook) || this.touchFreeLook,
+      freeLook: this.keys.has(kb.freeLook) || this.touchLookMode,
       freeLookYawDelta: this.freeLookDeltaX * freeSens,
       freeLookPitchDelta: this.freeLookDeltaY * freeSens * (this.settings.invertMouseY ? -1 : 1),
       aimYawDelta: this.aimDeltaX * sens,

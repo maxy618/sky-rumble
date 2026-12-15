@@ -5,24 +5,15 @@ export const THROTTLE_STOP_LOW = 0.76;
 export const THROTTLE_STOP_HIGH = 0.88;
 
 /**
- * Slider ratio [0..1] -> throttle [0..1.0] with a 100% detent band
- * [0.76..0.88] at the top. WEP is NOT on the slider anymore: it lives on
- * the separate flame button above the throttle (see MobileControls).
+ * Slider ratio [0..1] -> throttle [0..1.0], plain linear progress bar.
+ * WEP is NOT on the slider: it lives on the flame button above the throttle.
  */
 export function mapTouchRatioToThrottle(ratio: number): number {
-  const r = clamp(ratio, 0, 1);
-  if (r <= THROTTLE_STOP_LOW) {
-    return (r / THROTTLE_STOP_LOW) * 1.0;
-  }
-  return 1.0;
+  return clamp(ratio, 0, 1);
 }
 
 export function mapThrottleToTouchRatio(throttle: number): number {
-  const thr = clamp(throttle, 0, 1.1);
-  if (thr <= 1.0) {
-    return thr * THROTTLE_STOP_LOW;
-  }
-  return THROTTLE_STOP_HIGH + clamp((thr - 1.0) / 0.1, 0, 1) * (1 - THROTTLE_STOP_HIGH);
+  return clamp(throttle, 0, 1);
 }
 
 /**
@@ -47,8 +38,7 @@ export class MobileControls {
   private readonly lookBtn: HTMLElement;
   private readonly bailBtn: HTMLElement;
   private readonly wepBtn: HTMLElement;
-  private readonly stickPad: HTMLElement;
-  private readonly stickKnob: HTMLElement;
+  private lookMode = false;
 
   private aimPointerId: number | null = null;
   private aimLastX = 0;
@@ -61,9 +51,6 @@ export class MobileControls {
   private thrPointerId: number | null = null;
   /** Afterburner toggle: only engageable at 100% throttle (flame button). */
   private wepOn = false;
-  private stickPointerId: number | null = null;
-  private stickLastX = 0;
-  private stickLastY = 0;
   private rollLActive = false;
   private rollRActive = false;
 
@@ -77,27 +64,19 @@ export class MobileControls {
       <!-- Right aim touch pad -->
       <div class="touch-aim-pad" id="touch-aim-pad"></div>
 
-      <!-- Left vertical throttle slider (0-100% only; WEP is the flame button above) -->
+      <!-- Left vertical throttle: plain progress bar (0-100% only; WEP is the flame button above) -->
       <div class="touch-throttle" id="touch-throttle" aria-label="Throttle">
-        <div class="touch-throttle-stop" title="100% Max Military Power Stop"><span>100</span></div>
         <div class="touch-throttle-fill" id="touch-thr-fill"></div>
         <div class="touch-throttle-knob" id="touch-thr-knob"></div>
       </div>
 
-      <!-- WEP flame button: lights up only at 100% throttle, tap to engage afterburner -->
+      <!-- WEP flame button directly above the throttle, stroke-style toy icon -->
       <div class="touch-wep-btn" id="m-wep" role="button" aria-label="Afterburner (WEP)">
-        <svg viewBox="0 0 32 32" aria-hidden="true">
-          <path d="M16 3c1.2 5.2-3.4 7.6-3.4 11.4a5.4 5.4 0 0 0 10.8 0c0-2.2-1-3.8-2.2-5.4-.9 1.3-1.9 2-3 2.2C18.6 8.4 17.6 5.4 16 3z" fill="#ff8a2b" stroke="#7a3c08" stroke-width="1.4" stroke-linejoin="round"/>
-          <path d="M16 15.5c.7 2.4-1.6 3.5-1.6 5.3a3 3 0 0 0 6 0c0-1.2-.6-2-1.2-2.9-.5.7-1 1-1.6 1.1.3-1.3-.3-2.7-1.6-3.5z" fill="#ffd24c" stroke="#8a5a08" stroke-width="1" stroke-linejoin="round"/>
-          <circle cx="11.5" cy="26.5" r="1.3" fill="#ff8a2b" stroke="#7a3c08" stroke-width="0.8"/>
-          <circle cx="20.5" cy="27.5" r="1.1" fill="#ffd24c" stroke="#8a5a08" stroke-width="0.8"/>
-          <circle cx="16" cy="28.5" r="0.9" fill="#ff8a2b" stroke="#7a3c08" stroke-width="0.8"/>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2.5c.8 3.2-2.6 4.9-2.6 7.6a4.9 4.9 0 0 0 9.8 0c0-1.9-1-3.2-2-4.4-.4 1-1.1 1.6-2 1.9.3-1.8-.8-3.7-3.2-5.1z"/>
+          <path d="M12 12.5c.5 1.6-1.1 2.4-1.1 3.8a2.6 2.6 0 0 0 5.2 0c0-1.4-1.1-2.2-1.9-3.1-.3.8-.9 1.3-1.6 1.5.2-.8-.1-1.6-.6-2.2z"/>
+          <path d="M8 21.5c1.8.9 6.2.9 8 0"/>
         </svg>
-      </div>
-
-      <!-- Compact aim joystick (same height as the throttle track) -->
-      <div class="touch-stick" id="touch-stick" aria-label="Aim stick">
-        <div class="touch-stick-knob" id="touch-stick-knob"></div>
       </div>
 
       <!-- Compact left-bottom roll icons -->
@@ -126,11 +105,11 @@ export class MobileControls {
         <div class="toy-icon-btn toy-icon-sm" id="m-cam" role="button" aria-label="Camera">
           <svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>
         </div>
-        <div class="toy-icon-btn toy-icon-sm" id="m-look" role="button" aria-label="Free Look (hold)">
+        <div class="toy-icon-btn toy-icon-sm" id="m-look" role="button" aria-label="Free Look">
           <svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="3"/></svg>
         </div>
-        <div class="toy-icon-btn toy-icon-sm" id="m-bail" role="button" aria-label="Bailout (hold)">
-          <svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 1 7 7c0 5-7 11-7 11S5 15 5 10a7 7 0 0 1 7-7z"/><circle cx="12" cy="10" r="2.6"/></svg>
+        <div class="toy-icon-btn toy-icon-sm" id="m-bail" role="button" aria-label="Eject (hold)">
+          <svg viewBox="0 0 24 24"><path d="M4 4a8 5.5 0 0 1 16 0z"/><path d="M5 4.5L10 14M19 4.5L14 14M12 4v10"/><circle cx="12" cy="17.5" r="2.2"/><path d="M12 19.7v2.3M9.8 22h4.4"/></svg>
         </div>
       </div>
 
@@ -159,8 +138,6 @@ export class MobileControls {
     this.lookBtn = this.root.querySelector('#m-look')!;
     this.bailBtn = this.root.querySelector('#m-bail')!;
     this.wepBtn = this.root.querySelector('#m-wep')!;
-    this.stickPad = this.root.querySelector('#touch-stick')!;
-    this.stickKnob = this.root.querySelector('#touch-stick-knob')!;
 
     this.bindTouchEvents(onFirstGesture);
   }
@@ -197,7 +174,6 @@ export class MobileControls {
       this.lookBtn,
       this.bailBtn,
       this.wepBtn,
-      this.stickPad,
     ]) {
       this.suppressBrowserLongPress(el);
     }
@@ -213,7 +189,7 @@ export class MobileControls {
     });
     this.aimPad.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.aimPointerId) return;
-      const dx = (e.clientX - this.aimLastX) * 1.95;
+      const dx = (e.clientX - this.aimLastX) * 2.6;
       const dy = (e.clientY - this.aimLastY) * 1.35;
       this.aimLastX = e.clientX;
       this.aimLastY = e.clientY;
@@ -224,45 +200,6 @@ export class MobileControls {
     };
     this.aimPad.addEventListener('pointerup', endAim);
     this.aimPad.addEventListener('pointercancel', endAim);
-
-    // 1b. Compact aim joystick (thumb stick, same height as throttle track):
-    // drag inside the pad -> aim deltas; knob follows the thumb, springs home.
-    const stickCenter = () => {
-      const r = this.stickPad.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
-    };
-    const setStickKnob = (dx: number, dy: number) => {
-      this.stickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-    };
-    this.stickPad.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      onFirstGesture();
-      if (this.stickPointerId !== null) return;
-      this.stickPointerId = e.pointerId;
-      this.stickLastX = e.clientX;
-      this.stickLastY = e.clientY;
-      this.safeCapture(this.stickPad, e.pointerId);
-    });
-    this.stickPad.addEventListener('pointermove', (e) => {
-      if (e.pointerId !== this.stickPointerId) return;
-      const dx = (e.clientX - this.stickLastX) * 1.95;
-      const dy = (e.clientY - this.stickLastY) * 1.35;
-      this.stickLastX = e.clientX;
-      this.stickLastY = e.clientY;
-      this.input.addTouchAimDelta(dx, dy);
-      const c = stickCenter();
-      const kx = clamp(e.clientX - c.x, -c.r, c.r);
-      const ky = clamp(e.clientY - c.y, -c.r, c.r);
-      setStickKnob(kx, ky);
-    });
-    const endStick = (e: PointerEvent) => {
-      if (e.pointerId === this.stickPointerId) {
-        this.stickPointerId = null;
-        setStickKnob(0, 0);
-      }
-    };
-    this.stickPad.addEventListener('pointerup', endStick);
-    this.stickPad.addEventListener('pointercancel', endStick);
 
     // 2. Thumb Fire button with simultaneous drag-to-aim!
     this.fireBtn.addEventListener('pointerdown', (e) => {
@@ -277,7 +214,7 @@ export class MobileControls {
     });
     this.fireBtn.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.firePointerId) return;
-      const dx = (e.clientX - this.fireLastX) * 2.0;
+      const dx = (e.clientX - this.fireLastX) * 2.6;
       const dy = (e.clientY - this.fireLastY) * 1.4;
       this.fireLastX = e.clientX;
       this.fireLastY = e.clientY;
@@ -295,7 +232,8 @@ export class MobileControls {
     // 3. Left vertical throttle bar with 100% Stop Gate before WEP
     const updateThrottleFromY = (clientY: number) => {
       const rect = this.throttleTrack.getBoundingClientRect();
-      const ratio = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
+      let ratio = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
+      if (ratio > 0.95) ratio = 1; // snap near-top taps to full throttle so WEP arms reliably
       const thr = mapTouchRatioToThrottle(ratio);
       // Dragging below 100% kills the afterburner; the flame button owns WEP.
       if (thr < 1.0) this.wepOn = false;
@@ -377,18 +315,14 @@ export class MobileControls {
       onFirstGesture();
       this.input.queueCameraCycle();
     });
-    // Hold free-look (same as holding C on keyboard): drag on aim pad looks around
-    const setLook = (down: boolean) => {
-      this.input.touchFreeLook = down;
-      this.lookBtn.classList.toggle('active', down);
-    };
+    // Free-look MODE toggle: tap to look around (plane keeps flying), tap again to return.
     this.lookBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       onFirstGesture();
-      setLook(true);
+      this.lookMode = !this.lookMode;
+      this.input.touchLookMode = this.lookMode;
+      this.lookBtn.classList.toggle('is-look-on', this.lookMode);
     });
-    this.lookBtn.addEventListener('pointerup', () => setLook(false));
-    this.lookBtn.addEventListener('pointercancel', () => setLook(false));
     // Hold-to-bailout (same 2 s hold-J logic on desktop)
     const setBail = (down: boolean) => {
       this.input.touchBailout = down;

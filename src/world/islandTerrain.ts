@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DrivableSurfaceSample } from '../entities/groundVehicleEntity';
 import { createToyMaterial } from '../render/toonPbrMaterial';
+import { getSampledRoads, getRoadEdgeWidth } from './roadGraph';
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -104,8 +105,8 @@ export const GROUND_SPAWN_BASES = {
 export const WORLD_LANDMARKS = {
   downtown: { x: -40, z: -190 },
   grandSpire: { x: -60, z: -180 },
-  industrial: { x: 140, z: -110 },
-  refinery: { x: 440, z: 140 },
+  industrial: { x: 285, z: -225 }, // SE downtown block (x 140..420, z -340..-110) — clear of all avenues
+  refinery: { x: 500, z: 60 }, // east of x=420 avenue, west of the railway corridor
   harbor: { x: -1050, z: -220 },
   northern: { x: -710, z: -1850 },
   southHamlet: { x: -180, z: 1180 },
@@ -152,47 +153,154 @@ export interface TankRoadSegment {
   readonly surface: 'asphalt' | 'dirt';
 }
 
-export const TANK_ROAD_SEGMENTS: readonly TankRoadSegment[] = [
-  // Allied Alpha (0,2150) -> South Suburbs (-180,1180) -> Downtown/Industrial (140,-110)
-  { ax: 0, az: 2150, ay: 10.5, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
-  { ax: -180, az: 1180, ay: 16.0, bx: -160, bz: 600, by: 15.0, halfWidth: 16, surface: 'asphalt' },
-  { ax: -160, az: 600, ay: 15.0, bx: 140, bz: 160, by: 14.0, halfWidth: 16, surface: 'asphalt' },
-  { ax: 140, az: 160, ay: 14.0, bx: 140, bz: -110, by: 14.0, halfWidth: 16, surface: 'asphalt' },
-  // Allied Motor Pool (-520,1480) -> Downtown
-  { ax: -520, az: 1480, ay: 14.0, bx: -180, bz: 1180, by: 16.0, halfWidth: 14, surface: 'asphalt' },
-  // Downtown/Industrial (B) -> Harbor Port (A) & Quay
-  { ax: 140, az: -110, ay: 14.0, bx: -520, bz: -165, by: 16.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: -520, az: -165, ay: 16.0, bx: -1050, bz: -220, by: 14.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: -1050, az: -220, ay: 14.0, bx: -1020, bz: -685, by: 5.8, halfWidth: 14, surface: 'asphalt' },
-  // East Frontline: Industrial (B) -> Crossroads (C) -> Canyon Viaduct rim
-  { ax: 140, az: -110, ay: 14.0, bx: 1120, bz: 260, by: 22.0, halfWidth: 14, surface: 'dirt' },
-  { ax: 1120, az: 260, ay: 22.0, bx: 1480, bz: -180, by: 66.0, halfWidth: 12, surface: 'dirt' },
-  // Strait crossings: Harbor Bridge (-240) -> Northern City -> Enemy Depot -> Enemy Alpha
-  { ax: -520, az: -165, ay: 16.0, bx: -240, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: -240, az: -1340, ay: 12.0, bx: -710, bz: -1850, by: 14.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: -710, az: -1850, ay: 14.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
-  { ax: 460, az: -1620, ay: 14.0, bx: 0, bz: -2300, by: 10.5, halfWidth: 14, surface: 'asphalt' },
-  // Strait east crossing: Rail Bridge (460) -> Enemy Depot
-  { ax: 140, az: -110, ay: 14.0, bx: 140, bz: -580, by: 14.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: 140, az: -580, ay: 14.0, bx: 420, bz: -580, by: 13.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: 420, az: -580, ay: 13.0, bx: 460, bz: -820, by: 12.0, halfWidth: 15, surface: 'asphalt' },
-  { ax: 460, az: -1340, ay: 12.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 14, surface: 'asphalt' },
-  // West Bay crossing: Harbor (A) -> West Bay Bridge (-1120) -> Northern City
-  { ax: -1050, az: -220, ay: 14.0, bx: -1120, bz: -820, by: 12.0, halfWidth: 14, surface: 'asphalt' },
-  { ax: -1120, az: -1340, ay: 12.0, bx: -710, bz: -1850, by: 14.0, halfWidth: 14, surface: 'asphalt' },
-  // Enemy Bravo (2550,-1400) -> Depot / Eastern farms
-  { ax: 2550, az: -1400, ay: 12.5, bx: 1200, bz: -1700, by: 16.0, halfWidth: 13, surface: 'asphalt' },
-  { ax: 1200, az: -1700, ay: 16.0, bx: 460, bz: -1620, by: 14.0, halfWidth: 13, surface: 'asphalt' },
-  // Allied Bravo (-2650,1050) -> West Valley Hamlet (-1820,720) -> Harbor
-  { ax: -2650, az: 1050, ay: 12.5, bx: -1820, bz: 720, by: 16.0, halfWidth: 13, surface: 'asphalt' },
-  { ax: -1820, az: 720, ay: 16.0, bx: -1050, bz: -220, by: 14.0, halfWidth: 14, surface: 'asphalt' },
-  // SW Agricultural & Windmill Ridge dirt roads
-  { ax: -520, az: 1480, ay: 14.0, bx: -1500, bz: 1100, by: 22.0, halfWidth: 12, surface: 'dirt' },
-  { ax: -1500, az: 1100, ay: 22.0, bx: -260, bz: 200, by: 15.0, halfWidth: 12, surface: 'dirt' },
-  { ax: -1500, az: 1100, ay: 22.0, bx: -2300, bz: 1500, by: 112.0, halfWidth: 11, surface: 'dirt' },
-  // Alpine approach: Crossroads -> Castle saddle
-  { ax: 1120, az: 260, ay: 22.0, bx: 1020, bz: 1780, by: 108.0, halfWidth: 11, surface: 'dirt' },
-];
+/**
+ * Tank-road segments DERIVED from the road graph (roadGraph.ts) — the single
+ * source of truth for every road. Each sampled graph polyline becomes a
+ * chain of segments whose elevations follow the visual terrain, so the
+ * terrain paint, drivable-surface query and the visible ribbons can never
+ * disagree again (the old hand-authored list drifted from the ribbons and
+ * put tank roads through houses). Lazily built: sampling needs no terrain.
+ */
+let tankSegsCache: readonly TankRoadSegment[] | null = null;
+
+let buildingTankSegs = false;
+
+export function getTankRoadSegments(): readonly TankRoadSegment[] {
+  if (tankSegsCache) return tankSegsCache;
+  // Re-entrancy guard: building the segments samples raw elevations, which
+  // must never recurse back into the (not yet built) segment list.
+  if (buildingTankSegs) return [];
+  buildingTankSegs = true;
+  // Elevations use the ANALYTIC height (no road-grading blend): the graded
+  // terrain is derived FROM these segments, so sampling the visual height
+  // here would be circular. The blend converges to roadElev anyway.
+  const segs: TankRoadSegment[] = [];
+  for (const road of getSampledRoads()) {
+    const half = getRoadEdgeWidth(road.edge) * 0.5 + 3;
+    const surface = road.edge.kind === 'dirt' ? 'dirt' : 'asphalt';
+    const pts = road.points;
+    // Smooth the elevations along the road (moving average, ~150 m window,
+    // 2 passes): raw analytic heights carry +-10 m fbm noise between
+    // neighbouring samples, which would make the graded corridor and the
+    // drivable surface jump around. A roadbed is graded smooth by design.
+    const elevs = pts.map(([px, pz]) => rawElevation(px, pz));
+    const smooth = (src: number[]): number[] => {
+      const R = 12;
+      const out = new Array<number>(src.length);
+      for (let i = 0; i < src.length; i++) {
+        let sum = 0;
+        let n = 0;
+        for (let k = Math.max(0, i - R); k <= Math.min(src.length - 1, i + R); k++) {
+          sum += src[k];
+          n++;
+        }
+        out[i] = sum / n;
+      }
+      return out;
+    };
+    const sm = smooth(smooth(elevs)).map((v, i) => {
+      // Roads are cut into hillsides, never built on stilts: the graded
+      // bed follows the LOWEST nearby ground (window min blended 50/50
+      // with the smoothed profile so it still climbs real mountains).
+      let mn = Infinity;
+      for (let k = Math.max(0, i - 25); k <= Math.min(elevs.length - 1, i + 25); k++) {
+        if (elevs[k] < mn) mn = elevs[k];
+      }
+      return v * 0.35 + mn * 0.65;
+    });
+    // Thin to ~18 m spacing (every 3rd sample): the weight falloff spans
+    // ~25 m, so this stays smooth while keeping segment counts sane.
+    for (let i = 0; i < pts.length - 1; i += 3) {
+      const j = Math.min(pts.length - 1, i + 3);
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[j];
+      segs.push({ ax, az, ay: sm[i], bx, bz, by: sm[j], halfWidth: half, surface });
+    }
+  }
+  buildingTankSegs = false;
+  tankSegsCache = segs;
+  return segs;
+}
+
+/**
+ * Terrain elevation WITHOUT the tank-road grading blend (everything in
+ * getTerrainHeight up to the grading step). Used to derive segment
+ * elevations — the graded terrain then blends toward them, exactly like
+ * the old hand-authored segments behaved.
+ */
+function rawElevation(x: number, z: number): number {
+  const distSouth = Math.hypot((x + 350) * 0.62, (z - 1500) * 0.66);
+  const southMask = 1 - smoothstep(1750, 2750, distSouth);
+  const distNorth = Math.hypot((x - 400) * 0.66, (z + 2625) * 0.78);
+  const northMask = (1 - smoothstep(1450, 2200, distNorth)) * 0.98;
+  const distLight = Math.hypot((x - 3180) * 1.1, (z + 1720) * 1.1);
+  const lightMask = (1 - smoothstep(180, 420, distLight)) * 0.98;
+  const neckDist = Math.hypot((x - 2850) * 0.7, (z + 1650) * 1.1);
+  const neckMask = (1 - smoothstep(220, 460, neckDist)) * 0.62;
+  const distEast = Math.hypot((x - 1850) * 0.8, (z - 120) * 0.6);
+  const eastMask = (1 - smoothstep(750, 1450, distEast)) * 0.95;
+  const distWest = Math.hypot((x + 2300) * 0.74, (z - 500) * 0.54);
+  const westMask = (1 - smoothstep(850, 1600, distWest)) * 0.96;
+  const baseHeight = Math.max(southMask, northMask, lightMask, neckMask, eastMask, westMask);
+  if (baseHeight <= 0.01) return -5.5;
+  const n = fbm(x * 0.0012 + 3.1, z * 0.0012 + 7.4);
+  const rollHills =
+    (fbm(x * 0.0028 + 5.2, z * 0.0028 + 1.9) - 0.45) * 16.0 +
+    (fbm(x * 0.0072 + 8.4, z * 0.0072 + 3.1) - 0.5) * 5.5;
+  let h =
+    -4.2 +
+    baseHeight * 26.0 +
+    (n - 0.35) * 32.0 * smoothstep(0.25, 0.85, baseHeight) +
+    rollHills * smoothstep(0.35, 0.9, baseHeight);
+  h += (1 - smoothstep(150, 800, Math.hypot((x + 2300) * 0.85, (z - 1500) * 0.80))) * 108.0;
+  h += (1 - smoothstep(70, 640, Math.hypot(x - 1480, z - 2380))) * 144.0;
+  h += (1 - smoothstep(75, 700, Math.hypot(x - 920, z - 2860))) * 188.0;
+  h += (1 - smoothstep(80, 660, Math.hypot(x - 1950, z - 2300))) * 178.0;
+  h += (1 - smoothstep(110, 640, Math.hypot(x + 1750, z + 2450))) * 88.0;
+  const canyonWestWall = 1 - smoothstep(85, 500, Math.hypot((x - 1480) * 1.15, (z - 140) * 0.58));
+  const canyonEastWall = 1 - smoothstep(85, 500, Math.hypot((x - 1820) * 1.15, (z - 140) * 0.58));
+  h += Math.max(canyonWestWall, canyonEastWall) * 92.0;
+  const chanX = Math.abs(x - 1650);
+  const chanZ = (1 - smoothstep(235, 300, z)) * smoothstep(-920, -640, z);
+  const channelCarve = (1 - smoothstep(80, 180, chanX)) * chanZ;
+  h = h * (1 - channelCarve) + -6.0 * channelCarve;
+  const resDx = Math.max(0, Math.abs(x - 1650) - 135);
+  const resDz = Math.max(0, Math.abs(z - 580) - 275);
+  const resBed = 1 - smoothstep(0, 95, Math.hypot(resDx, resDz));
+  h = h * (1 - resBed) + 30.0 * resBed;
+  const straitSpanX = 1 - smoothstep(2600, 3400, Math.abs(x - 200));
+  const straitCarve = (1 - smoothstep(115, 185, Math.abs(z + 1080))) * straitSpanX;
+  h = h * (1 - straitCarve) + -6.0 * straitCarve;
+  const bayCarve = 1 - smoothstep(180, 380, Math.hypot((x + 1020) * 0.65, z + 880));
+  h = h * (1 - bayCarve) + -6.0 * bayCarve;
+  const carrierBay = 1 - smoothstep(260, 540, Math.hypot(x + 2450, z + 1120));
+  h = h * (1 - carrierBay) + -6.0 * carrierBay;
+  // Flat-zone stamps (same as the tail of getTerrainHeight): segment
+  // elevations must inherit the graded city/base benches (14/16/22 m),
+  // otherwise roads through stamped areas float ~9 m above the ground.
+  const indFlat = 1 - smoothstep(0, 160, Math.hypot(Math.max(0, Math.abs(x + 20) - 580), Math.max(0, Math.abs(z + 180) - 580)));
+  h = h * (1 - indFlat) + 14.0 * indFlat;
+  const wTownFlat = 1 - smoothstep(0, 150, Math.hypot(Math.max(0, Math.abs(x + 1050) - 430), Math.max(0, Math.abs(z + 220) - 390)));
+  h = h * (1 - wTownFlat) + 14.0 * wTownFlat;
+  const nTownFlat = 1 - smoothstep(0, 140, Math.hypot(Math.max(0, Math.abs(x + 710) - 280), Math.max(0, Math.abs(z + 1850) - 340)));
+  h = h * (1 - nTownFlat) + 14.0 * nTownFlat;
+  const subFlat = 1 - smoothstep(40, 180, Math.hypot(x + 180, z - 1180));
+  h = h * (1 - subFlat) + 16.0 * subFlat;
+  const bluePoolFlat = 1 - smoothstep(55, 165, Math.hypot(x + 520, z - 1480));
+  h = h * (1 - bluePoolFlat) + GROUND_SPAWN_BASES.blue.elevationM * bluePoolFlat;
+  const redDepotFlat = 1 - smoothstep(55, 165, Math.hypot(x - 460, z + 1620));
+  h = h * (1 - redDepotFlat) + GROUND_SPAWN_BASES.red.elevationM * redDepotFlat;
+  const zoneCFlat = 1 - smoothstep(55, 155, Math.hypot(x - 1120, z - 260));
+  h = h * (1 - zoneCFlat) + 22.0 * zoneCFlat;
+  return h;
+}
+
+// NOTE: intentionally NOT a module-level const initialized eagerly —
+// getTankRoadSegments() samples terrain heights, so it must run lazily
+// after the terrain grid exists (TDZ otherwise). Use the getter.
+export function getTankRoadSegmentsLazy(): readonly TankRoadSegment[] {
+  return getTankRoadSegments();
+}
 
 export function getAirfieldAt(x: number, z: number): AirfieldSpec | null {
   for (const af of AIRFIELDS) {
@@ -248,6 +356,55 @@ function projectToSegment(
   return { dist: Math.hypot(px - (ax + t * vx), pz - (az + t * vz)), t };
 }
 
+// Spatial hash over tank segments (cell 64 m): the derived graph produces
+// thousands of segments, and this query runs per terrain vertex — a linear
+// scan would be 100x slower than the old hand-authored list.
+let tankSegGrid: Map<string, TankRoadSegment[]> | null = null;
+const TANK_CELL = 64;
+
+function getTankSegGrid(): Map<string, TankRoadSegment[]> {
+  if (tankSegGrid) return tankSegGrid;
+  tankSegGrid = new Map();
+  for (const seg of getTankRoadSegments()) {
+    const minCx = Math.floor(Math.min(seg.ax, seg.bx) / TANK_CELL);
+    const maxCx = Math.floor(Math.max(seg.ax, seg.bx) / TANK_CELL);
+    const minCz = Math.floor(Math.min(seg.az, seg.bz) / TANK_CELL);
+    const maxCz = Math.floor(Math.max(seg.az, seg.bz) / TANK_CELL);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = `${cx},${cz}`;
+        let arr = tankSegGrid.get(key);
+        if (!arr) {
+          arr = [];
+          tankSegGrid.set(key, arr);
+        }
+        arr.push(seg);
+      }
+    }
+  }
+  return tankSegGrid;
+}
+
+function forEachNearbyTankSeg(x: number, z: number, reach: number, fn: (seg: TankRoadSegment) => void): void {
+  const grid = getTankSegGrid();
+  const minCx = Math.floor((x - reach) / TANK_CELL);
+  const maxCx = Math.floor((x + reach) / TANK_CELL);
+  const minCz = Math.floor((z - reach) / TANK_CELL);
+  const maxCz = Math.floor((z + reach) / TANK_CELL);
+  const seen = new Set<TankRoadSegment>();
+  for (let cx = minCx; cx <= maxCx; cx++) {
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const arr = grid.get(`${cx},${cz}`);
+      if (!arr) continue;
+      for (const seg of arr) {
+        if (seen.has(seg)) continue;
+        seen.add(seg);
+        fn(seg);
+      }
+    }
+  }
+}
+
 export function computeTankRoadInfo(
   x: number,
   z: number,
@@ -256,8 +413,7 @@ export function computeTankRoadInfo(
   let bestElev = 14.0;
   let bestSurface: 'asphalt' | 'dirt' = 'dirt';
 
-  for (let i = 0; i < TANK_ROAD_SEGMENTS.length; i++) {
-    const seg = TANK_ROAD_SEGMENTS[i];
+  forEachNearbyTankSeg(x, z, 40, (seg) => {
     const { dist, t } = projectToSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
     const w = 1 - smoothstep(seg.halfWidth * 0.55, seg.halfWidth * 1.9, dist);
     if (w > bestWeight) {
@@ -265,18 +421,17 @@ export function computeTankRoadInfo(
       bestElev = seg.ay + (seg.by - seg.ay) * t;
       bestSurface = seg.surface;
     }
-  }
+  });
   return { weight: bestWeight, roadElev: bestElev, surface: bestSurface };
 }
 
 export function computeTankRoadMask(x: number, z: number): number {
   let maxMask = 0;
-  for (let i = 0; i < TANK_ROAD_SEGMENTS.length; i++) {
-    const seg = TANK_ROAD_SEGMENTS[i];
+  forEachNearbyTankSeg(x, z, 40, (seg) => {
     const { dist } = projectToSegment(x, z, seg.ax, seg.az, seg.bx, seg.bz);
     const m = 1 - smoothstep(seg.halfWidth * 0.45, seg.halfWidth * 1.15, dist);
     if (m > maxMask) maxMask = m;
-  }
+  });
   return maxMask;
 }
 
@@ -611,6 +766,14 @@ export function queryDrivableSurfaceHeight(x: number, z: number): DrivableSurfac
     return { height: 6.2, normal: { x: 0, y: 1, z: 0 }, surface: 'asphalt', drivable: true };
   }
 
+  // 3b. Capture plazas are stamped flat at elevationM — return it directly
+  //     (the road blend must not lift vehicles above the plaza datum).
+  for (const cz of GROUND_CAPTURE_ZONES) {
+    if (Math.hypot(x - cz.x, z - cz.z) <= cz.radiusM) {
+      return { height: cz.elevationM, normal: { x: 0, y: 1, z: 0 }, surface: 'asphalt', drivable: true };
+    }
+  }
+
   // 4. General Heightfield Terrain & Graded Highways
   const eps = 2.0;
   const h = getVisualTerrainHeight(x, z);
@@ -637,11 +800,15 @@ export function queryDrivableSurfaceHeight(x: number, z: number): DrivableSurfac
         ? 'dirt'
         : 'grass';
 
+  // On the graded corridor the vehicle rides the same crown the ribbon
+  // mesh draws (maxY+0.55+lift), so cars sit ON the road instead of
+  // clipping through it on cross-slopes.
+  const onRoad = roadInfo.weight > 0.35;
   return {
-    height: h,
+    height: onRoad ? h * (1 - roadInfo.weight) + (roadInfo.roadElev + 0.15) * roadInfo.weight : h,
     normal: { x: nx / nLen, y: ny / nLen, z: nz / nLen },
     surface,
-    drivable: slopeSin <= 0.62,
+    drivable: onRoad ? true : slopeSin <= 0.62,
   };
 }
 

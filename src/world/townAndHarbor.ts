@@ -98,14 +98,14 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     new THREE.CylinderGeometry(11, 12, 2.2, 14),
     createToyMaterial({ color: 0xd6cfc4, roughness: 0.78 }),
   );
-  fountainPool.position.set(townCx, townGroundY + 1.1, townCz);
+  fountainPool.position.set(townCx + 52, townGroundY + 1.1, townCz - 44);
   fountainPool.receiveShadow = true;
   rawGroup.add(fountainPool);
   const fountainWater = new THREE.Mesh(
     new THREE.CylinderGeometry(9.6, 9.6, 1.8, 14),
     createToyMaterial({ color: 0x3ec8e8, roughness: 0.18 }),
   );
-  fountainWater.position.set(townCx, townGroundY + 1.35, townCz);
+  fountainWater.position.set(townCx + 52, townGroundY + 1.35, townCz - 44);
   rawGroup.add(fountainWater);
 
   // Western Harbor + Northern neighborhoods are now built by the organic city builder
@@ -122,8 +122,8 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
     rawGroup.add(shop);
   }
 
-  const ctX = townCx;
-  const ctZ = townCz + 65;
+  const ctX = townCx + 42;
+  const ctZ = townCz + 62; // SE of the plaza centre, clear of both avenues
   const ctY = getVisualTerrainHeight(ctX, ctZ);
   const ctBody = new THREE.Mesh(new THREE.BoxGeometry(15, 46, 15), createToyMaterial({ color: 0xf7e7ce }));
   ctBody.position.set(ctX, ctY + 21, ctZ);
@@ -482,12 +482,12 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
         new THREE.BoxGeometry(26, 9, 18),
         createToyMaterial({ color: 0x5c6d63, roughness: 0.72 }),
       );
-      shed.position.set(sb.x + b * 44, sy + 4.5, sb.z - 28);
+      shed.position.set(sb.x + b * 44, sy + 4.5, sb.z + 30);
       shed.castShadow = true;
       rawGroup.add(shed);
 
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(26.4, 1.4, 18.4), accent);
-      stripe.position.set(sb.x + b * 44, sy + 9.2, sb.z - 28);
+      stripe.position.set(sb.x + b * 44, sy + 9.2, sb.z + 30);
       rawGroup.add(stripe);
 
       colliders.addBox({
@@ -496,8 +496,8 @@ export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld)
         maxX: sb.x + b * 44 + 13.5,
         minY: sy - 2,
         maxY: sy + 11,
-        minZ: sb.z - 38,
-        maxZ: sb.z - 18,
+        minZ: sb.z + 20,
+        maxZ: sb.z + 40,
         kind: 'building',
       });
     }
