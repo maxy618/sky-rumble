@@ -28,6 +28,11 @@ export class PilotEjectionSystem {
   private readonly tmpTargetLook = new THREE.Vector3();
   private finished = false;
   private swayTime = 0;
+  // Free-orbit camera offsets driven by the mouse while ejecting (user
+  // request): orbitYaw swings the trailing camera around the pilot,
+  // orbitPitch raises/lowers it. Reset on every trigger.
+  private orbitYaw = 0;
+  private orbitPitch = 0;
 
   constructor(scene: THREE.Scene) {
     this.group.visible = false;
@@ -124,6 +129,8 @@ export class PilotEjectionSystem {
     this.totalTimer = 0;
     this.chuteOpen = 0;
     this.swayTime = 0;
+    this.orbitYaw = 0;
+    this.orbitPitch = 0;
 
     // Launch pilot clear upward/aft out of the open cockpit
     const localStart = qRotateVec(planeQuat, { x: 0, y: 1.35, z: 0.15 });
@@ -163,6 +170,8 @@ export class PilotEjectionSystem {
     this.phaseTimer = 0;
     this.totalTimer = 0;
     this.chuteOpen = 0;
+    this.orbitYaw = 0;
+    this.orbitPitch = 0;
     this.group.visible = false;
     this.chuteGroup.visible = false;
   }
@@ -236,20 +245,33 @@ export class PilotEjectionSystem {
     this.group.position.copy(this.pos);
   }
 
+  /** Mouse look while ejecting: yawDelta > 0 = mouse right (view turns
+   *  right, camera orbits to the pilot's left), pitchDelta > 0 = mouse
+   *  down in default (non-inverted) mapping (camera rises, view tilts down). */
+  public applyLookDelta(yawDelta: number, pitchDelta: number): void {
+    if (!this.active) return;
+    this.orbitYaw -= yawDelta;
+    this.orbitPitch = clamp(this.orbitPitch + pitchDelta, -0.3, 1.2);
+  }
+
   public updateCamera(camera: THREE.PerspectiveCamera, dt: number): void {
     if (!this.active) return;
 
     // Ejection always shows the pilot from outside, whatever camera mode was active.
     this.pilotGroup.visible = true;
 
-    const yaw = this.group.rotation.y;
+    const yaw = this.group.rotation.y + this.orbitYaw;
     const dist = 13;
+    // Free-orbit offset: pitch 0 reproduces the classic trailing shot;
+    // positive pitch raises the camera (looking down at the pilot).
+    const horiz = Math.cos(this.orbitPitch) * dist;
+    const vert = 1.6 + Math.sin(this.orbitPitch) * dist;
     // Velocity feed-forward: without it the lerp lags a fast-falling pilot by
     // sinkSpeed/rate metres (≈13 m at 130 m/s), leaving him at the frame bottom.
     this.tmpTargetPos.set(
-      this.pos.x + this.vel.x * 0.22 + Math.sin(yaw) * dist,
-      this.pos.y + this.vel.y * 0.22 + 1.6,
-      this.pos.z + this.vel.z * 0.22 + Math.cos(yaw) * dist,
+      this.pos.x + this.vel.x * 0.22 + Math.sin(yaw) * horiz,
+      Math.max(0.9, this.pos.y + this.vel.y * 0.22 + vert),
+      this.pos.z + this.vel.z * 0.22 + Math.cos(yaw) * horiz,
     );
     // Frame between pilot body and canopy: low while tumbling, higher under canopy.
     const lookY = this.phase === 'leap' ? 0.3 : this.phase === 'landed' ? 0.8 : 1.4;

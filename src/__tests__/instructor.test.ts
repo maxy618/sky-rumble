@@ -342,6 +342,75 @@ describe('War Thunder Mouse Aim + Zero-Drift Instructor', () => {
     }
   });
 
+  it('first-person mouse aim: aim circle never springs back, and a down-loop with mouse pauses/wiggles stays continuous (no rocking/spin)', () => {
+    const damage = createDamageState(spec);
+    const dt = 1 / 120;
+
+    // 1. Aim frame is purely pilot-driven: 3 seconds of idle frames after
+    //    dragging the circle 120° down must not move aimDir at all.
+    {
+      const f = createFlightState('aim_idle', { x: 0, y: 900, z: 0 }, 0, 110, false);
+      const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+      for (let i = 0; i < 240; i++) inst.rotateAimByDelta(0, (-0.05 * Math.PI) / 180);
+      const snap = { ...inst.aimDir };
+      for (let i = 0; i < 360; i++) inst.update(f, spec, damage, { roll: 0, pitch: 0, yaw: 0 }, dt);
+      expect(inst.aimDir.x).toBeCloseTo(snap.x, 6);
+      expect(inst.aimDir.y).toBeCloseTo(snap.y, 6);
+      expect(inst.aimDir.z).toBeCloseTo(snap.z, 6);
+    }
+
+    // 2. Full cockpit down-loop at 60 Hz mouse events with real-world pauses:
+    //    mouse held down slowly, paused mid-loop, a tiny upward wiggle, then
+    //    held down again. Nose must rotate through vertical-down and inverted
+    //    with the elevator never flipping sign and no spin divergence.
+    {
+      const f = createFlightState('hood_down_loop', { x: 0, y: 3500, z: 0 }, 0, 135, false);
+      const inst = new WarThunderInstructor({ x: 0, y: 0, z: -1 });
+      inst.syncToNose(f);
+      let minFwdY = 2;
+      let reversals = 0;
+      let prevCmd = 0;
+      let maxRollRate = 0;
+      let rotated = 0;
+      let lastWx = 0;
+      let lastFwdY = 0;
+      const totalFrames = 120 * 16;
+      for (let i = 0; i < totalFrames; i++) {
+        // Mouse event every other physics frame (60 Hz mouse on 120 Hz sim).
+        if (i % 2 === 0) {
+          if (i < 120 * 5) {
+            inst.rotateAimByDelta(0, (-2.2 * Math.PI) / (120 * 5)); // steady drag down
+          } else if (i >= 120 * 6 && i < 120 * 7) {
+            inst.rotateAimByDelta(0, (0.25 * Math.PI) / 120); // brief upward wiggle
+          } else if (i >= 120 * 8 && i < 120 * 10) {
+            inst.rotateAimByDelta(0, (-0.35 * Math.PI) / 240); // drag down again
+          }
+          // 5–6 s, 7–8 s, 10–16 s: mouse held still (pauses)
+        }
+        const out = inst.update(f, spec, damage, { roll: 0, pitch: 0, yaw: 0 }, dt);
+        rotated += f.angVel.x * dt;
+        stepFlightPhysics(f, spec, damage, { ...out, throttle: 1.0, gearDown: false, flapsStage: 0, brake: 0 }, dt, openSky);
+        const fwd = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+        minFwdY = Math.min(minFwdY, fwd.y);
+        if (Math.abs(out.pitch) > 0.25) {
+          if (prevCmd !== 0 && Math.sign(out.pitch) !== Math.sign(prevCmd)) reversals++;
+          prevCmd = out.pitch;
+        }
+        maxRollRate = Math.max(maxRollRate, Math.abs(f.angVel.z));
+        lastWx = f.angVel.x;
+        lastFwdY = fwd.y;
+      }
+      expect(minFwdY).toBeLessThan(-0.95); // reached vertical-down
+      // Kept rotating nose-down past inverted (~180°) and exited the bottom of
+      // the loop climbing again, even with the mouse parked for most of it.
+      expect(rotated).toBeLessThan(-Math.PI * 1.1);
+      expect(lastFwdY).toBeGreaterThan(0.2);
+      expect(reversals).toBe(0); // never rocked back into an up-pull
+      expect(maxRollRate).toBeLessThan(2.2); // no spin divergence
+      expect(Number.isFinite(lastWx)).toBe(true);
+    }
+  });
+
   it('sustains high-G pull smoothly without pitch-slap chatter and relaxes stick during G-LOC', () => {
     const damage = createDamageState(spec);
     const f = createFlightState('high_g', { x: 0, y: 900, z: 0 }, 0, 118, false);

@@ -2,7 +2,6 @@ import { AircraftSpec } from '../data/aircraft';
 import { FlightState } from './aerodynamics';
 import { DamageModelState } from './damage';
 import {
-  Quat,
   Vec3,
   clamp,
   lerp,
@@ -54,25 +53,15 @@ export class WarThunderInstructor {
   /** Previous-frame aim direction, to measure how fast the mouse is
    *  sweeping the aim circle (loop chase feedforward). */
   private prevAimDir: Vec3 | null = null;
-  /** Latched loop direction (+1 up-loop, -1 down-loop) from the last strong
-   *  aim sweep. When the mouse stops at loop exit the instantaneous sweep
-   *  vanishes, but the aircraft (lagging ~180deg behind) still needs the
-   *  correct rotation direction to complete the loop instead of reversing. */
-  private lastLoopDirSign = 0;
-  private lastLoopDirAgeSec = 99;
+  /** Last pitch error sign (rad): only used to break the exact-180° tie. */
+  private lastPitchErr = 0;
   /** Seconds spent continuously under heavy G (greyout/blackout zone). Control
    *  authority degrades with exposure time on top of the instant blackout
    *  level: a sustained hard pull progressively heavies the stick far beyond
    *  what the momentary blackout value alone would suggest. */
   private gExposureSec = 0;
-  /** Last aircraft attitude seen by update()/syncToNose(); lets the soft
-   *  aim-radius limit in rotateAimByDelta measure the nose-to-circle angle
-   *  between physics steps. */
-  private lastQuat: Quat = { x: 0, y: 0, z: 0, w: 1 };
-  /** Soft aim-radius limit applies ONLY in cockpit view (set by main.ts from
-   *  the camera mode); chase/tight keep the free WT-style circle. */
+  /** Kept for API compatibility with main.ts; the cockpit aim circle is free. */
   public softLimitEnabled = false;
-  private lastSoftLimitMs = 0;
 
   constructor(initialDir: Vec3 = { x: 0, y: 0, z: -1 }) {
     this.aimDir = v3Norm(initialDir);
@@ -94,7 +83,6 @@ export class WarThunderInstructor {
   }
 
   public syncToNose(state: FlightState): void {
-    this.lastQuat = { ...state.quat };
     this.aimDir = v3Norm(qRotateVec(state.quat, { x: 0, y: 0, z: -1 }));
     if (Math.abs(this.aimDir.y) < 0.85) {
       const targetUp = v3Norm({
@@ -134,30 +122,12 @@ export class WarThunderInstructor {
     this.aimUp = v3Norm(v3Sub(v3Scale(this.aimUp, cosP), v3Scale(dirYaw, sinP)));
     this.reorthogonalizeUp();
 
-    // Soft screen-radius limit (cockpit view only, user request): past ~52 deg
-    // off the nose the circle meets gentle springy resistance and drifts back
-    // toward the nose when the pilot stops pushing. It must never fight an
-    // active drag (loops!) — the spring only acts on the excess the pilot is
-    // NOT currently adding, scaled by real elapsed time, not per-call.
-    if (this.softLimitEnabled) {
-      const nowMs = performance.now();
-      const dtCall = Math.min(0.05, Math.max(0, (nowMs - this.lastSoftLimitMs) / 1000));
-      this.lastSoftLimitMs = nowMs;
-      const noseLocal = qInvRotateVec(this.lastQuat, this.aimDir);
-      const offAngle = Math.acos(clamp(-noseLocal.z, -1, 1));
-      const SOFT = 0.91; // ~52 deg: resistance starts
-      const HARD = 1.22; // ~70 deg: spring is strong
-      if (offAngle > SOFT && dtCall > 0) {
-        const excess = Math.min(offAngle - SOFT, HARD - SOFT);
-        const pull = excess * excess * 2.2; // rad/s spring (gentle), grows quadratically
-        const noseWorld = qRotateVec(this.lastQuat, { x: 0, y: 0, z: -1 });
-        const toAim = v3Norm(v3Sub(this.aimDir, v3Scale(noseWorld, v3Dot(this.aimDir, noseWorld))));
-        const stepRad = pull * dtCall;
-        const moved = v3Norm(v3Add(v3Scale(this.aimDir, Math.cos(stepRad)), v3Scale(toAim, -Math.sin(stepRad))));
-        this.aimDir = moved;
-        this.reorthogonalizeUp();
-      }
-    }
+    // Mouse aim is a true 360° unlimited frame in EVERY camera mode (chase and
+    // first-person cockpit). The old first-person "soft radius limiter" pulled
+    // the circle back toward the nose whenever mouse events paused between
+    // frames, which made a held down-loop impossible in the cockpit and
+    // fought the pilot during loops. Nothing may ever move aimDir except the
+    // pilot's own mouse delta (or syncToNose on spawn).
   }
 
   public update(
@@ -172,7 +142,6 @@ export class WarThunderInstructor {
     }
 
     // Seconds since the wheels last touched: drives the takeoff assist below.
-    this.lastQuat = { ...state.quat };
     if (state.isOnGround) this.sinceGroundSec = 0;
     else this.sinceGroundSec += dt;
 
@@ -219,50 +188,40 @@ export class WarThunderInstructor {
       const cosA = clamp(v3Dot(this.prevAimDir, this.aimDir), -1, 1);
       aimRate = Math.acos(cosA) / dt;
     }
-    // Signed aim pitch sweep (rad/s, + = sweeping up): cross(prev, cur) along
-    // the AIM FRAME's right axis (roll-invariant — the body right axis flips
-    // sign if the aircraft rolls during loop transit, which reversed the
-    // pitchErr sign hack and snapped the elevator positive at loop exit).
-    // Picks the loop direction when the aim sits behind the nose, where
-    // pitchErr's sign is ambiguous (down-loop transit).
-    let aimSweepPitch = 0;
-    if (this.prevAimDir && dt > 0) {
-      const aimRightWorld = v3Norm(v3Cross(this.aimDir, this.aimUp));
-      aimSweepPitch = v3Dot(v3Cross(this.prevAimDir, this.aimDir), aimRightWorld) / dt;
-    }
     this.prevAimDir = { x: this.aimDir.x, y: this.aimDir.y, z: this.aimDir.z };
-    // Latch the loop direction while the sweep is strong; forget it after
-    // 1.5 s of calm so ordinary behind-nose aims use the geometric sign.
-    this.lastLoopDirAgeSec += dt;
-    if (aimSweepPitch > 0.12) {
-      this.lastLoopDirSign = 1;
-      this.lastLoopDirAgeSec = 0;
-    } else if (aimSweepPitch < -0.12) {
-      this.lastLoopDirSign = -1;
-      this.lastLoopDirAgeSec = 0;
-    } else if (this.lastLoopDirAgeSec > 1.5) {
-      this.lastLoopDirSign = 0;
-    }
     const vBody = qInvRotateVec(state.quat, state.vel);
     const beta = Math.atan2(vBody.x, Math.max(12, -vBody.z));
 
     const angleOff = Math.acos(clamp(-targetLocal.z, -1, 1));
     const forwardDist = Math.max(0.08, -targetLocal.z);
     const yawErr = Math.atan2(targetLocal.x, forwardDist);
+    // Continuous 360° pitch error — NO sweep timer / loop-direction latch.
+    // In front of the nose: atan2(aimY, aimForward) in the body frame.
+    // Behind the nose (loop transit): the pitch target is always a strong pull
+    // toward a full loop; its sign is the side of the aircraft the aim is on
+    // (body-up component targetLocal.y). Only for an aim sitting exactly on the
+    // horizon dead-astern does the tie need a tie-break, and then the current
+    // rotation / last commanded direction carries through — a mouse pause
+    // during a loop can never reverse the elevator.
     let pitchErr = Math.atan2(targetLocal.y, -targetLocal.z);
-    if (targetLocal.z > 0) {
-      // Aim behind the nose (loop transit): the loop direction comes from the
-      // actual mouse sweep, not from targetLocal.y — the old y-based sign
-      // forced positive pitch and reversed down-loops back upward.
-      const sweepSign =
-        aimSweepPitch > 0.12 ? 1 : aimSweepPitch < -0.12 ? -1 : this.lastLoopDirSign;
-      pitchErr =
-        sweepSign !== 0
-          ? sweepSign * Math.max(0.5, Math.abs(pitchErr))
-          : targetLocal.y >= -0.25
-            ? Math.max(0.65, Math.abs(pitchErr))
-            : -Math.max(0.5, Math.abs(pitchErr));
+    if (targetLocal.z > 0.25) {
+      const mag = Math.max(0.9, Math.acos(clamp(-targetLocal.z, -1, 1)));
+      const yTie = 0.04;
+      if (targetLocal.y > yTie) pitchErr = mag;
+      else if (targetLocal.y < -yTie) pitchErr = -mag;
+      else {
+        const carry =
+          Math.abs(state.angVel.x) > 0.08
+            ? state.angVel.x
+            : this.lastPitchErr !== 0
+              ? this.lastPitchErr
+              : state.angVel.y >= 0
+                ? 1
+                : -1;
+        pitchErr = (carry >= 0 ? 1 : -1) * mag;
+      }
     }
+    this.lastPitchErr = pitchErr;
 
     // On ground: keep wings strictly level against tarmac during roll-out, steer crisply toward
     // mouse aim circle, rotate when pulled up, and flex ailerons with mouse while parked (< 20 km/h).
@@ -277,7 +236,9 @@ export class WarThunderInstructor {
           : clamp(levelRollErr * 2.4 + state.angVel.z * 0.45, -0.65, 0.65);
       const yawGround = manualYawActive
         ? manual.yaw
-        : clamp(yawErr * 2.4 + state.angVel.y * 0.75, -1.0, 1.0);
+        : manualPitchActive
+          ? clamp(state.angVel.y * 0.75, -1.0, 1.0) // S/W held: mouse yaw ignored on ground too
+          : clamp(yawErr * 2.4 + state.angVel.y * 0.75, -1.0, 1.0);
       const pitchGround = manualPitchActive
         ? manual.pitch
         : state.iasKmh > 105
@@ -307,19 +268,26 @@ export class WarThunderInstructor {
     // blackout level AND continuous exposure time under load. The longer the
     // hard pull lasts, the heavier the stick gets (down to ~8% authority),
     // recovering over ~1.5 s once the G comes off.
-    const absBlackout = Math.abs(state.gBlackout);
+    // Positive-G blackout (greyout/blackout) degrades control authority with
+    // level + exposure time. Negative-G redout (gBlackout < 0) is a vision
+    // symptom, not a loss of motor control: starving the nose-down push with
+    // it made a sustained down-loop freeze near inverted ("the circle won't
+    // pull down any further"). Only positive blackout weakens the stick, and
+    // pitch always keeps a hard authority floor so loops stay completable.
+    const absBlackout = Math.max(0, state.gBlackout);
     if (absBlackout > 0.2) this.gExposureSec += dt;
     else this.gExposureSec = Math.max(0, this.gExposureSec - dt * 0.7);
     const exposureFade = clamp(this.gExposureSec / 2.5, 0, 1);
     const gAuthority =
       1.0 -
       0.95 * Math.max(smoothstep(0.15, 0.75, absBlackout), exposureFade * smoothstep(0.08, 0.45, absBlackout));
-    // Pitch keeps a hard authority floor: even fully blacked out the pilot
-    // must still be able to rotate the nose through vertical (a loop pulls
-    // 8-10 G at entry, so a ~0.05 authority would freeze the loop; probe:
-    // 0.35 stalls the nose at fwdY -0.89 just short of inverted, 0.5
-    // completes it). Roll and yaw take the full degradation.
     const pitchAuthority = Math.max(gAuthority, 0.5);
+    // The manual keyboard stick still "heavies up" under redout too so a
+    // held full nose-down key stays within the tested departure envelope.
+    const manualPitchAuthority = Math.max(
+      Math.min(pitchAuthority, 1 - 0.6 * smoothstep(0.25, 0.85, Math.abs(state.gBlackout))),
+      0.5,
+    );
 
     // 1. Roll Alignment First (zero deadzone bank-to-turn, holds plane locked during manual W/S/Q/E)
     let rollErr = 0;
@@ -350,8 +318,18 @@ export class WarThunderInstructor {
       // lateral component) keep bank-to-turn steering.
       const aimBelowNose =
         targetLocal.y < 0 && Math.abs(targetLocal.x) < 0.55 * Math.abs(targetLocal.y);
+      // Pure pitch-plane maneuver (vertical loop / straight pull-up or push-
+      // over): the aim lies almost exactly in the aircraft's y-z plane. Bank-
+      // to-turn steering here would roll the lift vector 90° toward the target
+      // mid-loop and barrel-roll/spin the aircraft, so roll only damps bank
+      // and the elevator owns the rotation.
+      const pitchPlaneAim =
+        angleOff > 0.22 &&
+        Math.abs(targetLocal.x) < Math.max(0.03, 0.12 * Math.hypot(targetLocal.y, targetLocal.z));
       const turnWeight =
-        pureGentleDip || pureVerticalBelow || aimBelowNose ? 0 : smoothstep(0.04, 0.24, angleOff);
+        pureGentleDip || pureVerticalBelow || aimBelowNose || pitchPlaneAim
+          ? 0
+          : smoothstep(0.04, 0.24, angleOff);
 
       const lateralLen = Math.hypot(targetLocal.x, targetLocal.y);
       let turnUpX = lateralLen > 0.004 ? targetLocal.x / lateralLen : aimUpLocal.x;
@@ -389,11 +367,15 @@ export class WarThunderInstructor {
       // near the target spins the aircraft up (wz 2.6 rad/s seen in probes).
       const rollRateCap = lerp(1.1, 3.4, smoothstep(0.1, 0.3, angleOff));
       const desiredRollRate = clamp(-rollErr * 4.2, -rollRateCap, rollRateCap) * gAuthority;
-      rollCmd = clamp((state.angVel.z - desiredRollRate) * 0.62, -1, 1);
+      // Roll effectiveness grows with dynamic pressure: at 500+ km/h a small
+      // deflection snaps 3+ rad/s, so scale the rate servo gain down with IAS
+      // to stop roll-rate overshoot (cockpit loop exit / high-speed turns).
+      const rollGain = lerp(0.62, 0.18, smoothstep(220, 480, state.iasKmh));
+      rollCmd = clamp((state.angVel.z - desiredRollRate) * rollGain, -1, 1);
       // Aim far behind the nose (top of a loop): freeze bank steering to
       // pure damping. Chasing roll alignment here saturates the ailerons,
       // spins the aircraft and steals pitch energy at the worst moment.
-      if (angleOff > 2.2) {
+      if (angleOff > 2.2 || pitchPlaneAim) {
         rollCmd = clamp(state.angVel.z * 0.85, -0.6, 0.6);
       }
 
@@ -435,7 +417,7 @@ export class WarThunderInstructor {
       // gentler feedforward and a reachable rate target — never saturates.
       const negFF = manual.pitch < 0 ? 0.60 : 0.65;
       const negRate = manual.pitch < 0 ? 0.95 : 1.1;
-      const desRate = manual.pitch * negRate * pitchAuthority;
+      const desRate = manual.pitch * negRate * manualPitchAuthority;
       this.pitchTrimI *= Math.exp(-2.5 * dt);
       pitchCmd = clamp(negFF * manual.pitch + (desRate - state.angVel.x) * 0.26, -1, 1);
       const aoaCapPos = smoothstep(effectiveStallDeg * 0.68, effectiveStallDeg * 0.98, state.aoaDeg);

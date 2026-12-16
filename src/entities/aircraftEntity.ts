@@ -102,6 +102,11 @@ function getPropBlurMaterial(): THREE.MeshBasicMaterial {
 const PRESERVED_NODES = new Set([
   'fuselage',
   'propeller',
+  // Blades must stay separate nodes: bindNodes() clones/rotates them to make
+  // an exact 3-blade 120° propeller (if merged with the spinner they cannot be
+  // re-posed, and the GLB's two raw blades sit at a 144° V instead of 180°).
+  'prop_blade_1',
+  'prop_blade_-1',
   'prop_blur',
   'wing_l',
   'wing_r',
@@ -698,10 +703,37 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
 
   private bindNodes(): void {
     for (const n of PRESERVED_NODES) {
+      // Prop blades are internal to the propeller node (bindNodes hides the
+      // raw -1 blade). Keep them out of this.nodes so reset()/repairAndReload()
+      // do not force it visible again.
+      if (n === 'prop_blade_1' || n === 'prop_blade_-1') continue;
       const found = this.articulatedRoot.getObjectByName(n);
       if (found) this.nodes[n] = found;
     }
     this.propMesh = this.nodes.propeller ?? null;
+    // Yak-9 / I-16 props are 3-blade: the GLB ships 2 blades, so clone a third
+    // blade (with its tip) and space all three at 120°. Runs once per entity on
+    // its own cloned template; shared geometry/materials keep it cheap.
+    if (this.propMesh && !this.propMesh.getObjectByName('prop_blade_3')) {
+      const blade1 = this.propMesh.getObjectByName('prop_blade_1');
+      const bladeM1 = this.propMesh.getObjectByName('prop_blade_-1');
+      if (blade1) {
+        // GLB blade_1 points along +Y with its tip baked in. Hide the raw
+        // mirrored -Y blade and clone blade_1 twice so all three blades and
+        // yellow tips are identical and exactly 120° apart around the hub.
+        const baseAngle = blade1.rotation.z;
+        const third = (Math.PI * 2) / 3;
+        if (bladeM1) bladeM1.visible = false;
+        const blade3 = blade1.clone(true);
+        blade3.name = 'prop_blade_3';
+        blade3.rotation.z = baseAngle + third;
+        this.propMesh.add(blade3);
+        const blade4 = blade1.clone(true);
+        blade4.name = 'prop_blade_4';
+        blade4.rotation.z = baseAngle + third * 2;
+        this.propMesh.add(blade4);
+      }
+    }
     const pb = this.nodes.prop_blur;
     if (pb) {
       pb.traverse((c) => {

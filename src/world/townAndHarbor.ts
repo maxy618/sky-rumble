@@ -22,7 +22,7 @@ import {
   GROUND_SPAWN_BASES,
   WORLD_LANDMARKS,
   getVisualTerrainHeight,
-} from './islandTerrain';
+} from './legacyTerrain';
 
 export interface TownAndHarborRuntime {
   update: (dt: number, nightFactor: number) => void;
@@ -31,7 +31,7 @@ export interface TownAndHarborRuntime {
   skylineEmissiveMats: THREE.MeshStandardMaterial[];
 }
 
-export function buildTownAndHarbor(scene: THREE.Scene, colliders: ColliderWorld): TownAndHarborRuntime {
+export function buildTownAndHarbor(scene: THREE.Object3D, colliders: ColliderWorld): TownAndHarborRuntime {
   const rawGroup = new THREE.Group();
 
   const winMat = createToyMaterial({

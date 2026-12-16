@@ -579,17 +579,23 @@ body.mobile-active .quick-icons {
   border-radius: 50%;
 }
 
-/* Damage Paper-Doll (bottom-left) */
+/* Damage Paper-Doll (bottom-left) — desktop gets the big War Thunder doll */
 .damage-doll {
   position: fixed;
   bottom: max(14px, env(safe-area-inset-bottom));
   left: max(16px, env(safe-area-inset-left));
   transition: opacity 0.25s ease;
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
-  background: rgba(8, 12, 20, 0.42);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  padding: 6px 8px 4px;
+}
+
+.damage-doll svg {
+  width: 196px;
+  height: 180px;
+}
+
+.mobile-active .damage-doll svg {
+  width: 94px;
+  height: 86px;
 }
 
 /* War Thunder Dual Aim Reticle */
@@ -722,9 +728,11 @@ body.mobile-active .quick-icons {
 .touch-throttle {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
+  top: max(160px, calc(env(safe-area-inset-top) + 154px));
   bottom: max(12px, env(safe-area-inset-bottom));
-  width: 52px;
-  height: 110px;
+  width: 44px;
+  height: auto;
+  max-height: 215px;
   border-radius: 15px;
   background: rgba(14, 26, 42, 0.48);
   border: 1.5px solid rgba(255, 255, 255, 0.30);
@@ -744,7 +752,7 @@ body.mobile-active .quick-icons {
 }
 
 .touch-throttle-fill.is-wep {
-  background: linear-gradient(180deg, #3dff7a 0%, #1fa84a 100%); /* WEP = GREEN (spec) */
+  background: linear-gradient(180deg, #ff7e36 0%, #ffb347 100%);
 }
 
 .touch-throttle-knob {
@@ -762,7 +770,7 @@ body.mobile-active .quick-icons {
 .touch-wep-btn {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 118px);
+  top: max(108px, calc(env(safe-area-inset-top) + 102px));
   width: 44px;
   height: 44px;
   border-radius: 14px;
@@ -793,15 +801,15 @@ body.mobile-active .quick-icons {
 .touch-wep-btn.is-armed {
   opacity: 1;
   filter: none;
-  border-color: rgba(61, 255, 122, 0.9); /* WEP armed = GREEN */
+  border-color: rgba(255, 176, 92, 0.85);
 }
 
 .touch-wep-btn.is-on {
   opacity: 1;
   filter: none;
-  background: rgba(61, 255, 122, 0.4);
-  border-color: #3dff7a;
-  box-shadow: 0 0 14px rgba(61, 255, 122, 0.7);
+  background: rgba(255, 122, 26, 0.55);
+  border-color: #ffb347;
+  box-shadow: 0 0 14px rgba(255, 138, 43, 0.75);
 }
 
 .touch-roll-cluster {
@@ -815,8 +823,8 @@ body.mobile-active .quick-icons {
 }
 
 .touch-roll-cluster .toy-icon-btn {
-  width: 56px;
-  height: 56px;
+  width: 50px;
+  height: 50px;
   border-radius: 16px;
 }
 
@@ -849,8 +857,8 @@ body.mobile-active .quick-icons {
 }
 
 .toy-icon-btn.toy-icon-sm {
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
 }
 
@@ -861,13 +869,13 @@ body.mobile-active .quick-icons {
 }
 
 .toy-icon-btn.active {
-  background: rgba(46, 158, 79, 0.72); /* gear-down / flaps-combat active = GREEN (spec) */
+  background: rgba(58, 134, 255, 0.68);
   transform: scale(0.94);
 }
 
 .toy-icon-btn.is-landing {
-  background: rgba(47, 127, 208, 0.72); /* flaps landing = BLUE (spec, not yellow) */
-  border-color: rgba(143, 198, 245, 0.75);
+  background: rgba(242, 169, 34, 0.72);
+  border-color: rgba(255, 232, 160, 0.7);
 }
 
 .toy-badge {
@@ -973,7 +981,7 @@ body.mobile-active .quick-icons {
 .mobile-active .damage-doll {
   left: max(62px, calc(env(safe-area-inset-left) + 56px));
   bottom: max(76px, calc(env(safe-area-inset-bottom) + 72px));
-  transform: scale(1.17);
+  transform: scale(0.58);
   transform-origin: bottom left;
 }
 

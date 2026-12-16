@@ -318,6 +318,7 @@ export class HudView {
     interpAlpha = 1,
     teamStats?: HudTeamStats,
     isCockpitView = false,
+    ejected = false,
   ): void {
     const f = player.flight;
     const alpha = clamp(interpAlpha, 0, 1);
@@ -550,7 +551,7 @@ export class HudView {
       this.tmpPos.z + aimDir.z * 800,
     );
     const aimScreen = this.projectToScreen(this.tmpAim, camera, w, h);
-    if (aimScreen && !freeLook) {
+    if (aimScreen && !freeLook && !ejected) {
       this.cursorCircle.classList.remove('hidden');
       this.cursorCircle.style.transform = `translate3d(${aimScreen.x.toFixed(1)}px, ${aimScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     } else {
@@ -560,7 +561,7 @@ export class HudView {
     this.tmpNose.set(0, 0, -400).applyQuaternion(this.tmpQ).add(this.tmpPos);
     const noseScreen = this.projectToScreen(this.tmpNose, camera, w, h);
     if (noseScreen) {
-      if (isCockpitView) {
+      if (isCockpitView || ejected) {
         this.noseCross.classList.add('hidden');
       } else {
         this.noseCross.classList.remove('hidden');
@@ -631,7 +632,7 @@ export class HudView {
     // point plus a sparse dotted grey line from the aircraft to the circle,
     // stopping short of both ends.
     let leadShown = 0;
-    if (!freeLook && leadCandidates.length > 0) {
+    if (!freeLook && !ejected && leadCandidates.length > 0) {
       leadCandidates.sort((a, b) => a.score - b.score);
       const activeGun =
         player.guns.find((g) => !player.damage.parts[g.attachedTo].detached) ?? player.guns[0];
@@ -662,7 +663,7 @@ export class HudView {
         pip.classList.remove('hidden');
         pip.style.transform = `translate3d(${leadScreen.x.toFixed(1)}px, ${leadScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         // Dotted line: enemy screen pos -> lead circle, sparse thick grey dots,
-        // inset ~34 px from the aircraft and ~26 px from the circle.
+        // inset from both ends (proportional so short segments still show dots).
         const tgtScreen = this.projectToScreen(this.tmpLead.set(interpTargetPos.x, interpTargetPos.y, interpTargetPos.z), camera, w, h);
         const dots = this.leadDotGroups[leadShown];
         while (dots.firstChild) dots.removeChild(dots.firstChild);
@@ -670,12 +671,12 @@ export class HudView {
           const dx = leadScreen.x - tgtScreen.x;
           const dy = leadScreen.y - tgtScreen.y;
           const len = Math.hypot(dx, dy);
-          if (len > 90) {
+          if (len > 30) {
             const ux = dx / len;
             const uy = dy / len;
-            const start = 34;
-            const end = len - 26;
-            const spacing = 26;
+            const start = Math.min(30, len * 0.28);
+            const end = len - Math.min(22, len * 0.28);
+            const spacing = clamp(len * 0.22, 16, 26);
             for (let s = start; s <= end; s += spacing) {
               const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
               c.setAttribute('cx', (tgtScreen.x + ux * s).toFixed(1));

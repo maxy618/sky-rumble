@@ -915,11 +915,14 @@ export function buildHydroDam(
   powerHouse.castShadow = true;
   dg.add(powerHouse);
 
-  // Elevated Mountain Reservoir Lake cradled naturally inside canyon walls (y = 48m)
-  const lake = new THREE.Mesh(new THREE.CircleGeometry(195, 24), lakeMat);
+  // Mountain Reservoir Lake: the terrain basin bed is flattened to y=30
+  // (islandTerrain resBed), so the water disc sits at y=30.6 — flush with
+  // the bed, shoreline buried under the basin rim instead of a floating
+  // plate with a terrain-colored ring around it.
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(210, 24), lakeMat);
   lake.rotation.x = -Math.PI / 2;
-  lake.scale.set(0.62, 1.08, 1);
-  lake.position.set(cx, 48, cz + 230);
+  lake.scale.set(0.66, 1.32, 1); // ellipse ~277 x 554 m, inside the 270x550 basin flat
+  lake.position.set(cx, 30.6, cz + 260);
   lake.receiveShadow = true;
   dg.add(lake);
 

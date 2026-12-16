@@ -17,7 +17,7 @@ import {
   GROUND_SPAWN_BASES,
   WORLD_LANDMARKS,
   getVisualTerrainHeight,
-} from './islandTerrain';
+} from './legacyTerrain';
 import { getUrbanPlazaTex, isNearRailway } from './roadNetwork';
 import { isNearRoadGraph } from './roadGraph';
 

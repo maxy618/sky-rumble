@@ -43,8 +43,6 @@ export class InputManager {
   /** Mobile free-look MODE (toggle): while on, touch drags look around instead of steering. */
   public touchLookMode = false;
   public touchRoll = 0;
-  /** Mobile aim-pad pulled to the extreme bottom (ground brake while throttle is idle). */
-  public touchStickDown = false;
   public zooming = false;
   public pointerLocked = false;
   public isFlightActive = false;
@@ -333,11 +331,11 @@ export class InputManager {
 
     if (this.keys.has(kb.throttleUp)) {
       this.wheelBrake = 0;
-      this.throttle = clamp(this.throttle + 1.1 * dt, 0, 1.1); // full range in ~1s (was 0.55/s: sluggish)
+      this.throttle = clamp(this.throttle + 0.55 * dt, 0, 1.1);
     }
     let holdBrake = 0;
     if (this.keys.has(kb.throttleDown)) {
-      this.throttle = clamp(this.throttle - 1.1 * dt, 0, 1.1);
+      this.throttle = clamp(this.throttle - 0.55 * dt, 0, 1.1);
       if (isOnGround && this.throttle <= 0.001) {
         holdBrake = 1;
       }
@@ -369,7 +367,7 @@ export class InputManager {
       cursorNdcY: this.cursorNdcY,
       hasCursorPos: this.hasCursorPos,
       altCursorMode: this.altCursorMode,
-      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake, this.touchStickDown ? 1 : 0) : 0), 0, 1),
+      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake) : 0), 0, 1),
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,
       cycleCameraPressed: this.cycleCameraQueued,

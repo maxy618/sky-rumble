@@ -42,7 +42,6 @@ export class MobileControls {
 
   private aimPointerId: number | null = null;
   private aimLastX = 0;
-  private aimStartY = 0;
   private aimLastY = 0;
 
   private firePointerId: number | null = null;
@@ -74,8 +73,8 @@ export class MobileControls {
       <!-- WEP flame button directly above the throttle, stroke-style toy icon -->
       <div class="touch-wep-btn" id="m-wep" role="button" aria-label="Afterburner (WEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2.5c.9 3.1-2.7 4.8-2.7 7.5a4.9 4.9 0 1 0 5.4 0c0-2.7-3.6-4.4-2.7-7.5z"/>
-          <path d="M12 12.8c.5 1.5-1.2 2.3-1.2 3.7a2.7 2.7 0 1 0 2.4 0c0-1.4-1.7-2.2-1.2-3.7z"/>
+          <path d="M12 2.5c.8 3.2-2.6 4.9-2.6 7.6a4.9 4.9 0 0 0 9.8 0c0-1.9-1-3.2-2-4.4-.4 1-1.1 1.6-2 1.9.3-1.8-.8-3.7-3.2-5.1z"/>
+          <path d="M12 12.5c.5 1.6-1.1 2.4-1.1 3.8a2.6 2.6 0 0 0 5.2 0c0-1.4-1.1-2.2-1.9-3.1-.3.8-.9 1.3-1.6 1.5.2-.8-.1-1.6-.6-2.2z"/>
           <path d="M8 21.5c1.8.9 6.2.9 8 0"/>
         </svg>
       </div>
@@ -186,26 +185,18 @@ export class MobileControls {
       this.aimPointerId = e.pointerId;
       this.aimLastX = e.clientX;
       this.aimLastY = e.clientY;
-      this.aimStartY = e.clientY;
       this.safeCapture(this.aimPad, e.pointerId);
     });
     this.aimPad.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.aimPointerId) return;
       const dx = (e.clientX - this.aimLastX) * 2.6;
-      const dyInc = (e.clientY - this.aimLastY) * 1.35;
+      const dy = (e.clientY - this.aimLastY) * 1.35;
       this.aimLastX = e.clientX;
       this.aimLastY = e.clientY;
-      // Extreme pull DOWN past ~70px from touch start = ground brake. While
-      // the brake gesture is engaged the vertical drag must NOT pitch the
-      // plane: the accumulated nose-down used to slam the prop into the
-      // runway and kill the engine within a second of braking (playtest).
-      const braking = e.clientY - this.aimStartY > 70;
-      this.input.touchStickDown = braking;
-      this.input.addTouchAimDelta(dx, braking ? 0 : dyInc);
+      this.input.addTouchAimDelta(dx, dy);
     });
     const endAim = (e: PointerEvent) => {
       if (e.pointerId === this.aimPointerId) this.aimPointerId = null;
-      this.input.touchStickDown = false;
     };
     this.aimPad.addEventListener('pointerup', endAim);
     this.aimPad.addEventListener('pointercancel', endAim);
@@ -242,7 +233,7 @@ export class MobileControls {
     const updateThrottleFromY = (clientY: number) => {
       const rect = this.throttleTrack.getBoundingClientRect();
       let ratio = clamp(1 - (clientY - rect.top) / rect.height, 0, 1);
-      if (ratio > 0.90) ratio = 1; // snap near-top taps/drags to full throttle so WEP arms reliably
+      if (ratio > 0.95) ratio = 1; // snap near-top taps to full throttle so WEP arms reliably
       const thr = mapTouchRatioToThrottle(ratio);
       // Dragging below 100% kills the afterburner; the flame button owns WEP.
       if (thr < 1.0) this.wepOn = false;
@@ -265,11 +256,11 @@ export class MobileControls {
     this.throttleTrack.addEventListener('pointerup', endThr);
     this.throttleTrack.addEventListener('pointercancel', endThr);
 
-    // 3b. WEP flame button: tap toggles afterburner. Pressing it also pins
-    // the throttle to full, so the button never feels dead at low throttle.
+    // 3b. WEP flame button: tap toggles afterburner, only at 100% throttle.
     this.wepBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       onFirstGesture();
+      if (this.input.throttle < 1.0) return;
       this.wepOn = !this.wepOn;
       this.input.throttle = this.wepOn ? 1.1 : 1.0;
     });

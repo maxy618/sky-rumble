@@ -16,7 +16,7 @@ import {
   getForestDensity,
   getVisualTerrainHeight,
   queryDrivableSurfaceHeight,
-} from './islandTerrain';
+} from './legacyTerrain';
 import { createRailCurve, isNearRailway } from './roadNetwork';
 import { buildRoute, pointAtDistance, type BuiltRoute } from './roadGraph';
 
@@ -346,7 +346,7 @@ interface BalloonState {
 }
 
 export function buildLivingProps(
-  scene: THREE.Scene,
+  scene: THREE.Object3D,
   colliders: ColliderWorld,
   onBalloonPop: (worldPos: { x: number; y: number; z: number }, colorHex: number) => void,
   onWaterSplash?: (x: number, z: number) => void,

@@ -20,8 +20,9 @@ export const DEFAULT_MISSION_ID = 'air_skirmish_20';
 export const MISSIONS: Record<string, MissionSpec> = {
   [DEFAULT_MISSION_ID]: {
     id: DEFAULT_MISSION_ID,
-    name: 'Metropolis Air Skirmish',
-    description: '10v10 air superiority battle over the Metropolis, Harbor and Three Bridges to 20 points.',
+    name: 'Grand Theatre Air War',
+    description:
+      '10v10 air war across the 28.8 km theatre: aircraft kills score 100, enemy base kills 500. First to 2000 wins.',
     mode: 'air_skirmish',
     winScore: 20,
     playerAirfieldId: 'allied_main',
@@ -33,10 +34,10 @@ export const MISSIONS: Record<string, MissionSpec> = {
   dusk_strike_20: {
     id: 'dusk_strike_20',
     name: 'Sunset Skyline Raid',
-    description: 'Golden-hour forward sortie out of Allied West Strip across the Bay Bridge.',
+    description: 'Golden-hour sortie out of the Allied South Airfield across the strait and the front line.',
     mode: 'air_skirmish',
     winScore: 20,
-    playerAirfieldId: 'allied_west',
+    playerAirfieldId: 'allied_main',
     friendlyFlightCount: 9,
     enemyFlightCount: 10,
     defaultTimeOfDay: 'sunset',

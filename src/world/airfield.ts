@@ -3,16 +3,16 @@ import { createToyMaterial } from '../render/toonPbrMaterial';
 import { buildToyHouse, getApronConcreteTex, getRunwayAsphaltTex } from './architecture';
 import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
-import { AIRFIELDS, AirfieldSpec } from './islandTerrain';
+import { MAIN_AIRFIELDS, type AirfieldSpec } from './legacyTerrain';
 
 export interface AirfieldRuntime {
   update: (dt: number, nightFactor: number) => void;
 }
 
-export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): AirfieldRuntime {
+export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): AirfieldRuntime {
   const rawGroup = new THREE.Group();
   // Per-base ground height (set inside buildBase); marks/lights use the active base's y
-  let y = AIRFIELDS[0].elevation + 0.05;
+  let y = MAIN_AIRFIELDS[0].elevation + 0.05;
 
   const rwyMat = createToyMaterial({
     color: 0xffffff,
@@ -396,7 +396,7 @@ export function buildAirfield(scene: THREE.Scene, colliders: ColliderWorld): Air
     }
   };
 
-  for (const af of AIRFIELDS) buildBase(af);
+  for (const af of MAIN_AIRFIELDS) buildBase(af);
 
   markMesh.count = mIdx;
   markMesh.instanceMatrix.needsUpdate = true;

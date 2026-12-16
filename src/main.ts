@@ -6,7 +6,7 @@ import { AIRCRAFT_SPECS, PartId } from './data/aircraft';
 import { LIVERIES } from './data/liveries';
 import { DEFAULT_MISSION_ID, getMissionSpec } from './data/missions';
 import { AircraftEntity, preloadAircraftModel } from './entities/aircraftEntity';
-import { AiFleetManager } from './entities/aiPilot';
+import { AiFleetManager, SCORE_AIRCRAFT_KILL } from './entities/aiPilot';
 import { PilotEjectionSystem } from './entities/pilotEjection';
 import { InputManager } from './input/inputManager';
 import {
@@ -52,6 +52,7 @@ import {
   isOnAlliedApron,
   queryTerrainForPhysics,
 } from './world/islandTerrain';
+import { createLegacyWorldRoot, ScaledColliderWorld } from './world/legacyTerrain';
 import { buildLivingProps } from './world/livingProps';
 import { buildTownAndHarbor } from './world/townAndHarbor';
 
@@ -87,13 +88,18 @@ async function bootstrap(): Promise<void> {
   const water = new StylizedWater(sceneMgr.scene);
   const colliders = new ColliderWorld();
 
+  // The authored inner continent is built in its legacy 14.4 km coordinates
+  // and uniformly scaled 2x into the 28.8 km theatre (terrain, meshes and
+  // colliders share the same scale, so collisions stay pixel-exact).
+  const innerRoot = createLegacyWorldRoot(sceneMgr.scene);
+  const legacyColliders = new ScaledColliderWorld(colliders);
   buildIslandTerrainMesh(sceneMgr.scene);
-  const airfieldRt = buildAirfield(sceneMgr.scene, colliders);
-  const townRt = buildTownAndHarbor(sceneMgr.scene, colliders);
+  const airfieldRt = buildAirfield(innerRoot, legacyColliders);
+  const townRt = buildTownAndHarbor(innerRoot, legacyColliders);
   const volumetric = new VolumetricLightingSystem(
     sceneMgr.scene,
-    townRt.streetLampPositions,
-    townRt.cityGlowCenters,
+    townRt.streetLampPositions.map((p) => ({ x: p.x * 2, y: p.y * 2, z: p.z * 2 })),
+    townRt.cityGlowCenters.map((c) => ({ x: c.x * 2, y: c.y * 2, z: c.z * 2, radius: c.radius * 2 })),
   );
   volumetric.setQuality(settings.quality);
   sky.setQuality(settings.quality);
@@ -126,7 +132,7 @@ async function bootstrap(): Promise<void> {
   sceneMgr.scene.add(player.root);
 
   const instructor = new WarThunderInstructor({ x: 0, y: 0.04, z: -1 });
-  const aiFleet = new AiFleetManager(sceneMgr.scene, i16Template, mission.winScore);
+  const aiFleet = new AiFleetManager(sceneMgr.scene, i16Template, mission.winScore * SCORE_AIRCRAFT_KILL);
   const ejection = new PilotEjectionSystem(sceneMgr.scene);
   const queryGroundHeight = (x: number, z: number): number => queryTerrainForPhysics(x, z).height;
   const shadowTargetTmp = new THREE.Vector3();
@@ -158,14 +164,14 @@ let playerSpawnGraceSec = 0;
   let hud!: HudView;
   let menus!: MenusView;
   const livingPropsRt = buildLivingProps(
-    sceneMgr.scene,
-    colliders,
+    innerRoot,
+    legacyColliders,
     (pos, colorHex) => {
-      vfx.spawnBalloonBurst(pos, colorHex);
+      vfx.spawnBalloonBurst({ x: pos.x * 2, y: pos.y * 2, z: pos.z * 2 }, colorHex);
       playerBalloons++;
       sound.playWingRip();
     },
-    (x, z) => vfx.spawnWaterSplash(x, z),
+    (x, z) => vfx.spawnWaterSplash(x * 2, z * 2),
   );
 
   const input = new InputManager(canvas, settings, () => sound.unlock());
@@ -258,7 +264,7 @@ let playerSpawnGraceSec = 0;
   const respawnPlayer = (airborne = false) => {
     debris.clear();
     if (airborne) {
-      player.reset({ x: 0, y: 280, z: 1200 }, 0, 86, false);
+      player.reset({ x: 0, y: 560, z: 2400 }, 0, 86, false);
       gearDown = false;
       flapsStage = 0;
       input.throttle = 0.85;
@@ -569,9 +575,36 @@ let playerSpawnGraceSec = 0;
     },
     setAimDir: (x: number, y: number, z: number) => {
       const len = Math.hypot(x, y, z) || 1;
-      instructor.aimDir = { x: x / len, y: y / len, z: z / len };
-      instructor.aimUp = { x: 0, y: 1, z: 0 };
+      const nx = x / len;
+      const ny = y / len;
+      const nz = z / len;
+      instructor.aimDir = { x: nx, y: ny, z: nz };
+      // Orthogonal world-up so the aim frame matches real gameplay.
+      let ux = -nx * ny;
+      let uy = 1 - ny * ny;
+      let uz = -nz * ny;
+      let ul = Math.hypot(ux, uy, uz);
+      if (ul < 1e-4) {
+        ux = 0;
+        uy = 0;
+        uz = 1;
+        ul = 1;
+      }
+      instructor.aimUp = { x: ux / ul, y: uy / ul, z: uz / ul };
     },
+    getAimDebug: () => {
+      const nose = qRotateVec(player.flight.quat, { x: 0, y: 0, z: -1 });
+      const a = instructor.aimDir;
+      const dot = clamp(a.x * nose.x + a.y * nose.y + a.z * nose.z, -1, 1);
+      return {
+        aimDir: { x: a.x, y: a.y, z: a.z },
+        nose: { x: nose.x, y: nose.y, z: nose.z },
+        angleOffDeg: (Math.acos(dot) * 180) / Math.PI,
+        softLimitEnabled: instructor.softLimitEnabled,
+        mode: cameraRig.mode,
+      };
+    },
+    getFovDebug: () => ({ fov: sceneMgr.camera.fov, mode: cameraRig.mode, iasKmh: player.flight.iasKmh }),
     ripPlayerWing: (side: 'wing_l' | 'wing_r' = 'wing_l') => {
       const evs = applyPartDamage(
         'player',
@@ -608,6 +641,9 @@ let playerSpawnGraceSec = 0;
       gLocActive: player.flight.gLocActive,
       bellyScraping: player.flight.bellyScraping,
       elevatorDeflect: Number(player.flight.elevatorDeflect.toFixed(3)),
+      aileronDeflect: Number(player.flight.aileronDeflect.toFixed(3)),
+      rudderDeflect: Number(player.flight.rudderDeflect.toFixed(3)),
+      aimDir: { ...instructor.aimDir } as { x: number; y: number; z: number },
       angVelX: Number(player.flight.angVel.x.toFixed(3)),
       onGround: player.flight.isOnGround,
       aoaDeg: Number(player.flight.aoaDeg.toFixed(2)),
@@ -786,11 +822,71 @@ let playerSpawnGraceSec = 0;
         hud.setBailProgress(0, false);
       }
 
-      if (!actions.freeLook && !actions.altCursorMode) {
-        // Soft aim-radius limit only in cockpit view; chase/tight stay free.
+      // While S/W/Q/E is held the aircraft must NOT react to mouse yaw/pitch
+      // at all (user request): the aim circle stays parked, exactly like the
+      // roll axis already ignores the mouse under manual override.
+      const manualKeysHeld =
+        Math.abs(actions.pitch) > 0.05 || Math.abs(actions.yaw) > 0.05;
+      if (ejection.active) {
+        // Ejecting: the mouse freely orbits the camera around the pilot
+        // (aim deltas when no look key is held, free-look deltas otherwise;
+        // aim pitch sign is flipped so mouse-down looks down in both paths).
+        ejection.applyLookDelta(
+          actions.freeLookYawDelta + actions.aimYawDelta,
+          actions.freeLookPitchDelta - actions.aimPitchDelta,
+        );
+      } else if (!actions.freeLook && !actions.altCursorMode && !manualKeysHeld) {
+        // War Thunder delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP).
+        // Soft aim-radius limiter is active ONLY in cockpit (hood) view and
+        // only while the mouse is idle: an active drag is never opposed, and
+        // chase view is completely free.
         instructor.softLimitEnabled = cameraRig.mode === 'hood';
-        // Unlimited 360° War Thunder delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP)
-        instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
+        const hasAimDelta =
+          Math.abs(actions.aimYawDelta) > 1e-6 || Math.abs(actions.aimPitchDelta) > 1e-6;
+        if (hasAimDelta) {
+          instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
+        } else if (instructor.softLimitEnabled) {
+          const f = player.flight;
+          const nose = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
+          const aDir = instructor.aimDir;
+          const dot = clamp(aDir.x * nose.x + aDir.y * nose.y + aDir.z * nose.z, -1, 1);
+          const angleOff = Math.acos(dot);
+          const LIMIT_RAD = (52 * Math.PI) / 180;
+          const TARGET_RAD = (50.5 * Math.PI) / 180;
+          if (angleOff > LIMIT_RAD) {
+            // Aim a hair inside the 52 deg limit so discrete frames settle
+            // strictly inside the radius instead of hovering on the boundary.
+            const excess = angleOff - TARGET_RAD;
+            const rate = excess * 1.8 + excess * excess * 2.2;
+            const step = Math.min(excess, rate * realDt);
+            // Shortest-arc axis taking aimDir toward nose: u = normalize(aim x nose).
+            // rotateAimByDelta moves aim toward +aimRight for +yaw and toward
+            // +aimUp for +pitch, so project u on aimUp/aimRight accordingly:
+            // yawStep = -u.aimUp, pitchStep = u.aimRight.
+            const ax = aDir.y * nose.z - aDir.z * nose.y;
+            const ay = aDir.z * nose.x - aDir.x * nose.z;
+            const az = aDir.x * nose.y - aDir.y * nose.x;
+            const aLen = Math.hypot(ax, ay, az);
+            const aUp = instructor.aimUp;
+            const rx = aDir.y * aUp.z - aDir.z * aUp.y;
+            const ry = aDir.z * aUp.x - aDir.x * aUp.z;
+            const rz = aDir.x * aUp.y - aDir.y * aUp.x;
+            const rLen = Math.hypot(rx, ry, rz) || 1;
+            let yawStep: number;
+            let pitchStep: number;
+            if (aLen > 1e-5) {
+              const ux = ax / aLen;
+              const uy = ay / aLen;
+              const uz = az / aLen;
+              yawStep = -(ux * aUp.x + uy * aUp.y + uz * aUp.z) * step;
+              pitchStep = ((ux * rx + uy * ry + uz * rz) / rLen) * step;
+            } else {
+              yawStep = 0;
+              pitchStep = step;
+            }
+            instructor.rotateAimByDelta(yawStep, pitchStep);
+          }
+        }
       }
 
       // 120 Hz Flight Physics + Ballistics (interpolated smoothly to 144+ Hz monitor refresh!)
@@ -1201,6 +1297,7 @@ let playerSpawnGraceSec = 0;
         interpAlpha,
         teamCounts,
         cameraRig.mode === 'hood' && !ejection.active,
+        ejection.active,
       );
       const gearBothRipped = player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached;
       mobileControls.sync(input.isTouchDevice(), input.throttle, gearDown && !gearBothRipped, flapsStage);

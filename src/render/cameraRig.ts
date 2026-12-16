@@ -638,7 +638,7 @@ export class CameraRig {
 
 
 
-        const targetPitch = clamp(Math.asin(clamp(this.tmpDesiredLook.y, -0.94, 0.94)), -0.36, 0.42) + pitchBias;
+        const targetPitch = clamp(Math.asin(clamp(this.tmpDesiredLook.y, -0.94, 0.94)), -1.05, 0.85) + pitchBias; // down-look range widened: the old -0.36 stop made cockpit down-maneuvers feel like hitting a wall
 
 
 

@@ -17,7 +17,54 @@ import { ColliderWorld } from '../world/colliderWorld';
 import { AircraftEntity } from './aircraftEntity';
 
 export const AI_VISION_RANGE_M = 1000;
-export const MATCH_SCORE_LIMIT = 20;
+/** Score awarded for shooting down an aircraft. */
+export const SCORE_AIRCRAFT_KILL = 100;
+/** Score awarded for destroying an enemy military base (375 kg TNT / BR1). */
+export const SCORE_BASE_KILL = 500;
+/** Default match limit in points (20 aircraft kills = 4 base kills = 2000). */
+export const MATCH_SCORE_LIMIT = 2000;
+
+/** World-space patrol rings (legacy rings scaled 2x and lifted clear of the 2x peaks). */
+const PATROL_BLUE: Vec3[][] = [
+  [
+    { x: 240, y: 760, z: -320 },
+    { x: -680, y: 820, z: -2160 },
+    { x: 960, y: 790, z: -1800 },
+    { x: 160, y: 740, z: 1800 },
+  ],
+  [
+    { x: -1440, y: 800, z: -600 },
+    { x: -2100, y: 780, z: -440 },
+    { x: -480, y: 840, z: -2160 },
+    { x: -1280, y: 760, z: 1600 },
+  ],
+  [
+    { x: 1760, y: 820, z: -520 },
+    { x: 2240, y: 840, z: -2160 },
+    { x: 760, y: 790, z: -2160 },
+    { x: 1360, y: 780, z: 1600 },
+  ],
+];
+const PATROL_RED: Vec3[][] = [
+  [
+    { x: -240, y: 760, z: -320 },
+    { x: 720, y: 820, z: -2160 },
+    { x: -840, y: 800, z: -1800 },
+    { x: 0, y: 760, z: -3400 },
+  ],
+  [
+    { x: -1560, y: 820, z: -720 },
+    { x: -1920, y: 800, z: -2160 },
+    { x: -480, y: 850, z: -2160 },
+    { x: -1360, y: 780, z: -3700 },
+  ],
+  [
+    { x: 1680, y: 820, z: -560 },
+    { x: 1920, y: 840, z: -2160 },
+    { x: 760, y: 800, z: -2160 },
+    { x: 1520, y: 790, z: -3700 },
+  ],
+];
 
 export interface AiSlot {
   entity: AircraftEntity;
@@ -114,63 +161,41 @@ export class AiFleetManager {
     });
   }
 
+  /** Launch slot for the idx-th AI of a team: all launch from the team's main airfield. */
+  private fleetSpawn(team: 'blue' | 'red', idx: number): { pos: Vec3; yaw: number; wps: Vec3[] } {
+    const isBlue = team === 'blue';
+    const base = AIRFIELDS.find((a) => a.id === (isBlue ? 'allied_main' : 'enemy_main'))!;
+    const flight = isBlue ? Math.floor(idx / 3) : idx % 3;
+    const wing = isBlue ? idx % 3 : Math.floor(idx / 3);
+    const laneX = isBlue
+      ? (flight - 1) * 220 + (wing - 1) * 34
+      : (flight - 1) * 230 + (wing - 1.5) * 33;
+    const yaw = isBlue ? 0 : Math.PI;
+    // Launch in the air above the home strip, climbing toward the front.
+    const z = isBlue
+      ? base.minZ + 360 - flight * 180 + Math.abs(wing - 1) * 90 + 200
+      : base.maxZ - 360 + flight * 170 - wing * 80 - 200;
+    const pos: Vec3 = {
+      x: base.cx + laneX,
+      y: 520 + flight * 70 + wing * 28,
+      z,
+    };
+    const wps = (isBlue ? PATROL_BLUE : PATROL_RED)[isBlue ? flight : idx % 3];
+    return { pos, yaw, wps };
+  }
+
   private spawnTeamSquadrons(): void {
     const spec = AIRCRAFT_SPECS.i16_type10;
-    const alliedMain = AIRFIELDS.find((a) => a.id === 'allied_main')!;
-    const alliedWest = AIRFIELDS.find((a) => a.id === 'allied_west')!;
-    const enemyMain = AIRFIELDS.find((a) => a.id === 'enemy_main')!;
-    const enemyEast = AIRFIELDS.find((a) => a.id === 'enemy_east')!;
-    const alliedStartCenterZ = alliedMain.minZ + 180;
-    const enemyStartCenterZ = enemyMain.maxZ - 180;
 
-    // Patrol zones at 280-360 m: safely above the 168 m downtown skyline.
-    // 9 Allied AI fighters (Player + 9 AI = 10 BLUE), split main/west bases.
-    const bluePatrolZones: Vec3[][] = [
-      [
-        { x: 120, y: 300, z: -160 },
-        { x: -340, y: 330, z: -1080 },
-        { x: 480, y: 310, z: -900 },
-        { x: 80, y: 290, z: 900 },
-      ],
-      [
-        { x: -720, y: 320, z: -300 },
-        { x: -1050, y: 310, z: -220 },
-        { x: -240, y: 340, z: -1080 },
-        { x: -640, y: 300, z: 800 },
-      ],
-      [
-        { x: 880, y: 330, z: -260 },
-        { x: 1120, y: 340, z: -1080 },
-        { x: 380, y: 310, z: -1080 },
-        { x: 680, y: 310, z: 800 },
-      ],
-    ];
-
+    // 9 Allied AI fighters (Player + 9 AI = 10 BLUE), launching North from Allied Main.
     for (let i = 0; i < 9; i++) {
-      const wing = i % 3;
-      const flight = Math.floor(i / 3);
-      const laneX = (flight - 1) * 440 + (wing - 1) * 68;
-      // Flights 0-1 launch from Allied Main, flight 2 from Allied West forward strip
-      const fromWest = flight === 2;
-      const startPos: Vec3 = fromWest
-        ? {
-            x: alliedWest.cx + laneX * 0.6,
-            y: 235 + wing * 14,
-            z: alliedWest.minZ + 180 - wing * 40,
-          }
-        : {
-            x: laneX,
-            y: 245 + flight * 35 + wing * 14,
-            z: alliedStartCenterZ - flight * 90 + Math.abs(wing - 1) * 45,
-          };
-      const wps = bluePatrolZones[flight];
-      const yaw = 0; // Facing North (-Z) toward contested Industrial City & Strait
+      const { pos, yaw, wps } = this.fleetSpawn('blue', i);
       const ent = new AircraftEntity(
         `ally_${i}`,
         spec,
         LIVERIES.ussr_classic,
         this.templateScene,
-        startPos,
+        pos,
         yaw,
         88,
         false,
@@ -182,7 +207,7 @@ export class AiFleetManager {
       this.scene.add(ent.root);
       this.flying.push({
         entity: ent,
-        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], startPos))),
+        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], pos))),
         team: 'blue',
         patrolWaypoints: wps,
         wpIndex: 0,
@@ -200,53 +225,15 @@ export class AiFleetManager {
       });
     }
 
-    // 10 Enemy AI fighters (10 RED launching South from Northern Enemy Airfield)
-    const redPatrolZones: Vec3[][] = [
-      [
-        { x: -120, y: 300, z: -160 },
-        { x: 360, y: 330, z: -1080 },
-        { x: -420, y: 320, z: -900 },
-        { x: 0, y: 300, z: -1700 },
-      ],
-      [
-        { x: -780, y: 330, z: -360 },
-        { x: -960, y: 320, z: -1080 },
-        { x: -240, y: 350, z: -1080 },
-        { x: -680, y: 310, z: -1850 },
-      ],
-      [
-        { x: 840, y: 330, z: -280 },
-        { x: 960, y: 340, z: -1080 },
-        { x: 380, y: 320, z: -1080 },
-        { x: 760, y: 320, z: -1850 },
-      ],
-    ];
-
+    // 10 Enemy AI fighters (10 RED), launching South from Enemy Main.
     for (let i = 0; i < 10; i++) {
-      const flight = i % 3;
-      const wing = Math.floor(i / 3);
-      const laneX = (flight - 1) * 460 + (wing - 1.5) * 65;
-      // Flights 0-1 launch from Enemy Main, flight 2 from Enemy East forward strip
-      const fromEast = flight === 2;
-      const startPos: Vec3 = fromEast
-        ? {
-            x: enemyEast.cx + laneX * 0.6,
-            y: 245 + wing * 14,
-            z: enemyEast.maxZ - 180 + wing * 40,
-          }
-        : {
-            x: laneX,
-            y: 255 + flight * 35 + wing * 14,
-            z: enemyStartCenterZ + flight * 85 - wing * 40,
-          };
-      const wps = redPatrolZones[flight];
-      const yaw = Math.PI; // Facing South (+Z) toward contested Strait & Industrial City
+      const { pos, yaw, wps } = this.fleetSpawn('red', i);
       const ent = new AircraftEntity(
         `enemy_${i}`,
         spec,
         LIVERIES.ussr_classic,
         this.templateScene,
-        startPos,
+        pos,
         yaw,
         88,
         false,
@@ -258,7 +245,7 @@ export class AiFleetManager {
       this.scene.add(ent.root);
       this.flying.push({
         entity: ent,
-        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], startPos))),
+        instructor: new WarThunderInstructor(v3Norm(v3Sub(wps[0], pos))),
         team: 'red',
         patrolWaypoints: wps,
         wpIndex: 0,
@@ -325,24 +312,33 @@ export class AiFleetManager {
     }
   }
 
+  /** Awards points to a team (aircraft kill = 100, base destruction = 500). */
+  public addTeamScore(team: 'blue' | 'red', points: number): void {
+    if (this.matchWinner !== null) return;
+    if (team === 'blue') {
+      this.blueScore = Math.min(this.scoreLimit, this.blueScore + Math.max(0, Math.round(points)));
+      if (this.blueScore >= this.scoreLimit) this.matchWinner = 'blue';
+    } else {
+      this.redScore = Math.min(this.scoreLimit, this.redScore + Math.max(0, Math.round(points)));
+      if (this.redScore >= this.scoreLimit) this.matchWinner = 'red';
+    }
+  }
+
   public notifyKill(victimTeam: 'blue' | 'red'): void {
     if (this.matchWinner !== null) return;
     if (victimTeam === 'red') {
       this.blueKills++;
-      this.blueScore = Math.min(this.scoreLimit, this.blueScore + 1);
-      if (this.blueScore >= this.scoreLimit) this.matchWinner = 'blue';
     } else {
       this.redKills++;
-      this.redScore = Math.min(this.scoreLimit, this.redScore + 1);
-      if (this.redScore >= this.scoreLimit) this.matchWinner = 'red';
     }
+    this.addTeamScore(victimTeam === 'red' ? 'blue' : 'red', SCORE_AIRCRAFT_KILL);
   }
 
   public setScoresForTest(blueScore: number, redScore: number): void {
     this.blueScore = clamp(Math.round(blueScore), 0, this.scoreLimit);
     this.redScore = clamp(Math.round(redScore), 0, this.scoreLimit);
-    this.blueKills = this.blueScore;
-    this.redKills = this.redScore;
+    this.blueKills = Math.floor(this.blueScore / SCORE_AIRCRAFT_KILL);
+    this.redKills = Math.floor(this.redScore / SCORE_AIRCRAFT_KILL);
     if (this.blueScore >= this.scoreLimit) this.matchWinner = 'blue';
     else if (this.redScore >= this.scoreLimit) this.matchWinner = 'red';
     else this.matchWinner = null;
@@ -355,49 +351,19 @@ export class AiFleetManager {
     this.redScore = 0;
     this.matchWinner = null;
 
-    const alliedMain = AIRFIELDS.find((a) => a.id === 'allied_main')!;
-    const alliedWest = AIRFIELDS.find((a) => a.id === 'allied_west')!;
-    const enemyMain = AIRFIELDS.find((a) => a.id === 'enemy_main')!;
-    const enemyEast = AIRFIELDS.find((a) => a.id === 'enemy_east')!;
-    const alliedStartCenterZ = alliedMain.minZ + 180;
-    const enemyStartCenterZ = enemyMain.maxZ - 180;
     let blueIdx = 0;
     let redIdx = 0;
 
     for (const slot of this.flying) {
-      if (slot.team === 'blue') {
-        const wing = blueIdx % 3;
-        const flight = Math.floor(blueIdx / 3);
-        const laneX = (flight - 1) * 440 + (wing - 1) * 68;
-        const pos: Vec3 =
-          flight === 2
-            ? { x: alliedWest.cx + laneX * 0.6, y: 235 + wing * 14, z: alliedWest.minZ + 180 - wing * 40 }
-            : {
-                x: laneX,
-                y: 245 + flight * 35 + wing * 14,
-                z: alliedStartCenterZ - flight * 90 + Math.abs(wing - 1) * 45,
-              };
-        slot.entity.reset(pos, 0, 88, false);
-        slot.entity.flight.throttle = 0.88;
-        slot.instructor.syncToNose(slot.entity.flight);
-        blueIdx++;
-      } else {
-        const flight = redIdx % 3;
-        const wing = Math.floor(redIdx / 3);
-        const laneX = (flight - 1) * 460 + (wing - 1.5) * 65;
-        const pos: Vec3 =
-          flight === 2
-            ? { x: enemyEast.cx + laneX * 0.6, y: 245 + wing * 14, z: enemyEast.maxZ - 180 + wing * 40 }
-            : {
-                x: laneX,
-                y: 255 + flight * 35 + wing * 14,
-                z: enemyStartCenterZ + flight * 85 - wing * 40,
-              };
-        slot.entity.reset(pos, Math.PI, 88, false);
-        slot.entity.flight.throttle = 0.88;
-        slot.instructor.syncToNose(slot.entity.flight);
-        redIdx++;
-      }
+      const idx = slot.team === 'blue' ? blueIdx++ : redIdx++;
+      const { pos, yaw } = this.fleetSpawn(slot.team, idx);
+      slot.entity.reset(pos, yaw, 88, false);
+      slot.entity.flight.throttle = 0.88;
+      slot.instructor.syncToNose(slot.entity.flight);
+      slot.entity.damage.destroyed = false;
+      slot.entity.damage.pilotDead = false;
+      slot.entity.damage.engineDead = false;
+      slot.entity.root.visible = true;
       slot.wpIndex = 0;
       slot.targetId = null;
       slot.evadeTimer = 0;
@@ -441,10 +407,14 @@ export class AiFleetManager {
           // Respawn from a random friendly airfield (main or forward strip)
           const bases = AIRFIELDS.filter((a) => (isBlue ? a.team === 'blue' : a.team === 'red'));
           const base = bases[Math.floor(Math.random() * bases.length)];
-          const spawnZ = isBlue ? base.minZ + 180 : base.maxZ - 180;
+          const spawnZ = isBlue ? base.minZ + 360 : base.maxZ - 360;
           const jitterX = (Math.random() - 0.5) * 420;
           const yaw = isBlue ? 0 : Math.PI;
-          ent.reset({ x: base.cx + jitterX, y: 260 + Math.random() * 90, z: spawnZ }, yaw, 88, false);
+          ent.reset({ x: base.cx + jitterX, y: 520 + Math.random() * 90, z: spawnZ }, yaw, 88, false);
+          ent.damage.destroyed = false;
+          ent.damage.pilotDead = false;
+          ent.damage.engineDead = false;
+          ent.root.visible = true;
           ent.flight.throttle = 0.88;
           slot.wpIndex = 0;
           slot.targetId = null;
