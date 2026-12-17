@@ -550,14 +550,14 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   // than a straight-sided cylinder. The previous primitive read as a pipe
   // sticking out of the fuselage in side/front views.
   const nose = new THREE.LatheGeometry([
-    new THREE.Vector2(0.47, 0.62),
-    new THREE.Vector2(0.49, 0.48),
-    new THREE.Vector2(0.48, 0.22),
-    new THREE.Vector2(0.44, -0.08),
-    new THREE.Vector2(0.38, -0.34),
-    new THREE.Vector2(0.31, -0.53),
-    new THREE.Vector2(0.27, -0.62),
     new THREE.Vector2(0, -0.62),
+    new THREE.Vector2(0.27, -0.62),
+    new THREE.Vector2(0.31, -0.53),
+    new THREE.Vector2(0.38, -0.34),
+    new THREE.Vector2(0.44, -0.08),
+    new THREE.Vector2(0.48, 0.22),
+    new THREE.Vector2(0.49, 0.48),
+    new THREE.Vector2(0.47, 0.62),
     new THREE.Vector2(0, 0.62),
   ], 20);
   nose.rotateX(Math.PI / 2);
