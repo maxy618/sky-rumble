@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isTouchThrottleBrake,
   mapThrottleToTouchRatio,
   mapTouchRatioToThrottle,
 } from '../ui/mobileControls';

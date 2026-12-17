@@ -56,7 +56,6 @@ jobs:
           retention-days: 14
 
       - name: Capture mobile HUD and touch layout
-        if: always()
         run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
         timeout-minutes: 4
         env:
@@ -74,7 +73,6 @@ jobs:
       # World survey is last and bounded. A stalled overview must not prevent
       # aircraft/ground/mobile evidence from being uploaded.
       - name: Capture world, roads, bridges and lighting
-        if: always()
         continue-on-error: true
         run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
         timeout-minutes: 8
