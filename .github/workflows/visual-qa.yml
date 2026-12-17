@@ -39,6 +39,7 @@ jobs:
           exit 1
       - name: Capture world, roads, bridges and lighting
         run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
+        timeout-minutes: 18
         env:
           QA_URL: http://127.0.0.1:4173/
       - name: Capture aircraft from all directions and animation poses
