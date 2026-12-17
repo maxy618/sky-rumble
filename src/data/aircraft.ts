@@ -83,7 +83,7 @@ export interface AircraftSpec extends VehicleSpec {
   readonly parts: Record<PartId, PartSpec>;
   /** Procedural model id when the aircraft has no GLB asset. */
   readonly proceduralModel?: 'i153' | 'lagg3';
-  /** Propeller blade count of the real aircraft (2 for the I-153, 3 elsewhere). */
+  /** Actual propeller blade count for this aircraft type. */
   readonly propBlades?: 2 | 3 | 4;
   readonly bombs?: readonly BombRackSpec[];
   readonly cockpit?: CockpitLayoutSpec;
@@ -104,7 +104,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     rank: 1,
     battleRating: '1.7',
     modelPath: './assets/models/i16_type10.glb',
-    propBlades: 3,
+    propBlades: 2,
     massKg: 1541,
     inertiaDiag: [1480, 2150, 1280],
     engineName: 'Shvetsov M-25V (750 hp)',
