@@ -65,8 +65,14 @@ for (const [id, name] of [
   ['gaz_aaa_4m', '05-ground-gaz-aaa'],
 ]) {
   await page.click(`#hangar-cards [data-ground="${id}"]`);
-  await page.waitForTimeout(900);
-  await shot(page, name);
+  await page.waitForTimeout(500);
+  await shot(page, name + '-orbit-01');
+  // Title camera orbit is 0.22 rad/s: 7.2 seconds advances almost exactly
+  // one quarter turn, giving front, side, rear and opposite-side evidence.
+  for (let quarter = 2; quarter <= 5; quarter++) {
+    await page.waitForTimeout(7200);
+    await shot(page, name + '-orbit-' + String(quarter).padStart(2, '0'));
+  }
   console.log(id, JSON.stringify(await page.evaluate(() => window.__SKY_RUMBLE__.getGroundPreview())));
 }
 console.log('subtitle', JSON.stringify(await page.locator('#plane-subtitle').textContent()));
