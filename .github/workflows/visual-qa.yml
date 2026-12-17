@@ -60,6 +60,5 @@ jobs:
           name: sky-rumble-visual-audit
           path: |
             screenshots/visual-audit
-            /tmp/sky-rumble-preview.log
           if-no-files-found: warn
           retention-days: 14
