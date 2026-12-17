@@ -117,7 +117,7 @@ export function configurePropellerBlades(propeller: THREE.Object3D | null, blade
   const step = (Math.PI * 2) / bladeCount;
   if (mirroredBlade) mirroredBlade.visible = false;
 
-  for (let index = 2; index <= bladeCount; index++) {
+  for (let index = 2; bladeCount > 2 && index <= bladeCount; index++) {
     const name = `prop_blade_${index}`;
     let blade = propeller.getObjectByName(name);
     if (!blade) {
