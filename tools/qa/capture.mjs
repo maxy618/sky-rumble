@@ -35,14 +35,20 @@ page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 console.log('open', url);
 await page.goto(url, { waitUntil: 'load', timeout: 120000 });
 await page.waitForFunction(() => Boolean(window.__SKY_RUMBLE__), null, { timeout: 180000 });
-// Hide title/menus for clean world shots
+// Lower post-processing and shadow cost for the large static survey scene.
+// Geometry and world placement remain unchanged; this keeps software WebGL
+// screenshot capture responsive on hosted CI runners.
 await page.evaluate(() => {
+  const api = window.__SKY_RUMBLE__;
+  api.setQuality?.('low');
   for (const sel of ['#menu-root', '#hud-root', '#mobile-root']) {
     const el = document.querySelector(sel);
     if (el) el.style.display = 'none';
   }
 });
-await page.waitForTimeout(1500);
+// Allow terrain, instancing and shader variants to finish their first frame
+// before capturing the large overview.
+await page.waitForTimeout(4500);
 
 for (const s of shots) {
   await page.evaluate((s) => {
@@ -56,7 +62,7 @@ for (const s of shots) {
   }, s);
   await page.waitForTimeout(s.wait ?? 900);
   const file = path.join(outDir, `${s.name}.png`);
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, timeout: 120000, animations: 'disabled' });
   console.log('shot', file);
 }
 
