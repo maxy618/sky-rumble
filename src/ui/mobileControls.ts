@@ -32,6 +32,7 @@ export class MobileControls {
   private readonly rollLBtn: HTMLElement;
   private readonly rollRBtn: HTMLElement;
   private readonly gearBtn: HTMLElement;
+  private readonly brakeBtn: HTMLElement;
   private readonly flapsBtn: HTMLElement;
   private readonly flapsBadge: HTMLElement;
   private readonly camBtn: HTMLElement;
@@ -73,9 +74,8 @@ export class MobileControls {
       <!-- WEP flame button directly above the throttle, stroke-style toy icon -->
       <div class="touch-wep-btn" id="m-wep" role="button" aria-label="Afterburner (WEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2.5c.8 3.2-2.6 4.9-2.6 7.6a4.9 4.9 0 0 0 9.8 0c0-1.9-1-3.2-2-4.4-.4 1-1.1 1.6-2 1.9.3-1.8-.8-3.7-3.2-5.1z"/>
-          <path d="M12 12.5c.5 1.6-1.1 2.4-1.1 3.8a2.6 2.6 0 0 0 5.2 0c0-1.4-1.1-2.2-1.9-3.1-.3.8-.9 1.3-1.6 1.5.2-.8-.1-1.6-.6-2.2z"/>
-          <path d="M8 21.5c1.8.9 6.2.9 8 0"/>
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M13.8 4.8 8.6 12h3.8l-1.6 7.2 5.2-7.5h-3.8z"/>
         </svg>
       </div>
 
@@ -93,6 +93,9 @@ export class MobileControls {
       <div class="touch-util-cluster">
         <div class="toy-icon-btn toy-icon-sm" id="m-gear" role="button" aria-label="Landing Gear">
           <svg viewBox="0 0 24 24"><path d="M12 4v8"/><circle cx="12" cy="17" r="3.5"/><path d="M7 10l5 3 5-3"/></svg>
+        </div>
+        <div class="toy-icon-btn toy-icon-sm" id="m-brake" role="button" aria-label="Wheel Brakes">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="12" r="7.5"/><circle cx="11" cy="12" r="2.2"/><path d="M18.5 8.5h2v7h-2M11 4.5v2M5.7 6.7l1.4 1.4M11 17.5v2"/></svg>
         </div>
         <div class="toy-icon-btn toy-icon-sm" id="m-flaps" role="button" aria-label="Flaps">
           <svg viewBox="0 0 24 24">
@@ -132,6 +135,7 @@ export class MobileControls {
     this.rollLBtn = this.root.querySelector('#m-roll-l')!;
     this.rollRBtn = this.root.querySelector('#m-roll-r')!;
     this.gearBtn = this.root.querySelector('#m-gear')!;
+    this.brakeBtn = this.root.querySelector('#m-brake')!;
     this.flapsBtn = this.root.querySelector('#m-flaps')!;
     this.flapsBadge = this.root.querySelector('#m-flaps-badge')!;
     this.camBtn = this.root.querySelector('#m-cam')!;
@@ -169,6 +173,7 @@ export class MobileControls {
       this.rollLBtn,
       this.rollRBtn,
       this.gearBtn,
+      this.brakeBtn,
       this.flapsBtn,
       this.camBtn,
       this.lookBtn,
@@ -305,6 +310,19 @@ export class MobileControls {
       onFirstGesture();
       this.input.queueGearToggle();
     });
+    const setBrake = (down: boolean) => {
+      this.input.touchBrake = down;
+      this.brakeBtn.classList.toggle('active', down);
+    };
+    this.brakeBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      onFirstGesture();
+      setBrake(true);
+      this.safeCapture(this.brakeBtn, e.pointerId);
+    });
+    this.brakeBtn.addEventListener('pointerup', () => setBrake(false));
+    this.brakeBtn.addEventListener('pointercancel', () => setBrake(false));
+    this.brakeBtn.addEventListener('lostpointercapture', () => setBrake(false));
     this.flapsBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       onFirstGesture();
@@ -339,7 +357,11 @@ export class MobileControls {
 
   public sync(visible: boolean, throttle: number, gearDown = true, flapsStage = 0): void {
     this.root.classList.toggle('hidden', !visible);
-    if (!visible) return;
+    if (!visible) {
+      this.input.touchBrake = false;
+      this.brakeBtn.classList.remove('active');
+      return;
+    }
     const pct = mapThrottleToTouchRatio(throttle) * 100;
     this.throttleFill.style.height = `${pct}%`;
     this.throttleKnob.style.bottom = `calc(${pct}% - 8px)`;
