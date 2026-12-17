@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildProceduralAircraft } from '../entities/proceduralAircraft';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
+import { configurePropellerBlades } from '../entities/aircraftEntity';
 
 function signedVolume(geo: THREE.BufferGeometry): number {
   const pos = geo.attributes.position;
@@ -71,6 +72,54 @@ describe('procedural Rank I fighters', () => {
       expect(boxR.max.x).toBeCloseTo(spec.wingSpanM / 2, 0);
     });
   }
+
+
+  it('lays out 2-, 3- and 4-blade propellers at equal angles', () => {
+    for (const count of [2, 3, 4] as const) {
+      const propeller = new THREE.Group();
+      const first = new THREE.Group();
+      first.name = 'prop_blade_1';
+      first.rotation.z = 0.17;
+      propeller.add(first);
+      const mirrored = new THREE.Group();
+      mirrored.name = 'prop_blade_-1';
+      propeller.add(mirrored);
+
+      configurePropellerBlades(propeller, count);
+
+      const visible = propeller.children.filter((child) => child.visible);
+      expect(visible).toHaveLength(count);
+      const rotations = visible.map((child) => child.rotation.z).sort((a, b) => a - b);
+      const gaps = rotations.map((angle, index) => {
+        const next = rotations[(index + 1) % rotations.length] + (index === rotations.length - 1 ? Math.PI * 2 : 0);
+        return next - angle;
+      });
+      for (const gap of gaps) expect(gap).toBeCloseTo((Math.PI * 2) / count, 6);
+    }
+  });
+
+  it('keeps LaGG-3 control surfaces hinged to their moving airframe parts', () => {
+    const root = buildProceduralAircraft(AIRCRAFT_SPECS.lagg3_11);
+    for (const [name, parent] of [
+      ['aileron_l', 'wing_l'],
+      ['flap_l', 'wing_l'],
+      ['aileron_r', 'wing_r'],
+      ['flap_r', 'wing_r'],
+      ['elevator_l', 'tail_h_l'],
+      ['elevator_r', 'tail_h_r'],
+      ['rudder', 'tail_v'],
+    ] as const) {
+      expect(root.getObjectByName(name)?.parent?.name, name).toBe(parent);
+    }
+    expect(root.getObjectByName('aileron_l')!.position.x).toBeCloseTo(-3.9, 4);
+    expect(root.getObjectByName('aileron_r')!.position.x).toBeCloseTo(3.9, 4);
+    expect(root.getObjectByName('flap_l')!.position.x).toBeCloseTo(-1.0, 4);
+    expect(root.getObjectByName('flap_r')!.position.x).toBeCloseTo(1.0, 4);
+    expect(root.getObjectByName('elevator_l')!.position.z).toBeCloseTo(3.5, 4);
+    expect(root.getObjectByName('elevator_r')!.position.z).toBeCloseTo(3.5, 4);
+    expect(root.getObjectByName('rudder')!.position.y).toBeCloseTo(0.78, 4);
+    expect(root.getObjectByName('rudder')!.position.z).toBeCloseTo(3.72, 4);
+  });
 
   it('keeps the node names AircraftEntity articulates', () => {
     for (const id of models) {
