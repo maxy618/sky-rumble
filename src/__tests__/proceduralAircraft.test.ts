@@ -27,6 +27,7 @@ describe('procedural Rank I fighters', () => {
   const models = ['i153', 'lagg3_11'] as const;
 
   it('matches the real propeller blade counts', () => {
+    expect(AIRCRAFT_SPECS.i16_type10.propBlades).toBe(2);
     expect(AIRCRAFT_SPECS.i153.propBlades).toBe(2);
     expect(AIRCRAFT_SPECS.lagg3_11.propBlades).toBe(3);
   });
