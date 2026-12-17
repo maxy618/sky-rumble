@@ -37,29 +37,44 @@ jobs:
           done
           cat /tmp/sky-rumble-preview.log
           exit 1
-      - name: Capture world, roads, bridges and lighting
-        run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
-        timeout-minutes: 18
-        env:
-          QA_URL: http://127.0.0.1:4173/
+
+      # Aircraft geometry is the highest-priority visual audit. Capture it
+      # before the expensive full-map survey so a slow overview cannot skip it.
       - name: Capture aircraft from all directions and animation poses
         run: node tools/qa/aircraft-visual.mjs screenshots/visual-audit/aircraft
+        timeout-minutes: 12
         env:
           QA_URL: http://127.0.0.1:4173/
+
       - name: Capture ground vehicle models
+        if: always()
         run: node tools/qa/ground.mjs screenshots/visual-audit/ground
+        timeout-minutes: 9
         env:
           QA_URL: http://127.0.0.1:4173/
+
       - name: Capture mobile HUD and touch layout
+        if: always()
         run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
+        timeout-minutes: 5
         env:
           QA_URL: http://127.0.0.1:4173/
+
+      # World survey is last and bounded. A stalled overview must not prevent
+      # aircraft/ground/mobile evidence from being uploaded.
+      - name: Capture world, roads, bridges and lighting
+        if: always()
+        continue-on-error: true
+        run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
+        timeout-minutes: 8
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
       - name: Upload visual evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sky-rumble-visual-audit
-          path: |
-            screenshots/visual-audit
+          path: screenshots/visual-audit
           if-no-files-found: warn
           retention-days: 14
