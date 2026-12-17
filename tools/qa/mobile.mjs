@@ -70,6 +70,7 @@ const rects = async () =>
       viewport: { w: window.innerWidth, h: window.innerHeight },
       throttle: pick('.touch-throttle'),
       wep: pick('.touch-wep-btn'),
+      brake: pick('#m-brake'),
       roll: pick('.touch-roll-cluster'),
       rollL: pick('#m-roll-l'),
       rollR: pick('#m-roll-r'),
@@ -96,6 +97,29 @@ await page.evaluate(() => window.__SKY_RUMBLE__.startFlight());
 await page.waitForTimeout(1400);
 await shot('02-mobile-flight-chase');
 console.log('rects-chase', JSON.stringify(await rects(), null, 1));
+
+// Exercise the newly-added hold-to-brake button while the player is still
+// on the runway. Read the actual FlightState brake value during and after hold.
+await page.evaluate(() => {
+  const button = document.querySelector('#m-brake');
+  button?.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', buttons: 1,
+  }));
+});
+await page.waitForTimeout(250);
+const brakeWhileHeld = await page.evaluate(() => window.__SKY_RUMBLE__.getState().brake);
+await page.evaluate(() => {
+  const button = document.querySelector('#m-brake');
+  button?.dispatchEvent(new PointerEvent('pointerup', {
+    bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', buttons: 0,
+  }));
+});
+await page.waitForTimeout(180);
+const brakeAfterRelease = await page.evaluate(() => window.__SKY_RUMBLE__.getState().brake);
+console.log('mobile-brake-hold', JSON.stringify({ brakeWhileHeld, brakeAfterRelease }));
+if (brakeWhileHeld < 0.9 || brakeAfterRelease > 0.1) {
+  throw new Error('Mobile wheel brake hold/release did not reach expected FlightState values');
+}
 
 await page.evaluate(() => window.__SKY_RUMBLE__.setCameraMode('cockpit'));
 await page.waitForTimeout(700);
