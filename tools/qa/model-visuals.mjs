@@ -203,6 +203,8 @@ const captureVehicle = async (kind, id) => {
       await page.evaluate(() => window.__SKY_RUMBLE__.setAimDir(0.62, 0.10, -0.78));
       await page.waitForTimeout(500);
       const reticleAlignment = await page.evaluate(() => {
+        const hudRoot = document.querySelector('#hud-root');
+        if (hudRoot) hudRoot.style.display = '';
         const hud = document.querySelector('.hud-layer');
         hud?.classList.remove('hidden');
         if (hud) hud.style.display = '';
