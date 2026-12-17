@@ -40,34 +40,18 @@ jobs:
 
       # Aircraft geometry is the highest-priority visual audit. Capture it
       # before the expensive full-map survey so a slow overview cannot skip it.
-      - name: Capture aircraft from all directions and animation poses
-        run: node tools/qa/aircraft-visual.mjs screenshots/visual-audit/aircraft
-        timeout-minutes: 10
+      - name: Capture every aircraft and ground model from all sides and distances
+        run: node tools/qa/model-visuals.mjs screenshots/visual-audit/models
+        timeout-minutes: 15
         env:
           QA_URL: http://127.0.0.1:4173/
 
-      - name: Upload aircraft evidence
+      - name: Upload all model photos and orbit videos
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sky-rumble-aircraft-visual
-          path: screenshots/visual-audit/aircraft
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Capture ground vehicle models
-        if: always()
-        run: node tools/qa/ground.mjs screenshots/visual-audit/ground
-        timeout-minutes: 10
-        env:
-          QA_URL: http://127.0.0.1:4173/
-
-      - name: Upload ground vehicle evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: sky-rumble-ground-visual
-          path: screenshots/visual-audit/ground
+          name: sky-rumble-all-model-photos-and-videos
+          path: screenshots/visual-audit/models
           if-no-files-found: warn
           retention-days: 14
 
