@@ -42,21 +42,21 @@ jobs:
       # before the expensive full-map survey so a slow overview cannot skip it.
       - name: Capture aircraft from all directions and animation poses
         run: node tools/qa/aircraft-visual.mjs screenshots/visual-audit/aircraft
-        timeout-minutes: 12
+        timeout-minutes: 10
         env:
           QA_URL: http://127.0.0.1:4173/
 
       - name: Capture ground vehicle models
         if: always()
         run: node tools/qa/ground.mjs screenshots/visual-audit/ground
-        timeout-minutes: 9
+        timeout-minutes: 6
         env:
           QA_URL: http://127.0.0.1:4173/
 
       - name: Capture mobile HUD and touch layout
         if: always()
         run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
-        timeout-minutes: 5
+        timeout-minutes: 4
         env:
           QA_URL: http://127.0.0.1:4173/
 

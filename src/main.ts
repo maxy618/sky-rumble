@@ -1688,9 +1688,18 @@ let playerSpawnGraceSec = 0;
       sceneMgr.camera.lookAt(overviewCam.x, 0, overviewCam.z);
       sceneMgr.camera.updateMatrixWorld();
       const prevFog = sceneMgr.scene.fog;
+      const prevFar = sceneMgr.camera.far;
+      // The low-quality preset uses a 10.5 km far plane for flight performance.
+      // A top-down survey camera can be 27 km above the island, so that plane
+      // clips the entire terrain and makes the map appear black. Expand it only
+      // for this one overview render and restore the gameplay value immediately.
+      sceneMgr.camera.far = Math.max(prevFar, 60000);
+      sceneMgr.camera.updateProjectionMatrix();
       if (overviewCam.noFog) sceneMgr.scene.fog = null;
       sceneMgr.render(water);
       if (overviewCam.noFog) sceneMgr.scene.fog = prevFog;
+      sceneMgr.camera.far = prevFar;
+      sceneMgr.camera.updateProjectionMatrix();
     } else {
       sceneMgr.render(water);
     }

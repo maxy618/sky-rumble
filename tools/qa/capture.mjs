@@ -25,7 +25,7 @@ const browser = await chromium.launch({
     '--no-sandbox',
   ],
 });
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1024, height: 576 }, deviceScaleFactor: 1 });
 const logs = [];
 page.on('console', (m) => {
   if (m.type() === 'error' || m.type() === 'warning') logs.push(`[${m.type()}] ${m.text()}`);
@@ -48,7 +48,7 @@ await page.evaluate(() => {
 });
 // Allow terrain, instancing and shader variants to finish their first frame
 // before capturing the large overview.
-await page.waitForTimeout(4500);
+await page.waitForTimeout(2200);
 
 for (const s of shots) {
   await page.evaluate((s) => {
@@ -62,7 +62,7 @@ for (const s of shots) {
   }, s);
   await page.waitForTimeout(s.wait ?? 900);
   const file = path.join(outDir, `${s.name}.png`);
-  await page.screenshot({ path: file, timeout: 120000, animations: 'disabled' });
+  await page.screenshot({ path: file, timeout: 60000, animations: 'disabled' });
   console.log('shot', file);
 }
 

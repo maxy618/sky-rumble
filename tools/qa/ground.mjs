@@ -38,11 +38,17 @@ const waitReady = async (page) => {
 };
 
 // ---- Desktop 1600×900 ------------------------------------------------------
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1024, height: 576 }, deviceScaleFactor: 1 });
 const logs = attachLogs(page);
+await page.addInitScript(() => {
+  localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
+    timeOfDay: 'day', customHour: 12, weather: 'clear', quality: 'low',
+    showFps: false, touchMode: 'off',
+  }));
+});
 const shot = async (target, name) => {
   const file = path.join(outDir, `${name}.png`);
-  await target.screenshot({ path: file });
+  await target.screenshot({ path: file, timeout: 60000, animations: 'disabled' });
   console.log('shot', file);
 };
 
@@ -66,12 +72,11 @@ for (const [id, name] of [
 ]) {
   await page.click(`#hangar-cards [data-ground="${id}"]`);
   await page.waitForTimeout(500);
-  await shot(page, name + '-orbit-01');
-  // Title camera orbit is 0.22 rad/s: 7.2 seconds advances almost exactly
-  // one quarter turn, giving front, side, rear and opposite-side evidence.
-  for (let quarter = 2; quarter <= 5; quarter++) {
-    await page.waitForTimeout(7200);
-    await shot(page, name + '-orbit-' + String(quarter).padStart(2, '0'));
+  await shot(page, name + '-orbit-front');
+  // Three clean samples ~120° apart cover front, side/rear obliques and rear.
+  for (let quarter = 2; quarter <= 3; quarter++) {
+    await page.waitForTimeout(9500);
+    await shot(page, name + (quarter === 2 ? '-orbit-side' : '-orbit-rear'));
   }
   console.log(id, JSON.stringify(await page.evaluate(() => window.__SKY_RUMBLE__.getGroundPreview())));
 }
@@ -93,6 +98,12 @@ const mobile = await browser.newPage({
 });
 await mobile.addInitScript(() => {
   Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
+});
+await mobile.addInitScript(() => {
+  localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
+    timeOfDay: 'day', customHour: 12, weather: 'clear', quality: 'low',
+    showFps: false, touchMode: 'on',
+  }));
 });
 const mobileLogs = attachLogs(mobile);
 await mobile.goto(url, { waitUntil: 'load', timeout: 180000 });

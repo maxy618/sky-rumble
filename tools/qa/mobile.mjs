@@ -23,13 +23,19 @@ const browser = await chromium.launch({
 });
 const context = await browser.newContext({
   viewport: { width: 844, height: 390 },
-  deviceScaleFactor: 2,
+  deviceScaleFactor: 1,
   isMobile: true,
   hasTouch: true,
   userAgent:
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
 });
 const page = await context.newPage();
+await page.addInitScript(() => {
+  localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
+    timeOfDay: 'day', customHour: 12, weather: 'clear', quality: 'low',
+    showFps: false, touchMode: 'on',
+  }));
+});
 await page.addInitScript(() => {
   // Force touch mode even if Chromium headless hides ontouchstart.
   Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
@@ -42,7 +48,7 @@ page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 
 const shot = async (name) => {
   const file = path.join(outDir, `${name}.png`);
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, timeout: 60000, animations: 'disabled' });
   console.log('shot', file);
 };
 
