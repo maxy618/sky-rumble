@@ -75,27 +75,56 @@ describe('procedural Rank I fighters', () => {
   }
 
 
-  it('lays out 2-, 3- and 4-blade propellers at equal angles', () => {
+  it('lays out 2-, 3- and 4-blade propellers without mirrored-blade overlap', () => {
     for (const count of [2, 3, 4] as const) {
       const propeller = new THREE.Group();
       const first = new THREE.Group();
       first.name = 'prop_blade_1';
       first.rotation.z = 0.17;
+      const firstTip = new THREE.Object3D();
+      firstTip.position.set(0, 1, 0);
+      first.add(firstTip);
       propeller.add(first);
+
+      // Match the I-16 GLB: the raw -1 node already has negative local span.
       const mirrored = new THREE.Group();
       mirrored.name = 'prop_blade_-1';
+      const mirroredTip = new THREE.Object3D();
+      mirroredTip.position.set(0, -1, 0);
+      mirrored.add(mirroredTip);
       propeller.add(mirrored);
 
       configurePropellerBlades(propeller, count);
+      propeller.updateMatrixWorld(true);
 
-      const visible = propeller.children.filter((child) => child.visible);
+      const visible = propeller.children.filter((child) =>
+        /^prop_blade_(?:-1|\d+)$/.test(child.name) && child.visible,
+      );
       expect(visible).toHaveLength(count);
-      const rotations = visible.map((child) => child.rotation.z).sort((a, b) => a - b);
-      const gaps = rotations.map((angle, index) => {
-        const next = rotations[(index + 1) % rotations.length] + (index === rotations.length - 1 ? Math.PI * 2 : 0);
-        return next - angle;
+      expect(mirrored.visible).toBe(false);
+
+      const bladeDirections = visible.map((blade) => {
+        const marker = blade.children[0];
+        const worldPos = new THREE.Vector3();
+        marker.getWorldPosition(worldPos);
+        return Math.atan2(worldPos.y, worldPos.x);
+      }).sort((a, b) => a - b);
+      const gaps = bladeDirections.map((angle, index) => {
+        const following = bladeDirections[(index + 1) % bladeDirections.length] +
+          (index === bladeDirections.length - 1 ? Math.PI * 2 : 0);
+        return following - angle;
       });
       for (const gap of gaps) expect(gap).toBeCloseTo((Math.PI * 2) / count, 6);
+
+      if (count === 2) {
+        const blade2 = propeller.getObjectByName('prop_blade_2');
+        expect(blade2).toBeDefined();
+        const secondTipPos = new THREE.Vector3();
+        blade2!.children[0].getWorldPosition(secondTipPos);
+        const firstTipPos = new THREE.Vector3();
+        firstTip.getWorldPosition(firstTipPos);
+        expect(firstTipPos.dot(secondTipPos)).toBeLessThan(-0.99);
+      }
     }
   });
 
