@@ -942,12 +942,12 @@ body.mobile-active .quick-icons {
 /* WEP flame button — sits directly above the throttle track, same toy style */
 .touch-wep-btn {
   position: fixed;
-  left: max(11px, env(safe-area-inset-left));
+  left: max(12px, env(safe-area-inset-left));
   top: auto;
   bottom: calc(max(12px, env(safe-area-inset-bottom)) + 158px);
-  width: 32px;
-  height: 32px;
-  border-radius: 11px;
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
   background: rgba(14, 26, 42, 0.48);
   border: 1.5px solid rgba(255, 255, 255, 0.30);
   backdrop-filter: blur(6px);
@@ -962,10 +962,10 @@ body.mobile-active .quick-icons {
 }
 
 .touch-wep-btn svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   fill: none;
-  stroke: #ffb347;
+  stroke: #f3f8ff;
   stroke-width: 2.1;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -976,6 +976,10 @@ body.mobile-active .quick-icons {
   opacity: 1;
   filter: none;
   border-color: rgba(255, 176, 92, 0.85);
+}
+
+.touch-wep-btn.is-armed svg {
+  stroke: #ffe2a6;
 }
 
 .touch-wep-btn.is-on {
@@ -999,7 +1003,7 @@ body.mobile-active .quick-icons {
 .touch-roll-cluster .toy-icon-btn {
   width: 52px;
   height: 52px;
-  border-radius: 16px;
+  border-radius: 14px;
 }
 
 .touch-util-cluster {
@@ -1008,7 +1012,7 @@ body.mobile-active .quick-icons {
   transform: translateX(-50%);
   bottom: max(10px, env(safe-area-inset-bottom));
   display: flex;
-  gap: 8px;
+  gap: 6px;
   pointer-events: auto;
   z-index: 3;
 }
@@ -1031,8 +1035,8 @@ body.mobile-active .quick-icons {
 }
 
 .toy-icon-btn.toy-icon-sm {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 12px;
 }
 
@@ -1074,8 +1078,8 @@ body.mobile-active .quick-icons {
 }
 
 .toy-icon-btn.toy-icon-sm svg {
-  width: 19px;
-  height: 19px;
+  width: 18px;
+  height: 18px;
 }
 
 .toy-fire-btn {
@@ -1156,8 +1160,8 @@ body.mobile-active .quick-icons {
    the roll buttons, clear of both so nothing shows behind it. */
 .mobile-active .damage-doll {
   left: max(52px, calc(env(safe-area-inset-left) + 46px));
-  bottom: max(74px, calc(env(safe-area-inset-bottom) + 70px));
-  transform: scale(0.62);
+  bottom: max(70px, calc(env(safe-area-inset-bottom) + 66px));
+  transform: scale(0.70);
   transform-origin: bottom left;
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75));
 }
