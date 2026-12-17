@@ -517,6 +517,50 @@ export function createCockpitInterior(layout?: CockpitLayoutSpec): CockpitInteri
   staticGeos.push(makeColoredBox(0.050, 0.054, 0.070, 0, 0.970, -0.292, COL.panelBezel));
   staticGeos.push(makeTorus(0.020, 0.003, 0, 0.997, -0.292, COL.brass, 0));
 
+  // Aircraft-specific details: the I-16's compact early-war panel,
+  // the exposed/open I-153 cockpit, and the LaGG-3's enclosed radio bay
+  // should read as three different machines even at close first-person range.
+  if (variant === 'i16') {
+    // Compact magnetic-compass housing on the left console.
+    staticGeos.push(makeCylinder(0.028, 0.030, 0.026, 12, -0.285, 0.861, 0.18, COL.metal));
+    staticGeos.push(makeTorus(0.026, 0.003, -0.285, 0.876, 0.18, COL.brass));
+    staticGeos.push(makeColoredBox(0.060, 0.012, 0.085, -0.285, 0.849, 0.18, COL.panelBezel));
+  } else if (variant === 'i153') {
+    // Exposed tubular cockpit braces and a broader leather coaming emphasize
+    // the open biplane cockpit rather than the later enclosed fighter style.
+    staticGeos.push(makeBeamBetween(
+      new THREE.Vector3(-0.355, 0.85, -0.10),
+      new THREE.Vector3(-0.355, 1.03, 0.34),
+      0.014,
+      COL.metal,
+      0.02,
+    ));
+    staticGeos.push(makeBeamBetween(
+      new THREE.Vector3(0.355, 0.85, -0.10),
+      new THREE.Vector3(0.355, 1.03, 0.34),
+      0.014,
+      COL.metal,
+      0.02,
+    ));
+    staticGeos.push(makeCylinder(0.035, 0.035, 0.62, 10, 0, 0.892, 0.42, COL.leather, Math.PI / 2));
+  } else {
+    // LaGG-3 enclosed cockpit: a raised centre canopy bow and a compact radio
+    // set behind the right console distinguish its greenhouse arrangement.
+    staticGeos.push(makeBeamBetween(
+      new THREE.Vector3(0, 1.165, -0.185),
+      new THREE.Vector3(0, 1.20, 0.36),
+      0.014,
+      COL.frame,
+      0.02,
+    ));
+    staticGeos.push(makeColoredBox(0.105, 0.105, 0.145, 0.245, 0.86, 0.265, COL.metal));
+    staticGeos.push(makeColoredBox(0.084, 0.064, 0.012, 0.245, 0.865, 0.188, COL.panelBezel));
+    staticGeos.push(makeCylinder(0.011, 0.011, 0.014, 10, 0.245, 0.862, 0.179, COL.brass));
+    for (let i = 0; i < 3; i++) {
+      staticGeos.push(makeColoredBox(0.052, 0.006, 0.008, 0.245, 0.842 + i * 0.018, 0.178, COL.metalLight));
+    }
+  }
+
   const mergedStatic = mergeGeometries(staticGeos, false);
   for (const g of staticGeos) g.dispose();
   if (mergedStatic) {
@@ -537,7 +581,9 @@ export function createCockpitInterior(layout?: CockpitLayoutSpec): CockpitInteri
   group.add(panelGroup);
 
   const panelGeos: THREE.BufferGeometry[] = [];
-  panelGeos.push(makeColoredBox(0.604, 0.202, 0.046, 0, 0, -0.005, COL.panelOuter));
+  const panelVariantColor =
+    variant === 'i16' ? 0x626e68 : variant === 'i153' ? 0x877d66 : 0x53626b;
+  panelGeos.push(makeColoredBox(0.604, 0.202, 0.046, 0, 0, -0.005, panelVariantColor));
   panelGeos.push(makeColoredBox(0.58, 0.18, 0.020, 0, 0, -0.036, COL.tubDark));
   // Chunky dark bezel frame around the dial plate.
   panelGeos.push(makeColoredBox(0.602, 0.015, 0.016, 0, 0.0955, 0.024, COL.panelBezel));
