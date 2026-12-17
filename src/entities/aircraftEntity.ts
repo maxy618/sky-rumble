@@ -110,28 +110,33 @@ function getPropBlurMaterial(): THREE.MeshBasicMaterial {
 export function configurePropellerBlades(propeller: THREE.Object3D | null, bladeCount: number): void {
   if (!propeller || !Number.isInteger(bladeCount) || bladeCount < 2 || bladeCount > 4) return;
   const firstBlade = propeller.getObjectByName('prop_blade_1');
-  const mirroredBlade = propeller.getObjectByName('prop_blade_-1');
   if (!firstBlade) return;
+
+  // Some source models store blade -1 as geometry that is already mirrored
+  // locally (I-16 GLB: the second blade tip sits at local -Y). Rotating that
+  // node by another 180° makes it overlap blade 1. Hide the raw mirrored node
+  // and generate every additional blade from the same unmirrored template.
+  const rawMirroredBlade = propeller.getObjectByName('prop_blade_-1');
+  if (rawMirroredBlade) rawMirroredBlade.visible = false;
 
   const baseAngle = firstBlade.rotation.z;
   const step = (Math.PI * 2) / bladeCount;
-  if (mirroredBlade) mirroredBlade.visible = false;
+  firstBlade.visible = true;
 
-  for (let index = 2; bladeCount > 2 && index <= bladeCount; index++) {
+  for (let index = 2; index <= 4; index++) {
     const name = `prop_blade_${index}`;
     let blade = propeller.getObjectByName(name);
-    if (!blade) {
-      blade = firstBlade.clone(true);
-      blade.name = name;
-      propeller.add(blade);
+    if (index <= bladeCount) {
+      if (!blade) {
+        blade = firstBlade.clone(true);
+        blade.name = name;
+        propeller.add(blade);
+      }
+      blade.visible = true;
+      blade.rotation.z = baseAngle + step * (index - 1);
+    } else if (blade) {
+      blade.visible = false;
     }
-    blade.visible = true;
-    blade.rotation.z = baseAngle + step * (index - 1);
-  }
-
-  if (bladeCount === 2 && mirroredBlade) {
-    mirroredBlade.visible = true;
-    mirroredBlade.rotation.z = baseAngle + Math.PI;
   }
 }
 
