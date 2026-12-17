@@ -1,6 +1,6 @@
 # STATE — Sky Rumble v0.6.0 Rank I USSR combined arms + v0.7.0 ground vehicles
 
-Last updated: 2026-12-17 08:34
+Last updated: 2026-12-17 08:56
 
 ## Assumptions
 - Assumed: every uncommitted file in the repo is ours; v0.6.0 shipped in its own commit/tag (`6ef578d`),
@@ -47,7 +47,7 @@ Last updated: 2026-12-17 08:34
 | G2 | Extensible vehicle-class registry (reserved TD / ATGM / IFV slots) | done | `GROUND_VEHICLE_CATEGORIES` + `RESERVED_GROUND_CATEGORIES`; tests in `proceduralGroundVehicles.test.ts` (9) |
 | G3 | Pick + model 1 heavy, 1 light, 1 medium, 1 SPAA | done | `src/entities/proceduralGroundVehicles.ts`; geometry tests: finite verts, dims vs spec, T-35 5 turrets/8 wheels, T-28 3 turrets/12 wheels, BT-7 4 wheels, GAZ 6 wheels + 4 Maxim barrels |
 | G4 | Hangar selection for ground vehicles + tests | done | `menus.ts` tabs/roster/reserved slots; `main.ts` apron preview + title orbit ground profile (`cameraRig.updateTitleOrbit` 4th arg); `qa-ground.log`: desktop shots 00–05 (BT-7 1 turret/8 wheels, T-28 3/24, T-35 5/16, GAZ 1/6; back-to-aircraft restored), mobile shots 06–07 (flyBottom 376/390, scrollH 390), 0 console errors; shots inspected, vehicles framed right/bottom clear of cards |
-| G5 | Version bump, tag, release v0.7.0, deploy | in progress | 0.7.0 in package.json/lock/APP_VERSION; tsc exit 0, vitest 15 files/82 pass, build green; commit/tag/release/deploy pending |
+| G5 | Version bump, tag, release v0.7.0, deploy | done | commit `1bf1c89`, tag `v0.7.0`, release https://github.com/maxy618/sky-rumble/releases/tag/v0.7.0; run 49987234304 success; live bundle `index-CKDK83SC.js` contains `v0.7.0` + `T-35`, no `v0.6.0`; `sw.js` precaches it |
 
 ## Log
 - 08:20 mobile CSS + damage cleanup edits done; build green; mobile QA 0 issues; shots inspected.
@@ -56,3 +56,7 @@ Last updated: 2026-12-17 08:34
 - 08:32 hangar tabs/ground roster/apron preview integrated; `tsc --noEmit` clean; full vitest 15 files/82 pass.
 - 08:38 v0.6.0 released: commit `6ef578d`, tag `v0.6.0`, GitHub release created, Pages run 49985429882 success, live bundle verified.
 - 08:40 v0.7.0 files restored from backup, version bumped to 0.7.0 (package.json, lock, APP_VERSION); tsc clean, vitest 15 files/82 pass, build green; ground QA running (shots 00/01 inspected, roster renders cleanly).
+- 08:45 first ground QA run: desktop OK (0 errors), mobile tap timed out on a not-yet-ready DOM under SwiftShader load; added wait + diagnostics and reran.
+- 08:48 inspected new shots: vehicles were mostly hidden behind cards → added ground showcase profile to `cameraRig.updateTitleOrbit` (orbit radius 20.5, vehicle pushed right/low, eased blend), brightened olive palette; rebuilt.
+- 08:50 ground QA rerun: desktop shots 00–05 + mobile 06–07 all OK, 0 errors, mobile overflow clean (flyBottom 376/390); crops inspected (T-28 3 turrets, T-35 5 turrets, GAZ-AAA quad Maxim, BT-7 Christie wheels); temp debug script removed.
+- 08:52 v0.7.0 committed `1bf1c89`, tag + release created, run 49987234304 build+deploy success, live bundle verified (`index-CKDK83SC.js`, v0.7.0, T-35).
