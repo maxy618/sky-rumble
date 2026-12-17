@@ -104,27 +104,29 @@ await page.waitForTimeout(1400);
 await shot('02-mobile-flight-chase');
 console.log('rects-chase', JSON.stringify(await rects(), null, 1));
 
-// Exercise the newly-added hold-to-brake button while the player is still
-// on the runway. Read the actual FlightState brake value during and after hold.
-await page.evaluate(() => {
-  const button = document.querySelector('#m-brake');
-  button?.dispatchEvent(new PointerEvent('pointerdown', {
-    bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', buttons: 1,
-  }));
+// Wheel brakes are integrated into the throttle rail: dragging below 0%
+// must brake only while the aircraft is on the runway; no brake button exists.
+const brakeControlState = await page.evaluate(async () => {
+  const api = window.__SKY_RUMBLE__;
+  const rail = document.querySelector('#touch-throttle');
+  if (!rail) throw new Error('Throttle rail is missing');
+  if (document.querySelector('#m-brake')) throw new Error('Unexpected separate wheel-brake button remains');
+  const r = rail.getBoundingClientRect();
+  const common = { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', buttons: 1 };
+  rail.dispatchEvent(new PointerEvent('pointerdown', { ...common, clientY: r.bottom - 2 }));
+  rail.dispatchEvent(new PointerEvent('pointermove', { ...common, clientY: r.bottom + 18 }));
+  await new Promise((resolve) => setTimeout(resolve, 220));
+  const held = api.getState().brake;
+  rail.dispatchEvent(new PointerEvent('pointerup', { ...common, clientY: r.bottom + 18, buttons: 0 }));
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  return { onGround: api.getState().onGround, held, released: api.getState().brake };
 });
-await page.waitForTimeout(250);
-const brakeWhileHeld = await page.evaluate(() => window.__SKY_RUMBLE__.getState().brake);
-await page.evaluate(() => {
-  const button = document.querySelector('#m-brake');
-  button?.dispatchEvent(new PointerEvent('pointerup', {
-    bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', buttons: 0,
-  }));
-});
-await page.waitForTimeout(180);
-const brakeAfterRelease = await page.evaluate(() => window.__SKY_RUMBLE__.getState().brake);
-console.log('mobile-brake-hold', JSON.stringify({ brakeWhileHeld, brakeAfterRelease }));
-if (brakeWhileHeld < 0.9 || brakeAfterRelease > 0.1) {
-  throw new Error('Mobile wheel brake hold/release did not reach expected FlightState values');
+console.log('mobile-throttle-below-zero-brake', JSON.stringify(brakeControlState));
+if (brakeControlState.onGround && brakeControlState.held < 0.9) {
+  throw new Error('Dragging throttle below zero did not engage wheel brakes on the ground');
+}
+if (brakeControlState.released > 0.1) {
+  throw new Error('Wheel brakes did not release when throttle returned above zero');
 }
 
 await page.evaluate(() => window.__SKY_RUMBLE__.setCameraMode('cockpit'));

@@ -5,6 +5,15 @@ import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
 import { MAIN_AIRFIELDS, type AirfieldSpec } from './legacyTerrain';
 
+export function createQuonsetArchGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.CylinderGeometry(18, 18, 38, 24, 1, false, -Math.PI / 2, Math.PI);
+  geometry.rotateZ(Math.PI / 2);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+
 export interface AirfieldRuntime {
   update: (dt: number, nightFactor: number) => void;
 }
@@ -193,11 +202,13 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
       const hz = centerZ - 165 + i * 108;
       const hx = L(216);
       const arch = new THREE.Mesh(
-        new THREE.CylinderGeometry(18, 18, 38, 14, 1, false, 0, Math.PI),
+        createQuonsetArchGeometry(),
         i % 2 === 1 ? accentMat : hangarMat,
       );
-      arch.rotation.z = Math.PI / 2;
-      arch.rotation.y = Math.PI / 2;
+      // The mesh's local cylinder axis is X after createQuonsetArchGeometry.
+      // Keep the 38 m hangar length along X and the upper semicircle above
+      // the apron. The old thetaStart=0 + extra Y rotation exposed a sideways
+      // half-cylinder as a black polygon behind the aircraft.
       arch.scale.set(1, 1, 0.8);
       arch.position.set(hx, y, hz);
       arch.castShadow = true;

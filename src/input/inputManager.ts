@@ -44,8 +44,8 @@ export class InputManager {
   /** Mobile free-look MODE (toggle): while on, touch drags look around instead of steering. */
   public touchLookMode = false;
   public touchRoll = 0;
-  /** Mobile hold-to-brake, applied only while the aircraft is on the ground. */
-  public touchBrake = false;
+  /** Mobile throttle dragged below its zero detent; wheel-brake input, ground-gated in sample(). */
+  public touchThrottleBrake = false;
   public zooming = false;
   public pointerLocked = false;
   public isFlightActive = false;
@@ -159,7 +159,7 @@ export class InputManager {
 
   public resetBrakes(): void {
     this.wheelBrake = 0;
-    this.touchBrake = false;
+    this.touchThrottleBrake = false;
   }
 
   public queueRespawn(): void {
@@ -373,7 +373,7 @@ export class InputManager {
       cursorNdcY: this.cursorNdcY,
       hasCursorPos: this.hasCursorPos,
       altCursorMode: this.altCursorMode,
-      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake, this.touchBrake ? 1 : 0) : 0), 0, 1),
+      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake, this.touchThrottleBrake ? 1 : 0) : 0), 0, 1),
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,
       cycleCameraPressed: this.cycleCameraQueued,
