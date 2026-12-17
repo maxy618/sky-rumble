@@ -24,7 +24,7 @@ describe('24h Day/Night Cycle & Dynamic Weather', () => {
     const clearNight = evaluateAtmosphereAtHour(23.0);
 
     expect(clearNoon.fogDensity).toBeLessThanOrEqual(0.00008);
-    expect(clearNight.fogDensity).toBeLessThanOrEqual(0.00023);
+    expect(clearNight.fogDensity).toBeLessThanOrEqual(0.00013);
     expect(clearNight.nightFactor).toBeGreaterThan(0.9);
     expect(clearNight.sunIntensity).toBeGreaterThanOrEqual(0.5);
     expect(clearNight.hemiIntensity).toBeGreaterThanOrEqual(0.22);
