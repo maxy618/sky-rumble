@@ -734,6 +734,9 @@ let playerSpawnGraceSec = 0;
       horizon: sky.currentTheme.horizonColor ? '#' + sky.currentTheme.horizonColor.getHexString() : null,
       cloudImmersion: sky.cloudImmersion,
       exposure: sceneMgr.renderer.toneMappingExposure,
+      fogDensity: sceneMgr.scene.fog instanceof THREE.FogExp2 ? sceneMgr.scene.fog.density : 0,
+      fogColor: sceneMgr.scene.fog instanceof THREE.FogExp2 ? '#' + sceneMgr.scene.fog.color.getHexString() : null,
+      cameraFar: sceneMgr.camera.far,
       themeType: typeof sky.currentTheme,
       themeKeys: Object.keys(sky.currentTheme),
     }),
@@ -901,6 +904,11 @@ let playerSpawnGraceSec = 0;
       root.traverse((object) => {
         if (object instanceof THREE.Mesh) meshes++;
       });
+      const propeller = root.getObjectByName('propeller');
+      const propellerBlades = (propeller?.children ?? []).filter((child) =>
+        /^prop_blade_(?:-1|\d+)$/.test(child.name),
+      );
+      const visiblePropellerBlades = propellerBlades.filter((blade) => blade.visible);
       return {
         isGround: groundPreview.visible,
         visible: root.visible,
@@ -910,6 +918,9 @@ let playerSpawnGraceSec = 0;
         max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
         yaw: root.rotation.y,
         meshes,
+        propellerBladeCount: visiblePropellerBlades.length,
+        propellerBladeNames: visiblePropellerBlades.map((blade) => blade.name),
+        propellerBladeAngles: visiblePropellerBlades.map((blade) => Number(blade.rotation.z.toFixed(4))),
       };
     },
     getState: () => ({
