@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: visual-qa-${{ github.ref }}
+  group: visual-qa-priority-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
