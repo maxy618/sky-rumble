@@ -102,6 +102,39 @@ function getPropBlurMaterial(): THREE.MeshBasicMaterial {
   return propBlurMatBase;
 }
 
+/**
+ * Arrange visible propeller blades at equal angular intervals.
+ * Templates provide the first blade and a mirrored blade for two-blade props;
+ * three- and four-blade variants are cloned from the first blade.
+ */
+export function configurePropellerBlades(propeller: THREE.Object3D | null, bladeCount: number): void {
+  if (!propeller || !Number.isInteger(bladeCount) || bladeCount < 2 || bladeCount > 4) return;
+  const firstBlade = propeller.getObjectByName('prop_blade_1');
+  const mirroredBlade = propeller.getObjectByName('prop_blade_-1');
+  if (!firstBlade) return;
+
+  const baseAngle = firstBlade.rotation.z;
+  const step = (Math.PI * 2) / bladeCount;
+  if (mirroredBlade) mirroredBlade.visible = false;
+
+  for (let index = 2; index <= bladeCount; index++) {
+    const name = `prop_blade_${index}`;
+    let blade = propeller.getObjectByName(name);
+    if (!blade) {
+      blade = firstBlade.clone(true);
+      blade.name = name;
+      propeller.add(blade);
+    }
+    blade.visible = true;
+    blade.rotation.z = baseAngle + step * (index - 1);
+  }
+
+  if (bladeCount === 2 && mirroredBlade) {
+    mirroredBlade.visible = true;
+    mirroredBlade.rotation.z = baseAngle + Math.PI;
+  }
+}
+
 const PRESERVED_NODES = new Set([
   'fuselage',
   'propeller',
@@ -818,36 +851,8 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       if (found) this.nodes[n] = found;
     }
     this.propMesh = this.nodes.propeller ?? null;
-    // Templates ship two blades (one + mirrored). The I-153 really flew a
-    // two-blade prop; the fighters use three, so clone the missing blades and
-    // space the whole set evenly. Runs once per entity on its own clone.
-    if (this.propMesh) {
-      const bladeCount = this.spec.propBlades ?? 3;
-      const blade1 = this.propMesh.getObjectByName('prop_blade_1');
-      const bladeM1 = this.propMesh.getObjectByName('prop_blade_-1');
-      if (blade1) {
-        const baseAngle = blade1.rotation.z;
-        const step = (Math.PI * 2) / bladeCount;
-        if (bladeM1) bladeM1.visible = false;
-        for (let i = 2; i < bladeCount; i++) {
-          const name = `prop_blade_${i}`;
-          let blade = this.propMesh.getObjectByName(name);
-          if (!blade) {
-            blade = blade1.clone(true);
-            blade.name = name;
-            this.propMesh.add(blade);
-          }
-          blade.visible = true;
-          blade.rotation.z = baseAngle + step * i;
-        }
-        // A two-blade prop has no clone to make: reveal the mirrored blade and
-        // put it exactly opposite blade 1.
-        if (bladeCount === 2 && bladeM1) {
-          bladeM1.visible = true;
-          bladeM1.rotation.z = baseAngle + Math.PI;
-        }
-      }
-    }
+    // Every aircraft uses the real blade count from its spec.
+    configurePropellerBlades(this.propMesh, this.spec.propBlades ?? 3);
     const pb = this.nodes.prop_blur;
     if (pb) {
       pb.traverse((c) => {
