@@ -1,0 +1,65 @@
+name: Visual QA screenshots
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install browser automation
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Start preview server
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/sky-rumble-preview.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4173/ > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/sky-rumble-preview.log
+          exit 1
+      - name: Capture world, roads, bridges and lighting
+        run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
+        env:
+          QA_URL: http://127.0.0.1:4173/
+      - name: Capture aircraft from all directions and animation poses
+        run: node tools/qa/aircraft-visual.mjs screenshots/visual-audit/aircraft
+        env:
+          QA_URL: http://127.0.0.1:4173/
+      - name: Capture ground vehicle models
+        run: node tools/qa/ground.mjs screenshots/visual-audit/ground
+        env:
+          QA_URL: http://127.0.0.1:4173/
+      - name: Capture mobile HUD and touch layout
+        run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
+        env:
+          QA_URL: http://127.0.0.1:4173/
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-visual-audit
+          path: |
+            screenshots/visual-audit
+            /tmp/sky-rumble-preview.log
+          if-no-files-found: warn
+          retention-days: 14
