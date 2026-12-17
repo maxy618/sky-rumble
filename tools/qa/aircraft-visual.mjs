@@ -108,6 +108,8 @@ for (const id of aircraft) {
   // Capture every second delta (45° spacing) to limit expensive software-WebGL
   // screenshots while retaining front, side, rear and oblique views.
   let sweepDelta = 0;
+  let previousYaw = yawStart;
+  let accumulatedYaw = 0;
   for (let angle = 0; angle < 8; angle++) {
     const deltasThisShot = angle === 7 ? 1 : 2;
     for (let d = 0; d < deltasThisShot; d++) {
@@ -118,17 +120,21 @@ for (const id of aircraft) {
       }, clientX);
     }
     await page.waitForTimeout(180);
+    const currentYaw = await page.evaluate(() => window.__SKY_RUMBLE__.getCameraDebug().freeWorldYaw);
+    const step = Math.atan2(Math.sin(currentYaw - previousYaw), Math.cos(currentYaw - previousYaw));
+    accumulatedYaw += step;
+    previousYaw = currentYaw;
     await shot(page, id + '-chase-360-' + String(angle + 1).padStart(2, '0'), {
       view: 'chase-free-look',
       angleDeg: Math.round(sweepDelta * 360 / 15),
+      measuredYawDeg: Math.round(accumulatedYaw * 180 / Math.PI),
     });
   }
   await page.keyboard.up('KeyC');
   const yawEnd = await page.evaluate(() => window.__SKY_RUMBLE__.getCameraDebug().freeWorldYaw);
-  const yawSweep = yawEnd - yawStart;
-  console.log('360-sweep', id, JSON.stringify({ yawStart, yawEnd, yawSweep }));
-  if (Math.abs(yawSweep) < 5.7 || Math.abs(yawSweep) > 7.0) {
-    throw new Error('Free-look did not complete a 360-degree visual sweep for ' + id + ': ' + yawSweep);
+  console.log('360-sweep', id, JSON.stringify({ yawStart, yawEnd, accumulatedYaw }));
+  if (Math.abs(accumulatedYaw) < 5.7 || Math.abs(accumulatedYaw) > 7.0) {
+    throw new Error('Free-look did not complete a 360-degree visual sweep for ' + id + ': ' + accumulatedYaw);
   }
 
   // Control animation poses: gear transition and both flap stages.

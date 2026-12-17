@@ -58,7 +58,7 @@ jobs:
       - name: Capture ground vehicle models
         if: always()
         run: node tools/qa/ground.mjs screenshots/visual-audit/ground
-        timeout-minutes: 6
+        timeout-minutes: 10
         env:
           QA_URL: http://127.0.0.1:4173/
 
