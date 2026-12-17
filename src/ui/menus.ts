@@ -1,5 +1,12 @@
 import { AircraftSpec, AIRCRAFT_SPECS } from '../data/aircraft';
 import { BOMBS, getBombSpec } from '../data/bombs';
+import {
+  GROUND_VEHICLE_CATEGORIES,
+  GROUND_VEHICLE_ROSTER,
+  GROUND_VEHICLE_SPECS,
+  GroundVehicleSpec,
+  RESERVED_GROUND_CATEGORIES,
+} from '../data/vehicleTypes';
 import { WEAPONS } from '../data/weapons';
 import {
   DEFAULT_KEYBINDS,
@@ -14,7 +21,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.6.0';
+export const APP_VERSION = 'v0.7.0';
 
 /** Hangar order: the starter I-16 first, then the two Rank I additions. */
 export const SELECTABLE_AIRCRAFT: readonly AircraftSpec[] = [
@@ -22,6 +29,22 @@ export const SELECTABLE_AIRCRAFT: readonly AircraftSpec[] = [
   AIRCRAFT_SPECS.i153,
   AIRCRAFT_SPECS.lagg3_11,
 ];
+
+/** Rank I USSR ground roster showcased in the hangar (one per Rank I class). */
+export const SELECTABLE_GROUND: readonly GroundVehicleSpec[] = GROUND_VEHICLE_ROSTER.map(
+  (id) => GROUND_VEHICLE_SPECS[id],
+);
+
+export type HangarTab = 'aircraft' | 'ground';
+
+function groundStatBars(spec: GroundVehicleSpec): { armor: number; firepower: number; speed: number } {
+  const norm = (v: number, lo: number, hi: number) => Math.max(0.06, Math.min(1, (v - lo) / (hi - lo)));
+  return {
+    armor: norm(spec.armorFrontMm, 0, 34),
+    firepower: Math.max(0.06, Math.min(1, spec.firepowerIndex)),
+    speed: norm(spec.maxSpeedKmh, 24, 64),
+  };
+}
 
 /**
  * Card bars are derived from the actual flight and gun data, so the hangar
@@ -88,6 +111,8 @@ export interface MenuCallbacks {
   onRespawn: () => void;
   onPlayAgain: () => void;
   onSelectAircraft: (spec: AircraftSpec) => void;
+  /** Ground roster selection; `null` restores the aircraft apron preview. */
+  onSelectGroundVehicle?: (spec: GroundVehicleSpec | null) => void;
   onSettingsChanged: (settings: GameSettings) => void;
   onHourScrub: (hour: number) => void;
   onInstallPwa: () => Promise<'prompted' | 'unavailable'>;
@@ -115,7 +140,12 @@ export class MenusView {
   private readonly updateStatusText: HTMLElement;
   private readonly hangarCardsEl: HTMLElement;
   private readonly hangarCards = new Map<string, HTMLButtonElement>();
+  private readonly hangarLabelEl: HTMLElement;
+  private readonly hangarTabsEl: HTMLElement;
+  private readonly reservedSlotsEl: HTMLElement;
   private selectedAircraftId = SELECTABLE_AIRCRAFT[0].id;
+  private selectedGroundId: string | null = null;
+  private activeTab: HangarTab = 'aircraft';
 
   private settings: GameSettings;
   private callbacks: MenuCallbacks;
@@ -143,8 +173,15 @@ export class MenusView {
         </div>
 
         <div class="hangar" id="hangar">
-          <div class="hangar-label">SELECT AIRCRAFT · USSR · RANK I</div>
+          <div class="hangar-head">
+            <div class="hangar-label" id="hangar-label">SELECT AIRCRAFT · USSR · RANK I</div>
+            <div class="hangar-tabs" id="hangar-tabs" role="tablist">
+              <button type="button" class="hangar-tab is-active" data-tab="aircraft" role="tab" aria-selected="true">AIRCRAFT</button>
+              <button type="button" class="hangar-tab" data-tab="ground" role="tab" aria-selected="false">GROUND</button>
+            </div>
+          </div>
           <div class="hangar-cards" id="hangar-cards"></div>
+          <div class="reserved-slots hidden" id="reserved-slots"></div>
         </div>
 
         <div class="title-bottom-stack">
@@ -334,6 +371,15 @@ export class MenusView {
     this.checkUpdateBtn = this.root.querySelector('#btn-check-update')!;
     this.updateStatusText = this.root.querySelector('#update-status-text')!;
     this.hangarCardsEl = this.root.querySelector('#hangar-cards')!;
+    this.hangarLabelEl = this.root.querySelector('#hangar-label')!;
+    this.hangarTabsEl = this.root.querySelector('#hangar-tabs')!;
+    this.reservedSlotsEl = this.root.querySelector('#reserved-slots')!;
+    this.hangarTabsEl.querySelectorAll<HTMLButtonElement>('.hangar-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tab = btn.dataset.tab === 'ground' ? 'ground' : 'aircraft';
+        this.setHangarTab(tab);
+      });
+    });
 
     this.buildHangar();
     this.bindEvents();
@@ -346,10 +392,12 @@ export class MenusView {
     this.installCard.classList.toggle('hidden', !showCard);
   }
 
-  /** Builds the three Rank I hangar cards from their real flight data. */
-  private buildHangar(): void {
+  /** Aircraft tab: three Rank I cards built from their real flight data. */
+  private buildAircraftCards(): void {
     this.hangarCardsEl.innerHTML = '';
     this.hangarCards.clear();
+    this.hangarCardsEl.className = 'hangar-cards';
+    this.reservedSlotsEl.classList.add('hidden');
     for (const spec of SELECTABLE_AIRCRAFT) {
       const bars = aircraftStatBars(spec);
       const btn = document.createElement('button');
@@ -379,6 +427,85 @@ export class MenusView {
     this.syncAircraftSelection();
   }
 
+  /** Ground tab: one Rank I vehicle per class + reserved future-class slots. */
+  private buildGroundCards(): void {
+    this.hangarCardsEl.innerHTML = '';
+    this.hangarCards.clear();
+    this.hangarCardsEl.className = 'hangar-cards is-ground';
+    for (const spec of SELECTABLE_GROUND) {
+      const bars = groundStatBars(spec);
+      const cat = GROUND_VEHICLE_CATEGORIES[spec.category];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hangar-card hangar-card-ground';
+      btn.dataset.ground = spec.id;
+      btn.innerHTML = `
+        <div class="hangar-card-head">
+          <span class="hangar-name">${spec.nameRu}</span>
+          <span class="hangar-br">${spec.battleRating}</span>
+        </div>
+        <div class="hangar-class">${cat.label.toUpperCase()} · ${spec.year}</div>
+        <div class="hangar-tag">${spec.tagline}</div>
+        <div class="hangar-stats">
+          ${statBarHtml('Armor', bars.armor)}
+          ${statBarHtml('Firepower', bars.firepower)}
+          ${statBarHtml('Speed', bars.speed)}
+        </div>
+        <div class="hangar-meta">
+          <span>${spec.armamentLabel}</span>
+          <span>${spec.crew} crew · ${spec.massKg / 1000} t · ${spec.engineName}</span>
+        </div>`;
+      btn.addEventListener('click', () => this.selectGroundVehicle(spec.id));
+      this.hangarCardsEl.appendChild(btn);
+      this.hangarCards.set(spec.id, btn);
+    }
+    // Reserved class hooks: visible in the roster, never selectable
+    this.reservedSlotsEl.innerHTML = '';
+    this.reservedSlotsEl.classList.remove('hidden');
+    for (const catId of RESERVED_GROUND_CATEGORIES) {
+      const cat = GROUND_VEHICLE_CATEGORIES[catId];
+      const slot = document.createElement('div');
+      slot.className = 'reserved-slot';
+      slot.dataset.reserved = catId;
+      slot.innerHTML = `
+        <span class="reserved-name">${cat.label}</span>
+        <span class="reserved-badge">RESERVED</span>
+        <span class="reserved-note">${cat.note ?? ''}</span>`;
+      this.reservedSlotsEl.appendChild(slot);
+    }
+    this.syncGroundSelection();
+  }
+
+  private buildHangar(): void {
+    if (this.activeTab === 'ground') {
+      this.hangarLabelEl.textContent = 'GROUND ROSTER · USSR · RANK I';
+      this.buildGroundCards();
+    } else {
+      this.hangarLabelEl.textContent = 'SELECT AIRCRAFT · USSR · RANK I';
+      this.buildAircraftCards();
+    }
+    for (const btn of this.hangarTabsEl.querySelectorAll<HTMLButtonElement>('.hangar-tab')) {
+      const active = btn.dataset.tab === this.activeTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    }
+    this.syncSubtitle();
+  }
+
+  public setHangarTab(tab: HangarTab): void {
+    if (tab === this.activeTab) return;
+    this.activeTab = tab;
+    if (tab === 'aircraft') {
+      this.selectedGroundId = null;
+      this.callbacks.onSelectGroundVehicle?.(null);
+    }
+    this.buildHangar();
+  }
+
+  public get hangarTab(): HangarTab {
+    return this.activeTab;
+  }
+
   private selectAircraft(id: string): void {
     if (id === this.selectedAircraftId) return;
     this.selectedAircraftId = id;
@@ -399,15 +526,59 @@ export class MenusView {
       : SELECTABLE_AIRCRAFT[0];
   }
 
+  /** Selects a ground vehicle in the hangar (switches to the ground tab). */
+  public selectGroundVehicle(id: string): void {
+    const spec = SELECTABLE_GROUND.find((s) => s.id === id);
+    if (!spec) return;
+    if (this.activeTab !== 'ground') {
+      this.activeTab = 'ground';
+      this.buildHangar();
+      this.selectedGroundId = id;
+      this.syncGroundSelection();
+      this.callbacks.onSelectGroundVehicle?.(spec);
+      return;
+    }
+    if (id === this.selectedGroundId) return;
+    this.selectedGroundId = id;
+    this.syncGroundSelection();
+    this.callbacks.onSelectGroundVehicle?.(spec);
+  }
+
+  public get selectedGroundVehicle(): GroundVehicleSpec | null {
+    if (!this.selectedGroundId) return null;
+    return SELECTABLE_GROUND.find((s) => s.id === this.selectedGroundId) ?? null;
+  }
+
+  private syncGroundSelection(): void {
+    for (const [id, card] of this.hangarCards) {
+      const active = id === this.selectedGroundId;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    this.syncSubtitle();
+  }
+
+  private syncSubtitle(): void {
+    const subtitle = this.root.querySelector('#plane-subtitle');
+    if (!subtitle) return;
+    if (this.activeTab === 'ground') {
+      const g = this.selectedGroundVehicle;
+      subtitle.textContent = g
+        ? `${g.nameRu} · ${g.armamentLabel}`
+        : 'GROUND ROSTER · USSR RANK I · HANGAR SHOWCASE';
+      return;
+    }
+    const spec = this.selectedAircraft;
+    subtitle.textContent = `${spec.nameRu} · ${gunLoadLabel(spec)}`;
+  }
+
   private syncAircraftSelection(): void {
     for (const [id, card] of this.hangarCards) {
       const active = id === this.selectedAircraftId;
       card.classList.toggle('is-selected', active);
       card.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
-    const spec = this.selectedAircraft;
-    const subtitle = this.root.querySelector('#plane-subtitle');
-    if (subtitle) subtitle.textContent = `${spec.nameRu} · ${gunLoadLabel(spec)}`;
+    this.syncSubtitle();
   }
 
   private async handleInstallClick(): Promise<void> {

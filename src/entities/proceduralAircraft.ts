@@ -15,7 +15,7 @@ import { LiverySpec } from '../data/liveries';
  * any special-casing.
  */
 
-type MatName =
+export type MatName =
   | 'Mat_BodyTop'
   | 'Mat_BodyBottom'
   | 'Mat_Accent'
@@ -53,7 +53,7 @@ function makeLiveryMaterial(name: MatName): THREE.MeshStandardMaterial {
   return m;
 }
 
-function deform(geo: THREE.BufferGeometry, fn: (p: THREE.Vector3) => void): THREE.BufferGeometry {
+export function deform(geo: THREE.BufferGeometry, fn: (p: THREE.Vector3) => void): THREE.BufferGeometry {
   const pos = geo.attributes.position;
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
@@ -66,11 +66,11 @@ function deform(geo: THREE.BufferGeometry, fn: (p: THREE.Vector3) => void): THRE
   return geo;
 }
 
-function rounded(w: number, h: number, d: number, r = 0.08): THREE.BufferGeometry {
+export function rounded(w: number, h: number, d: number, r = 0.08): THREE.BufferGeometry {
   return new RoundedBoxGeometry(w, h, d, 2, Math.min(r, Math.min(w, h, d) * 0.45));
 }
 
-class ModelBuilder {
+export class ModelBuilder {
   public readonly root = new THREE.Group();
   private readonly mats = new Map<MatName, THREE.MeshStandardMaterial>();
 

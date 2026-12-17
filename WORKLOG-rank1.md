@@ -17,8 +17,8 @@ Branch: `main` (origin https://github.com/maxy618/sky-rumble.git). Previous rele
 | 8 | Fix architectural issues, break nothing | done | blueprint cache keyed `${spec.id}:${livery.id}`; AI fleet uses per-slot `AircraftSpec` (`AirFleetType[]`); inside-out wing/fin winding fixed; LaGG-3 NaN vertices fixed; prop blade count per aircraft |
 | 9 | Build + Playwright visual verification | done | `npx vitest run`: 14 files / 73 tests passed (exit 0); `npm run build` green (`✓ built in 5.32s`); `tools/qa/rank1.mjs` (`qa-rank1.log`): shots 01–09 written, 0 console errors; bomb pass: 1 FAB-100 dropped (2→1 left), Iron Citadel frac 1→0.9234, blue score +38, base not destroyed, player intact |
 | 10 | Optional Muse Ember live playtest | todo | deferred to the next milestone |
-| 11 | Version bump + git tag + GitHub Release per milestone | in progress | package.json + lock + `APP_VERSION = 'v0.6.0'` set; tag/release being created now |
-| 12 | Deploy: push `main` → Pages workflow green, live URL verified | todo | — |
+| 11 | Version bump + git tag + GitHub Release per milestone | done | commit `6ef578d`, tag `v0.6.0` pushed, release https://github.com/maxy618/sky-rumble/releases/tag/v0.6.0 |
+| 12 | Deploy: push `main` → Pages workflow green, live URL verified | done | run 49985429882 build+deploy success (57 s); https://maxy618.github.io/sky-rumble/ 200, live bundle `index-CD3Axw1k.js` contains `v0.6.0`, no `v0.5.`, `sw.js` precaches it |
 
 ## Mobile / damage-feedback follow-up (ships in v0.6.0)
 | # | Requirement | Status | Evidence |
@@ -50,7 +50,12 @@ Branch: `main` (origin https://github.com/maxy618/sky-rumble.git). Previous rele
 - Fixed: prop blade count is now a spec field (I-153 2 blades, fighters 3).
 - Added: `bombsAndGroundBattle.test.ts`, `proceduralAircraft.test.ts`.
 
-## Next milestone (v0.7.0) — ground vehicles, Rank I USSR
-- One most interesting vehicle per class: heavy tank, light tank, medium tank, SPAA.
-- Reserve architecture slots for tank destroyers / ATGM carriers and other categories;
-  research which categories actually exist at Rank I and add only those.
+## Milestone v0.7.0 — Rank I USSR ground vehicles
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| G1 | One iconic Rank I USSR vehicle per class: heavy, medium, light, SPAA | done | T-35 (heavy, 5 turrets), T-28 (medium, 3 turrets), BT-7 (light, Christie), GAZ-AAA (4M) (SPAA, quad Maxim) in `src/data/vehicleTypes.ts` (`GROUND_VEHICLE_SPECS`, `GROUND_VEHICLE_ROSTER`) |
+| G2 | Architecture hooks for tank destroyers / ATGM carriers / IFVs | done | `GROUND_VEHICLE_CATEGORIES.td` (reserved, rank1Available), `atgm` + `ifv` (reserved, not Rank I); `RESERVED_GROUND_CATEGORIES`; rendered as RESERVED slots in the GROUND tab |
+| G3 | Procedural toy-low-poly models + multi-turret entity binding | done | `src/entities/proceduralGroundVehicles.ts`; `GroundVehicleEntity` binds `turret*`/`barrel*`; `proceduralGroundVehicles.test.ts` 9 tests: dims within 16–20 % of spec, ground contact y≈0, finite verts, T-35 5 turrets / 8 road wheels + 4 return rollers per side, T-28 3 turrets / 12 road wheels per side, BT-7 4 wheels no rollers, GAZ 6 wheels + 4 Maxim barrels, physics + all-node sync |
+| G4 | Hangar GROUND tab + apron preview + mobile layout | done | `menus.ts` AIRCRAFT/GROUND tabs, 4 cards + 3 reserved slots; `main.ts` apron preview, aircraft hidden/restored, title orbit ground profile (`updateTitleOrbit` ground blend); `tools/qa/ground.mjs` (`qa-ground.log`): desktop 1600×900 shots 00–05 + mobile 844×390 shots 06–07, 0 console errors, back-to-aircraft restores `aircraftVisible:true`; mobile overflow: flyBottom 376 < 390, scrollH 390 |
+| G5 | Build + tests | done | `npx tsc --noEmit` exit 0; `npx vitest run` 15 files / 82 tests passed; `npm run build` green |
+| G6 | Version 0.7.0, tag, GitHub Release, Pages deploy verified | in progress | package.json + lock + `APP_VERSION = 'v0.7.0'` set; committing and releasing now |

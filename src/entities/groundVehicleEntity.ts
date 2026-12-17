@@ -4,6 +4,10 @@ import { DamageEvent } from '../physics/damage';
 import { DebrisSystem } from '../physics/debris';
 import { Quat, Vec3, clamp, lerp, qNorm } from '../physics/math';
 import { BaseVehicleEntity } from './baseVehicleEntity';
+import { getProceduralGroundTemplate } from './proceduralGroundVehicles';
+
+const TURRET_NODE_RE = /^turret(?:_\d+)?$/;
+const BARREL_NODE_RE = /^barrel(?:_\d+)?$/;
 
 export interface DrivableSurfaceSample {
   height: number;
@@ -199,8 +203,8 @@ export class GroundVehicleEntity extends BaseVehicleEntity<GroundVehicleSpec> {
   public state: GroundVehicleState;
   private readonly initialPos: Vec3;
   private readonly initialHeading: number;
-  private readonly turretNode: THREE.Object3D | null;
-  private readonly barrelNode: THREE.Object3D | null;
+  private readonly turretNodes: THREE.Object3D[] = [];
+  private readonly barrelNodes: THREE.Object3D[] = [];
 
   constructor(
     id: string,
@@ -215,13 +219,34 @@ export class GroundVehicleEntity extends BaseVehicleEntity<GroundVehicleSpec> {
     this.initialHeading = headingRad;
     this.state = createGroundVehicleState(id, spec, pos, headingRad);
 
-    if (visualTemplate) {
-      const clone = visualTemplate.clone(true);
+    // Explicit GLB template wins; otherwise use the procedural toy model
+    // (BT-7, T-28, T-35, GAZ-AAA 4M) when the spec declares one.
+    const template = visualTemplate ?? getProceduralGroundTemplate(spec) ?? undefined;
+    if (template) {
+      const clone = template.clone(true);
       this.root.add(clone);
     }
-    this.turretNode = this.root.getObjectByName('turret') ?? null;
-    this.barrelNode = this.root.getObjectByName('barrel') ?? null;
+    // Multi-turret vehicles expose turret / turret_2..N + barrel / barrel_2..N
+    this.root.traverse((o) => {
+      if (TURRET_NODE_RE.test(o.name)) this.turretNodes.push(o);
+      else if (BARREL_NODE_RE.test(o.name)) this.barrelNodes.push(o);
+    });
     this.syncVisuals(1);
+  }
+
+  /** Number of traversing turret nodes bound to the model (1..5). */
+  public get turretNodeCount(): number {
+    return this.turretNodes.length;
+  }
+
+  /** Named turret nodes, main turret first. */
+  public getTurretNodes(): readonly THREE.Object3D[] {
+    return this.turretNodes;
+  }
+
+  /** Named gun cradle nodes, main gun first. */
+  public getBarrelNodes(): readonly THREE.Object3D[] {
+    return this.barrelNodes;
   }
 
   public getWorldPosition(): Vec3 {
@@ -256,8 +281,8 @@ export class GroundVehicleEntity extends BaseVehicleEntity<GroundVehicleSpec> {
       lerp(this.state.prevPos.z, this.state.pos.z, a),
     );
     this.root.quaternion.set(this.state.quat.x, this.state.quat.y, this.state.quat.z, this.state.quat.w);
-    if (this.turretNode) this.turretNode.rotation.y = this.state.turretYawRelRad;
-    if (this.barrelNode) this.barrelNode.rotation.x = this.state.gunElevationRad;
+    for (const t of this.turretNodes) t.rotation.y = this.state.turretYawRelRad;
+    for (const g of this.barrelNodes) g.rotation.x = this.state.gunElevationRad;
   }
 
   public updateLodAndCulling(distM: number, _showHighlight: boolean): void {

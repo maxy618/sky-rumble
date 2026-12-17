@@ -8,6 +8,8 @@ import { LIVERIES } from './data/liveries';
 import { DEFAULT_MISSION_ID, getMissionSpec } from './data/missions';
 import { AircraftEntity, loadAircraftTemplate } from './entities/aircraftEntity';
 import { AiFleetManager, SCORE_AIRCRAFT_KILL } from './entities/aiPilot';
+import { getProceduralGroundTemplate } from './entities/proceduralGroundVehicles';
+import { GroundVehicleSpec } from './data/vehicleTypes';
 import { PilotEjectionSystem } from './entities/pilotEjection';
 import { InputManager } from './input/inputManager';
 import {
@@ -42,7 +44,7 @@ import { StylizedWater } from './render/water';
 import { VolumetricLightingSystem } from './render/volumetricLighting';
 import { WeatherSystem, computeTurbulenceVector } from './render/weather';
 import { HudView } from './ui/hud';
-import { MenusView } from './ui/menus';
+import { MenusView, SELECTABLE_GROUND } from './ui/menus';
 import { MobileControls } from './ui/mobileControls';
 import { buildAirfield } from './world/airfield';
 import { ColliderWorld } from './world/colliderWorld';
@@ -329,9 +331,42 @@ let playerSpawnGraceSec = 0;
   let bombSolution: BombSolution | null = null;
   let groundScoreAt = -10;
 
+  // --- Hangar ground-vehicle showcase (title screen only) -------------------
+  // A single preview model is parked where the player's aircraft sits on the
+  // apron; the aircraft is hidden while a ground card is selected.
+  const groundPreview = new THREE.Group();
+  groundPreview.name = 'ground_preview';
+  groundPreview.visible = false;
+  sceneMgr.scene.add(groundPreview);
+  const apronGroundY = playerAf.elevation + 0.175;
+  let groundPreviewId: string | null = null;
+  const clearGroundPreview = () => {
+    while (groundPreview.children.length > 0) groundPreview.remove(groundPreview.children[0]);
+    groundPreview.visible = false;
+    groundPreviewId = null;
+    player.root.visible = true;
+  };
+  const showGroundPreview = (groundSpec: GroundVehicleSpec | null) => {
+    if (mode !== 'title') return;
+    if (!groundSpec) {
+      clearGroundPreview();
+      return;
+    }
+    const tpl = getProceduralGroundTemplate(groundSpec);
+    if (!tpl) return;
+    while (groundPreview.children.length > 0) groundPreview.remove(groundPreview.children[0]);
+    groundPreview.add(tpl.clone(true));
+    groundPreview.position.set(player.flight.pos.x, apronGroundY, player.flight.pos.z);
+    groundPreview.rotation.set(0, playerAf.spawnYaw, 0);
+    groundPreview.visible = true;
+    groundPreviewId = groundSpec.id;
+    player.root.visible = false;
+  };
+
   /** Swaps the player's mount from the hangar (title screen only). */
   const selectAircraft = (next: AircraftSpec) => {
     if (next.id === spec.id || mode !== 'title') return;
+    clearGroundPreview();
     sceneMgr.scene.remove(player.root);
     spec = next;
     player = createPlayerEntity(spec);
@@ -464,6 +499,7 @@ let playerSpawnGraceSec = 0;
   const mobileControls = new MobileControls(mobileRoot, input, () => sound.unlock());
 
   const startActiveFlight = (isFreshLaunch: boolean) => {
+    clearGroundPreview();
     sound.unlock();
     mode = 'flight';
     input.setFlightActive(true);
@@ -511,6 +547,7 @@ let playerSpawnGraceSec = 0;
       startActiveFlight(true);
     },
     onSelectAircraft: (next) => selectAircraft(next),
+    onSelectGroundVehicle: (groundSpec) => showGroundPreview(groundSpec),
     onSettingsChanged: applySettings,
     onHourScrub: (hour: number) => {
       settings.customHour = hour;
@@ -705,6 +742,37 @@ let playerSpawnGraceSec = 0;
       return spec.id === id;
     },
     getSelectedAircraft: () => ({ id: spec.id, name: spec.nameRu }),
+    selectGroundVehicle: (id: string) => {
+      if (!SELECTABLE_GROUND.some((g) => g.id === id)) return false;
+      menus.selectGroundVehicle(id);
+      return groundPreviewId === id;
+    },
+    getSelectedGroundVehicle: () => groundPreviewId,
+    setHangarTab: (tab: 'aircraft' | 'ground') => menus.setHangarTab(tab),
+    getHangarState: () => ({
+      tab: menus.hangarTab,
+      aircraft: menus.selectedAircraft.id,
+      ground: menus.selectedGroundVehicle?.id ?? null,
+    }),
+    getGroundPreview: () => {
+      const model = groundPreview.children[0] ?? null;
+      let turrets = 0;
+      let wheels = 0;
+      let meshes = 0;
+      model?.traverse((o) => {
+        if (/^turret(?:_\d+)?$/.test(o.name)) turrets++;
+        if (/^road_wheel_/.test(o.name)) wheels++;
+        if (o instanceof THREE.Mesh) meshes++;
+      });
+      return {
+        visible: groundPreview.visible,
+        id: groundPreviewId,
+        aircraftVisible: player.root.visible,
+        turrets,
+        wheels,
+        meshes,
+      };
+    },
     setWeapon: (w: 'guns' | 'bombs') => {
       weapon = w;
     },
@@ -927,7 +995,7 @@ let playerSpawnGraceSec = 0;
         onShotAudio: () => {},
         onAircraftDown: () => {},
       });
-      cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt);
+      cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt, groundPreview.visible);
       for (const s of aiFleet.flying) {
         if (s.respawnTimer > 0) continue;
         const d = v3Len(v3Sub(s.entity.flight.pos, sceneMgr.camera.position));

@@ -3,9 +3,9 @@
 Last updated: 2026-12-17 08:34
 
 ## Assumptions
-- Assumed: every uncommitted file in the repo is ours; v0.6.0 ships in its own commit/tag, then v0.7.0 in a
-  second commit/tag (user wants frequent releases). Mixed files (menus/main/styles) are backed up before
-  temporarily stripping v0.7.0 additions for the v0.6.0 build.
+- Assumed: every uncommitted file in the repo is ours; v0.6.0 shipped in its own commit/tag (`6ef578d`),
+  v0.7.0 follows in a second commit/tag. v0.7.0 files were backed up and stripped for the v0.6.0 build,
+  then restored (version now 0.7.0 in package.json, lock, `APP_VERSION`).
 - Assumed: parked aircraft keep their engine idling (prop spins) — HUD shows ENG 74°C, so not a bug.
 - Assumed: ground-vehicle milestone = v0.7.0, one vehicle per Rank I class that really existed
   (heavy T-35, light BT-7, medium T-28, SPAA GAZ-AAA 4M); TD / ATGM-carrier / IFV slots reserved in the data
@@ -25,8 +25,8 @@ Last updated: 2026-12-17 08:34
 | 7 | Infantry labelled ЦЕЛЬ, rest English | done | `groundBattle.ts#getMarkers`; QA 07 screenshot |
 | 8 | Architecture fixed, nothing broken | done | `npm test` 14 files/73 tests, `npm run build` green (v0.6.0 tree) |
 | 9 | Playwright visual QA, zero console errors | done | `qa-rank1.log`: shots 01–09, 0 errors; bomb pass left 1/2, Iron Citadel frac 0.9234, score +38 (`09-bomb-impact.png` inspected; black blob there = close-range balloon-burst smoke puff, transient) |
-| 10 | Version bump, tag, GitHub release v0.6.0 | in progress | package.json + lock 0.6.0, APP_VERSION v0.6.0; v0.6.0 tree rebuilt + 73 tests green |
-| 11 | Push main, Pages deploy green, live URL verified | todo | — |
+| 10 | Version bump, tag, GitHub release v0.6.0 | done | commit `6ef578d`, tag `v0.6.0`, release https://github.com/maxy618/sky-rumble/releases/tag/v0.6.0 |
+| 11 | Push main, Pages deploy green, live URL verified | done | run 49985429882 success; live 200, bundle `index-CD3Axw1k.js` contains `v0.6.0`, no `v0.5.`, `sw.js` precaches it |
 
 ## Mobile / damage feedback follow-up ledger (ships in v0.6.0)
 | # | Requirement | Status | Evidence |
@@ -46,11 +46,13 @@ Last updated: 2026-12-17 08:34
 | G1 | Research real Rank I USSR vehicles per class | done | T-35 (heavy), T-28 (medium), BT-7 (light), GAZ-AAA (4M) SPAA; data in `vehicleTypes.ts` |
 | G2 | Extensible vehicle-class registry (reserved TD / ATGM / IFV slots) | done | `GROUND_VEHICLE_CATEGORIES` + `RESERVED_GROUND_CATEGORIES`; tests in `proceduralGroundVehicles.test.ts` (9) |
 | G3 | Pick + model 1 heavy, 1 light, 1 medium, 1 SPAA | done | `src/entities/proceduralGroundVehicles.ts`; geometry tests: finite verts, dims vs spec, T-35 5 turrets/8 wheels, T-28 3 turrets/12 wheels, BT-7 4 wheels, GAZ 6 wheels + 4 Maxim barrels |
-| G4 | Hangar selection for ground vehicles + tests | in progress | implemented + `tsc` clean + 15 files/82 tests pass pre-strip; v0.7.0 files backed up in `C:\Users\maxim\AppData\Local\Temp\opencode\v07-backup` and temporarily reverted from working tree so v0.6.0 builds clean; restore after v0.6.0 release; visual QA + version bump pending |
-| G5 | Version bump, tag, release v0.7.0, deploy | todo | — |
+| G4 | Hangar selection for ground vehicles + tests | done | `menus.ts` tabs/roster/reserved slots; `main.ts` apron preview + title orbit ground profile (`cameraRig.updateTitleOrbit` 4th arg); `qa-ground.log`: desktop shots 00–05 (BT-7 1 turret/8 wheels, T-28 3/24, T-35 5/16, GAZ 1/6; back-to-aircraft restored), mobile shots 06–07 (flyBottom 376/390, scrollH 390), 0 console errors; shots inspected, vehicles framed right/bottom clear of cards |
+| G5 | Version bump, tag, release v0.7.0, deploy | in progress | 0.7.0 in package.json/lock/APP_VERSION; tsc exit 0, vitest 15 files/82 pass, build green; commit/tag/release/deploy pending |
 
 ## Log
 - 08:20 mobile CSS + damage cleanup edits done; build green; mobile QA 0 issues; shots inspected.
 - 08:26 rank1 QA launched in background against v0.6.0 dist (preview :4173); shots 01–08 OK.
 - 08:31 procedural ground vehicles + entity multi-turret binding + 9 tests written → 9/9 pass.
 - 08:32 hangar tabs/ground roster/apron preview integrated; `tsc --noEmit` clean; full vitest 15 files/82 pass.
+- 08:38 v0.6.0 released: commit `6ef578d`, tag `v0.6.0`, GitHub release created, Pages run 49985429882 success, live bundle verified.
+- 08:40 v0.7.0 files restored from backup, version bumped to 0.7.0 (package.json, lock, APP_VERSION); tsc clean, vitest 15 files/82 pass, build green; ground QA running (shots 00/01 inspected, roster renders cleanly).

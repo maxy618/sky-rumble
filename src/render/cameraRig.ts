@@ -96,6 +96,8 @@ export class CameraRig {
 
   private titleOrbitAngle = 0.65;
 
+  private titleGroundBlend = 0;
+
 
 
 
@@ -412,58 +414,44 @@ export class CameraRig {
 
 
 
-  public updateTitleOrbit(camera: THREE.PerspectiveCamera, flight: FlightState, dt: number): void {
-
-
-
+  public updateTitleOrbit(
+    camera: THREE.PerspectiveCamera,
+    flight: FlightState,
+    dt: number,
+    groundShowcase = false,
+  ): void {
     this.titleOrbitAngle += dt * 0.22;
+    const targetBlend = groundShowcase ? 1 : 0;
+    this.titleGroundBlend += (targetBlend - this.titleGroundBlend) * (1 - Math.exp(-5 * dt));
+    const gb = this.titleGroundBlend * this.titleGroundBlend * (3 - 2 * this.titleGroundBlend);
 
-
-
-    const r = 11.5;
-
-
-
+    const angle = this.titleOrbitAngle;
+    const r = lerp(11.5, 20.5, gb);
+    const bob = Math.sin(angle * 0.6);
+    const orbitX = Math.cos(angle);
+    const orbitZ = Math.sin(angle);
+    const baseY = flight.pos.y - 1.16;
     this.tmpDesiredPos.set(
-
-
-
-      flight.pos.x + Math.cos(this.titleOrbitAngle) * r,
-
-
-
-      flight.pos.y + 2.4 + Math.sin(this.titleOrbitAngle * 0.6) * 0.5,
-
-
-
-      flight.pos.z + Math.sin(this.titleOrbitAngle) * r,
-
-
-
+      flight.pos.x + orbitX * r,
+      lerp(flight.pos.y + 2.4 + bob * 0.5, baseY + 5.8 + bob * 0.45, gb),
+      flight.pos.z + orbitZ * r,
     );
 
-
-
-    this.tmpDesiredLook.set(flight.pos.x, flight.pos.y + 0.5, flight.pos.z - 0.5);
-
-
-
+    // Screen-right axis of the orbit camera (it looks toward the aircraft).
+    // In the ground showcase the vehicle is pushed right and low on screen so
+    // the hangar cards and reserved slots never cover it.
+    const rightX = orbitZ;
+    const rightZ = -orbitX;
+    const shift = 4.0 * gb;
+    this.tmpDesiredLook.set(
+      flight.pos.x - rightX * shift,
+      lerp(flight.pos.y + 0.5, baseY + 6.9, gb),
+      flight.pos.z - rightZ * shift - 0.5 * (1 - gb),
+    );
     camera.up.set(0, 1, 0);
-
-
-
     camera.position.lerp(this.tmpDesiredPos, this.initialized ? 1 - Math.exp(-4 * dt) : 1);
-
-
-
     camera.lookAt(this.tmpDesiredLook);
-
-
-
     camera.fov = lerp(camera.fov, 48, 1 - Math.exp(-4 * dt));
-
-
-
     camera.updateProjectionMatrix();
 
 

@@ -1786,6 +1786,125 @@ body.flight-cursor-hidden .pwa-update {
   font-variant-numeric: tabular-nums;
 }
 
+/* Hangar tabs (AIRCRAFT / GROUND) and the ground roster */
+.hangar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hangar-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(10, 16, 24, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  pointer-events: auto;
+}
+
+.hangar-tab {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 12px;
+  background: transparent;
+  color: rgba(210, 222, 236, 0.66);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.hangar-tab:hover {
+  color: #ffffff;
+}
+
+.hangar-tab.is-active {
+  background: #ffd66a;
+  color: #241a06;
+}
+
+.hangar-cards.is-ground {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hangar-card-ground {
+  padding: 8px 9px;
+  gap: 5px;
+}
+
+.hangar-card-ground .hangar-name {
+  font-size: 11.4px;
+}
+
+.hangar-card-ground .hangar-tag {
+  font-size: 8.4px;
+  min-height: 2.56em;
+}
+
+.hangar-class {
+  font-size: 8.2px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #ffb347;
+}
+
+.hangar-card-ground .hangar-stat {
+  grid-template-columns: 48px 1fr;
+  font-size: 7.8px;
+}
+
+.hangar-card-ground .hangar-meta {
+  font-size: 7.8px;
+}
+
+.reserved-slots {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.reserved-slot {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(9, 14, 21, 0.5);
+  color: rgba(190, 204, 220, 0.58);
+}
+
+.reserved-name {
+  font-size: 8.8px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.reserved-badge {
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(224, 234, 245, 0.65);
+}
+
+.reserved-note {
+  flex-basis: 100%;
+  font-size: 7.5px;
+  line-height: 1.28;
+}
+
 @media (max-width: 740px), (max-height: 520px) {
   .keybinds-grid {
     grid-template-columns: 1fr;
@@ -1860,5 +1979,45 @@ body.flight-cursor-hidden .pwa-update {
   }
   .hangar-stat i {
     height: 3px;
+  }
+  .hangar-tab {
+    padding: 3px 9px;
+    font-size: 8px;
+  }
+  .hangar-cards.is-ground {
+    gap: 5px;
+  }
+  .hangar-card-ground {
+    padding: 5px 6px;
+    gap: 3px;
+  }
+  .hangar-card-ground .hangar-name {
+    font-size: 9.6px;
+  }
+  .hangar-class {
+    font-size: 7.2px;
+    letter-spacing: 0.06em;
+  }
+  .hangar-card-ground .hangar-tag {
+    font-size: 7.2px;
+    min-height: 0;
+  }
+  .hangar-card-ground .hangar-stat {
+    grid-template-columns: 40px 1fr;
+    font-size: 7px;
+    gap: 4px;
+  }
+  .reserved-slot {
+    padding: 3px 6px;
+    gap: 2px 5px;
+  }
+  .reserved-name {
+    font-size: 7.4px;
+  }
+  .reserved-badge {
+    font-size: 6.4px;
+  }
+  .reserved-note {
+    display: none;
   }
 }
