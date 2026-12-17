@@ -6,7 +6,7 @@ import { mergeStaticGroup } from './geometryBatcher';
 import { MAIN_AIRFIELDS, type AirfieldSpec } from './legacyTerrain';
 
 export function createQuonsetArchGeometry(): THREE.BufferGeometry {
-  const geometry = new THREE.CylinderGeometry(18, 18, 38, 24, 1, false, Math.PI / 2, Math.PI);
+  const geometry = new THREE.CylinderGeometry(18, 18, 38, 24, 1, false, 0, Math.PI);
   geometry.rotateZ(Math.PI / 2);
   geometry.computeVertexNormals();
   geometry.computeBoundingBox();
