@@ -19,6 +19,17 @@ describe('24h Day/Night Cycle & Dynamic Weather', () => {
     expect(sunset.godRayStrength).toBeGreaterThan(0.2);
   });
 
+  it('keeps clear daytime visibility long and night detail dim but visible', () => {
+    const clearNoon = evaluateAtmosphereAtHour(12.8);
+    const clearNight = evaluateAtmosphereAtHour(23.0);
+
+    expect(clearNoon.fogDensity).toBeLessThanOrEqual(0.00008);
+    expect(clearNight.fogDensity).toBeLessThanOrEqual(0.00023);
+    expect(clearNight.nightFactor).toBeGreaterThan(0.9);
+    expect(clearNight.sunIntensity).toBeGreaterThanOrEqual(0.5);
+    expect(clearNight.hemiIntensity).toBeGreaterThanOrEqual(0.22);
+  });
+
   it('produces zero turbulence on clear weather and bounded gust vectors during storms', () => {
     expect(WEATHER_PRESETS.clear.rainIntensity).toBe(0);
     expect(WEATHER_PRESETS.storm.rainIntensity).toBeGreaterThan(0.8);
