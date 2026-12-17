@@ -583,14 +583,16 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
     b.box(wing, 'Mat_Dark', 0.12, 0.16, 0.46, s * 2.2, -0.52, -0.5, 0, 0, 0, 0.02);
   }
 
-  const aileronL = b.node('aileron_l', 0, 0, 0);
-  b.panel(aileronL, 'Mat_BodyTop', -3.9, 0.02, 0.22, -4.85, 0.04, 0.24, 0.72, 0.6, 0.09);
-  const aileronR = b.node('aileron_r', 0, 0, 0);
-  b.panel(aileronR, 'Mat_BodyTop', 3.9, 0.02, 0.22, 4.85, 0.04, 0.24, 0.72, 0.6, 0.09);
-  const flapL = b.node('flap_l', 0, 0, 0);
-  b.panel(flapL, 'Mat_BodyTop', -1.0, -0.08, 0.5, -3.2, -0.03, 0.55, 0.66, 0.56, 0.07);
-  const flapR = b.node('flap_r', 0, 0, 0);
-  b.panel(flapR, 'Mat_BodyTop', 1.0, -0.08, 0.5, 3.2, -0.03, 0.55, 0.66, 0.56, 0.07);
+  // Each control surface pivots at its own hinge line in aircraft space.
+  // The nodes are then parented to the corresponding wing so they detach with it.
+  const aileronL = b.node('aileron_l', -3.9, 0.02, 0.22);
+  b.panel(aileronL, 'Mat_BodyTop', 0, 0, 0, -0.95, 0.02, 0.02, 0.72, 0.6, 0.09);
+  const aileronR = b.node('aileron_r', 3.9, 0.02, 0.22);
+  b.panel(aileronR, 'Mat_BodyTop', 0, 0, 0, 0.95, 0.02, 0.02, 0.72, 0.6, 0.09);
+  const flapL = b.node('flap_l', -1.0, -0.08, 0.5);
+  b.panel(flapL, 'Mat_BodyTop', 0, 0, 0, -2.2, 0.05, 0.05, 0.66, 0.56, 0.07);
+  const flapR = b.node('flap_r', 1.0, -0.08, 0.5);
+  b.panel(flapR, 'Mat_BodyTop', 0, 0, 0, 2.2, 0.05, 0.05, 0.66, 0.56, 0.07);
   wingL.add(aileronL, flapL);
   wingR.add(aileronR, flapR);
 
@@ -599,10 +601,10 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   b.panel(tailHL, 'Mat_BodyTop', -0.12, 0.16, 2.95, -1.7, 0.24, 3.15, 1.0, 0.66, 0.1);
   const tailHR = b.node('tail_h_r');
   b.panel(tailHR, 'Mat_BodyTop', 0.12, 0.16, 2.95, 1.7, 0.24, 3.15, 1.0, 0.66, 0.1);
-  const elevatorL = b.node('elevator_l', 0, 0, 0);
-  b.panel(elevatorL, 'Mat_BodyTop', -0.9, 0.16, 3.5, -1.45, 0.22, 3.58, 0.56, 0.44, 0.07);
-  const elevatorR = b.node('elevator_r', 0, 0, 0);
-  b.panel(elevatorR, 'Mat_BodyTop', 0.9, 0.16, 3.5, 1.45, 0.22, 3.58, 0.56, 0.44, 0.07);
+  const elevatorL = b.node('elevator_l', -0.9, 0.16, 3.5);
+  b.panel(elevatorL, 'Mat_BodyTop', 0, 0, 0, -0.55, 0.06, 0.08, 0.56, 0.44, 0.07);
+  const elevatorR = b.node('elevator_r', 0.9, 0.16, 3.5);
+  b.panel(elevatorR, 'Mat_BodyTop', 0, 0, 0, 0.55, 0.06, 0.08, 0.56, 0.44, 0.07);
   tailHL.add(elevatorL);
   tailHR.add(elevatorR);
 
@@ -622,9 +624,8 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   b.flipWinding(finGeo);
   finGeo.computeVertexNormals();
   b.addGeo(tailV, finGeo, 'Mat_BodyTop');
-  const rudder = b.node('rudder', 0, 0, 0);
+  const rudder = b.node('rudder', 0, 0.78, 3.72);
   const rudGeo = new THREE.BoxGeometry(0.07, 0.95, 0.5);
-  rudGeo.translate(0, 0.78, 3.72);
   b.addGeo(rudder, rudGeo, 'Mat_BodyTop');
   tailV.add(rudder);
 
