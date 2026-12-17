@@ -78,8 +78,9 @@ export class MobileControls {
       <!-- WEP flame button aligned with the throttle rail -->
       <div class="touch-wep-btn" id="m-wep" role="button" aria-label="Afterburner (WEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12.8 2.7c1.2 3.1-.2 4.8-1.2 6.3-.6-.9-.8-1.9-.5-3.1-2.4 2.2-4.2 4.8-4.2 7.6a5.2 5.2 0 0 0 10.4 0c0-2.3-1.2-4.8-3.2-7.1.1 1.3-.3 2.4-1.2 3.3.4-2.4.3-4.6-.1-7z"/>
-          <path d="M12 13.1c.9 1.2 1.8 2.2 1.8 3.4a1.8 1.8 0 0 1-3.6 0c0-1.1.7-2.1 1.8-3.4z"/>
+          <path d="M3 7.5h8.2l3.2 4.5-3.2 4.5H3z"/>
+          <path d="M14.4 9.2 21 5.8l-2.2 6.2 2.2 6.2-6.6-3.4"/>
+          <path d="M5.2 10h4.2M5.2 14h4.2" />
         </svg>
       </div>
 
