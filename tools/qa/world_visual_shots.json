@@ -1,0 +1,43 @@
+[
+  {"name":"01-world-full-28800m-day","cam":[0,18000,0],"hour":12,"weather":"clear","noFog":true,"wait":1600},
+  {"name":"02-world-full-28800m-dawn","cam":[0,18000,0],"hour":6.2,"weather":"clear","noFog":false,"wait":1600},
+  {"name":"03-world-full-28800m-night","cam":[0,18000,0],"hour":23,"weather":"clear","noFog":false,"wait":1800},
+  {"name":"04-world-full-storm","cam":[0,18000,0],"hour":15,"weather":"storm","noFog":false,"wait":2000},
+  {"name":"05-world-central-network","cam":[0,8500,0],"hour":12,"weather":"clear","noFog":true,"wait":1300},
+
+  {"name":"06-downtown-wide","cam":[-100,2600,-380],"hour":12,"noFog":true},
+  {"name":"07-downtown-street-blocks","cam":[-100,720,-380],"hour":16.5,"noFog":true},
+  {"name":"08-harbor-wide","cam":[-2100,2300,-440],"hour":12,"noFog":true},
+  {"name":"09-harbor-quay-close","cam":[-1780,650,-1450],"hour":18.8,"noFog":true},
+  {"name":"10-industrial-city-wide","cam":[570,2500,-450],"hour":12,"noFog":true},
+  {"name":"11-industrial-smokestacks-close","cam":[470,700,-640],"hour":18.8,"noFog":true},
+  {"name":"12-refinery","cam":[1000,1250,120],"hour":12,"noFog":true},
+  {"name":"13-northern-citadel","cam":[-1420,2200,-3700],"hour":12,"noFog":true},
+  {"name":"14-south-hamlet","cam":[-360,1100,2360],"hour":12,"noFog":true},
+  {"name":"15-west-valley-hamlet","cam":[-3640,1100,1440],"hour":12,"noFog":true},
+  {"name":"16-northwest-coastal-village","cam":[-2500,1200,-6200],"hour":12,"noFog":true},
+  {"name":"17-east-bay-village","cam":[5500,1100,-800],"hour":12,"noFog":true},
+  {"name":"18-eastern-crossroads","cam":[2240,1300,520],"hour":12,"noFog":true},
+  {"name":"19-alpine-chalets","cam":[2040,1500,3560],"hour":12,"noFog":true},
+  {"name":"20-windmill-ridge","cam":[-4600,1800,3000],"hour":12,"noFog":true},
+  {"name":"21-castle-landmark","cam":[2960,1400,4760],"hour":17.4,"noFog":true},
+  {"name":"22-observatory","cam":[1840,1500,5720],"hour":20.5,"noFog":true},
+  {"name":"23-lighthouse-coast","cam":[6360,1100,-3440],"hour":19.2,"noFog":true},
+  {"name":"24-canyon-viaduct","cam":[3300,750,-360],"hour":12,"noFog":true},
+  {"name":"25-hydro-dam","cam":[3300,1100,640],"hour":12,"noFog":true},
+  {"name":"26-reservoir","cam":[3300,950,1020],"hour":12,"noFog":true},
+  {"name":"27-aircraft-carrier","cam":[-4900,1100,-2240],"hour":18.5,"noFog":true},
+
+  {"name":"28-harbor-arch-bridge","cam":[-480,920,-2160],"hour":12,"noFog":true},
+  {"name":"29-industrial-rail-bridge","cam":[920,850,-2160],"hour":12,"noFog":true},
+  {"name":"30-west-bay-bridge","cam":[-2240,920,-2160],"hour":12,"noFog":true},
+  {"name":"31-canyon-stone-viaduct-close","cam":[3300,1000,-360],"hour":12,"noFog":true},
+
+  {"name":"32-allied-main-airfield","cam":[0,1350,11400],"hour":10,"noFog":true},
+  {"name":"33-enemy-main-airfield","cam":[0,1350,-11900],"hour":10,"noFog":true},
+  {"name":"34-allied-west-base","cam":[-5300,1100,3250],"hour":10,"noFog":true},
+  {"name":"35-enemy-east-base","cam":[5100,1100,-3950],"hour":10,"noFog":true},
+
+  {"name":"36-harbor-rain-at-dusk","cam":[-2100,1800,-440],"hour":18.5,"weather":"rain","noFog":false,"wait":1800},
+  {"name":"37-industrial-night-lights","cam":[570,2200,-450],"hour":23.1,"weather":"clear","noFog":false,"wait":1800}
+]
