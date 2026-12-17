@@ -52,7 +52,7 @@ const makePage = async () => {
 
 const shot = async (page, name, extra = {}) => {
   const file = path.join(outDir, name + '.png');
-  await page.screenshot({ path: file, fullPage: false });
+  await page.screenshot({ path: file, fullPage: false, timeout: 120000, animations: 'disabled' });
   const state = await page.evaluate(() => {
     const api = window.__SKY_RUMBLE__;
     return {
@@ -85,8 +85,8 @@ for (const id of aircraft) {
 
   // The title camera orbits the aircraft. A complete four-quarter sample
   // checks nose, both sides, tail, landing gear and overall silhouette.
-  for (let quarter = 0; quarter < 5; quarter++) {
-    await page.waitForTimeout(7200);
+  for (let quarter = 0; quarter < 8; quarter++) {
+    await page.waitForTimeout(3600);
     await shot(page, id + '-hangar-orbit-' + String(quarter + 1).padStart(2, '0'), { view: 'hangar-orbit', quarter });
   }
 
@@ -101,15 +101,29 @@ for (const id of aircraft) {
   await page.waitForTimeout(1800);
   await page.mouse.move(500, 450);
   await page.keyboard.down('KeyC');
+  await page.waitForTimeout(180);
+  const yawStart = await page.evaluate(() => window.__SKY_RUMBLE__.getCameraDebug().freeWorldYaw);
 
-  // Twelve increments at 30 degrees each cover the entire aircraft and
-  // reveal surface intersections from front, side, rear and oblique views.
-  for (let angle = 0; angle < 12; angle++) {
-    await page.mouse.move(550 + (angle + 1) * 50, 450);
-    await page.waitForTimeout(260);
-    await shot(page, id + '-chase-360-' + String(angle + 1).padStart(2, '0'), { view: 'chase-free-look', angleDeg: angle * 30 });
+  // InputManager clamps each mouse delta to 120 px. Dispatch 15 consecutive
+  // rightward deltas (120 px × 0.0036 rad/px) to make a measured full sweep.
+  for (let angle = 0; angle < 15; angle++) {
+    const clientX = 500 + (angle + 1) * 120;
+    await page.evaluate((x) => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: 450, bubbles: true }));
+    }, clientX);
+    await page.waitForTimeout(220);
+    await shot(page, id + '-chase-360-' + String(angle + 1).padStart(2, '0'), {
+      view: 'chase-free-look',
+      angleDeg: (angle + 1) * 24.75,
+    });
   }
   await page.keyboard.up('KeyC');
+  const yawEnd = await page.evaluate(() => window.__SKY_RUMBLE__.getCameraDebug().freeWorldYaw);
+  const yawSweep = yawEnd - yawStart;
+  console.log('360-sweep', id, JSON.stringify({ yawStart, yawEnd, yawSweep }));
+  if (Math.abs(yawSweep) < 5.7 || Math.abs(yawSweep) > 7.0) {
+    throw new Error('Free-look did not complete a 360-degree visual sweep for ' + id + ': ' + yawSweep);
+  }
 
   // Control animation poses: gear transition and both flap stages.
   await page.keyboard.press('KeyG');

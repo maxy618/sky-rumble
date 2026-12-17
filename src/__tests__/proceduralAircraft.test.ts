@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { buildProceduralAircraft } from '../entities/proceduralAircraft';
 import { AIRCRAFT_SPECS } from '../data/aircraft';
 import { configurePropellerBlades } from '../entities/aircraftEntity';
+import { TAILDRAGGER_PITCH_RAD } from '../physics/aerodynamics';
 
 function signedVolume(geo: THREE.BufferGeometry): number {
   const pos = geo.attributes.position;
@@ -119,6 +120,39 @@ describe('procedural Rank I fighters', () => {
     expect(root.getObjectByName('elevator_r')!.position.z).toBeCloseTo(3.5, 4);
     expect(root.getObjectByName('rudder')!.position.y).toBeCloseTo(0.78, 4);
     expect(root.getObjectByName('rudder')!.position.z).toBeCloseTo(3.72, 4);
+  });
+
+  it('LaGG-3 tail is continuous, centered, ground-aligned and encloses the pilot', () => {
+    const root = buildProceduralAircraft(AIRCRAFT_SPECS.lagg3_11);
+    root.updateMatrixWorld(true);
+
+    const fuselage = root.getObjectByName('fuselage')!;
+    const bodyBounds = new THREE.Box3().setFromObject(fuselage.children[0]);
+    const coneBounds = new THREE.Box3().setFromObject(fuselage.children[1]);
+    // The cone must overlap the aft fuselage, not start behind it with a gap.
+    expect(bodyBounds.max.z - coneBounds.min.z).toBeGreaterThan(0.10);
+
+    const tailV = root.getObjectByName('tail_v')!;
+    const fin = tailV.children.find((child) => (child as THREE.Mesh).isMesh)!;
+    const finBounds = new THREE.Box3().setFromObject(fin);
+    const finCenterX = (finBounds.min.x + finBounds.max.x) * 0.5;
+    expect(Math.abs(finCenterX)).toBeLessThan(0.03);
+
+    // In the parked taildragger pose, the visible tailwheel bottom must agree
+    // with the contact sample used by the flight solver (0, -0.49, 2.52).
+    const tailWheel = root.getObjectByName('gear_tail')!;
+    expect(tailWheel.position.y).toBeCloseTo(0, 4);
+    expect(tailWheel.position.z).toBeCloseTo(2.38, 4);
+    const wheelBottom = new THREE.Vector3(0, -0.49, 2.52);
+    wheelBottom.applyAxisAngle(new THREE.Vector3(1, 0, 0), TAILDRAGGER_PITCH_RAD);
+    expect(1.16 + wheelBottom.y).toBeCloseTo(0, 1);
+
+    // The canopy must extend behind the pilot's head, not end in front of it.
+    const pilot = root.getObjectByName('pilot')!;
+    const headCenter = new THREE.Vector3(0, 0.98, 0.90).applyMatrix4(pilot.matrixWorld);
+    const canopyBounds = new THREE.Box3().setFromObject(root.getObjectByName('windscreen')!);
+    expect(canopyBounds.min.z).toBeLessThan(headCenter.z - 0.10);
+    expect(canopyBounds.max.z).toBeGreaterThan(headCenter.z + 0.10);
   });
 
   it('keeps the node names AircraftEntity articulates', () => {

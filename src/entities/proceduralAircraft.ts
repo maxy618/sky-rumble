@@ -539,9 +539,11 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   });
   body.translate(0, 0.02, -0.45);
   b.addGeo(fuselage, body, 'Mat_BodyTop');
-  const tailCone = new THREE.CylinderGeometry(0.1, 0.3, 1.5, 10);
+  // Overlap the aft fuselage by 15 cm so the taper has no visible gap
+  // before the stabilizers. The old 2.35 m start left a floating seam.
+  const tailCone = new THREE.CylinderGeometry(0.09, 0.34, 1.90, 10);
   tailCone.rotateX(Math.PI / 2);
-  tailCone.translate(0, 0.08, 3.1);
+  tailCone.translate(0, 0.08, 3.0);
   b.addGeo(fuselage, tailCone, 'Mat_BodyTop');
 
   // Inline engine nose: tapering cowling, spinner, exhaust stacks, radiator.
@@ -566,7 +568,10 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   b.box(fuselage, 'Mat_Dark', 0.7, 0.1, 1.1, 0, 0.52, 0.45, 0, 0, 0, 0.06);
 
   // Tailwheel
-  const gearTail = b.node('gear_tail', 0, -0.2, 3.25);
+  // Match the visible tire bottom to the tailwheel contact point in
+  // aerodynamics.ts: (0, -0.49, 2.52). Previously the wheel sat 0.2 m
+  // low and nearly 0.9 m too far aft, visibly burying the rear under ground.
+  const gearTail = b.node('gear_tail', 0, 0, 2.38);
   b.beam(gearTail, 'Mat_Metal', new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.32, 0.12), 0.04);
   b.cylinder(gearTail, 'Mat_Tire', 0.14, 0.14, 0.09, 10, 0, -0.35, 0.14, 0, 0, Math.PI / 2);
 
@@ -619,7 +624,9 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   deform(finGeo, (p) => {
     const z = p.x;
     const y = p.y;
-    p.set(p.z - 0.04 - 0.2, y, z);
+    // Extrude depth is 0..0.08; centre that thickness around X=0.
+    // The previous extra -0.2 shifted the entire fin off the fuselage axis.
+    p.set(p.z - 0.04, y, z);
   });
   b.flipWinding(finGeo);
   finGeo.computeVertexNormals();
@@ -675,6 +682,38 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   }
   b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.28, 0.92, -0.2), new THREE.Vector3(0.28, 0.92, -0.2), 0.022);
   b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.28, 0.98, 0.75), new THREE.Vector3(0.28, 0.98, 0.75), 0.022);
+
+  // The LaGG-3 greenhouse continues aft around the pilot's head and seat.
+  // The old canopy stopped at z=0.75 while the pilot's head is centred at
+  // z=0.90, making the pilot appear to sit behind the cockpit from side view.
+  pane(0.42, 0.34, -0.35, 0.82, 0.88, 0, Math.PI / 2);
+  pane(0.42, 0.34, 0.35, 0.82, 0.88, 0, Math.PI / 2);
+  pane(0.56, 0.36, 0, 0.82, 1.30, 0, 0);
+  pane(0.56, 0.86, 0, 1.095, 0.84, -Math.PI / 2 + 0.12, 0);
+
+  for (const x of [-0.28, 0.28]) {
+    b.beam(
+      windscreen,
+      'Mat_Metal',
+      new THREE.Vector3(x, 0.98, 0.75),
+      new THREE.Vector3(x * 1.07, 0.80, 1.30),
+      0.022,
+    );
+    b.beam(
+      windscreen,
+      'Mat_Metal',
+      new THREE.Vector3(x * 1.07, 0.80, 1.30),
+      new THREE.Vector3(x * 1.07, 0.56, 1.48),
+      0.022,
+    );
+  }
+  b.beam(
+    windscreen,
+    'Mat_Metal',
+    new THREE.Vector3(-0.30, 0.56, 1.48),
+    new THREE.Vector3(0.30, 0.56, 1.48),
+    0.022,
+  );
 
   // ---- Propeller ---------------------------------------------------------
   b.propeller(-4.24, -0.02, 1.55, 0.3);
