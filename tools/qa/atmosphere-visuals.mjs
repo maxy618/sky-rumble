@@ -40,7 +40,7 @@ await page.waitForFunction(() => Boolean(window.__SKY_RUMBLE__), null, { timeout
 const views = [
   { name: 'clear-day-12km', hour: 12.8, weather: 'clear', position: [0, 2450, 5700], target: [0, 1450, -6300], maxFog: 0.00009, minExposure: 1.0 },
   { name: 'clear-day-18km', hour: 12.8, weather: 'clear', position: [0, 3400, 8000], target: [0, 1300, -10000], maxFog: 0.00009, minExposure: 1.0 },
-  { name: 'clear-night-12km', hour: 23.0, weather: 'clear', position: [0, 2450, 5700], target: [0, 1450, -6300], maxFog: 0.00023, minExposure: 0.75 },
+  { name: 'clear-night-12km', hour: 23.0, weather: 'clear', position: [0, 2450, 5700], target: [0, 1450, -6300], maxFog: 0.00013, minExposure: 0.75 },
   { name: 'clear-night-18km', hour: 23.0, weather: 'clear', position: [0, 3400, 8000], target: [0, 1300, -10000], maxFog: 0.00023, minExposure: 0.75 },
   { name: 'storm-day', hour: 14.0, weather: 'storm', position: [0, 2450, 5700], target: [0, 1450, -6300], maxFog: 0.002, minExposure: 0.3 },
   { name: 'clear-dawn', hour: 5.85, weather: 'clear', position: [0, 2450, 5700], target: [0, 1450, -6300], maxFog: 0.00018, minExposure: 0.7 },
