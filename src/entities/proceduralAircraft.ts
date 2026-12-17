@@ -546,12 +546,24 @@ function buildLagg3(spec: AircraftSpec): THREE.Group {
   tailCone.translate(0, 0.08, 3.0);
   b.addGeo(fuselage, tailCone, 'Mat_BodyTop');
 
-  // Inline engine nose: tapering cowling, spinner, exhaust stacks, radiator.
-  const nose = new THREE.CylinderGeometry(0.34, 0.5, 1.25, 12);
+  // Inline engine cowling: a rounded, continuously tapered profile rather
+  // than a straight-sided cylinder. The previous primitive read as a pipe
+  // sticking out of the fuselage in side/front views.
+  const nose = new THREE.LatheGeometry([
+    new THREE.Vector2(0.47, 0.62),
+    new THREE.Vector2(0.49, 0.48),
+    new THREE.Vector2(0.48, 0.22),
+    new THREE.Vector2(0.44, -0.08),
+    new THREE.Vector2(0.38, -0.34),
+    new THREE.Vector2(0.31, -0.53),
+    new THREE.Vector2(0.27, -0.62),
+    new THREE.Vector2(0, -0.62),
+    new THREE.Vector2(0, 0.62),
+  ], 20);
   nose.rotateX(Math.PI / 2);
   nose.translate(0, -0.02, -3.55);
   b.addGeo(fuselage, nose, 'Mat_BodyTop');
-  b.torus(fuselage, 'Mat_Metal', 0.49, 0.035, 0, -0.02, -2.96);
+  b.torus(fuselage, 'Mat_Metal', 0.485, 0.025, 0, -0.02, -2.98);
   b.box(fuselage, 'Mat_Dark', 0.62, 0.22, 0.5, 0, -0.33, -2.95, 0, 0, 0, 0.06);
   b.box(fuselage, 'Mat_Metal', 0.5, 0.1, 0.08, 0, -0.32, -3.2, 0, 0, 0, 0.02);
   for (let i = 0; i < 6; i++) {
