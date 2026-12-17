@@ -944,7 +944,7 @@ body.mobile-active .quick-icons {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
   top: auto;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 158px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 170px);
   width: 30px;
   height: 30px;
   border-radius: 10px;
