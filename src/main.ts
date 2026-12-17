@@ -167,6 +167,18 @@ async function bootstrap(): Promise<void> {
   const shadowTargetTmp = new THREE.Vector3();
   const planePosTmp = new THREE.Vector3();
   let overviewCam: { x: number; y: number; z: number; noFog: boolean } | null = null;
+  let visualQaCameraOverride: {
+    position: THREE.Vector3;
+    target: THREE.Vector3;
+    up: THREE.Vector3;
+  } | null = null;
+  const applyVisualQaCameraOverride = (): void => {
+    if (!visualQaCameraOverride) return;
+    sceneMgr.camera.position.copy(visualQaCameraOverride.position);
+    sceneMgr.camera.up.copy(visualQaCameraOverride.up);
+    sceneMgr.camera.lookAt(visualQaCameraOverride.target);
+    sceneMgr.camera.updateMatrixWorld();
+  };
 
   let mode: 'title' | 'flight' | 'paused' = 'title';
   let flapsStage: FlapsStage = 0;
@@ -861,6 +873,45 @@ let playerSpawnGraceSec = 0;
       player.handleDamageEvents(evs, debris);
       processDamageNotifications(evs, true);
     },
+    setVisualQaCamera: (
+      position: [number, number, number] | null,
+      target?: [number, number, number],
+      up: [number, number, number] = [0, 1, 0],
+    ) => {
+      if (!position || !target) {
+        visualQaCameraOverride = null;
+        return;
+      }
+      visualQaCameraOverride = {
+        position: new THREE.Vector3(position[0], position[1], position[2]),
+        target: new THREE.Vector3(target[0], target[1], target[2]),
+        up: new THREE.Vector3(up[0], up[1], up[2]).normalize(),
+      };
+      applyVisualQaCameraOverride();
+    },
+    getVisualQaGeometry: () => {
+      const root = groundPreview.visible ? groundPreview : player.root;
+      root.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(root);
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      bounds.getCenter(center);
+      bounds.getSize(size);
+      let meshes = 0;
+      root.traverse((object) => {
+        if (object instanceof THREE.Mesh) meshes++;
+      });
+      return {
+        isGround: groundPreview.visible,
+        visible: root.visible,
+        center: { x: center.x, y: center.y, z: center.z },
+        size: { x: size.x, y: size.y, z: size.z },
+        min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
+        max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
+        yaw: root.rotation.y,
+        meshes,
+      };
+    },
     getState: () => ({
       mode,
       pos: { ...player.flight.pos },
@@ -996,6 +1047,7 @@ let playerSpawnGraceSec = 0;
         onAircraftDown: () => {},
       });
       cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt, groundPreview.visible);
+      applyVisualQaCameraOverride();
       for (const s of aiFleet.flying) {
         if (s.respawnTimer > 0) continue;
         const d = v3Len(v3Sub(s.entity.flight.pos, sceneMgr.camera.position));
@@ -1605,6 +1657,7 @@ let playerSpawnGraceSec = 0;
           frameDt,
           queryGroundHeight,
         );
+        applyVisualQaCameraOverride();
       }
 
       sound.updateFlightAudio(
