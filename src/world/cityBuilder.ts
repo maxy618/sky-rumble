@@ -247,7 +247,10 @@ export function buildOrganicCities(
     if (isNearRoadGraph(x, z, 15, true)) return true;
     if (isNearRailway(x, z, 52)) return true;
     // 3. Industrial city, refinery & freight yard footprints
-    if (x > -120 && x < 425 && z > -345 && z < 110) return true;
+    // Keep infill clear of the actual industrial hall + gantry footprint.
+    // The old west bound (-120) swallowed most of the residential block
+    // between x=-160 and x=140, leaving only a few isolated towers.
+    if (x > 145 && x < 470 && z > -350 && z < -120) return true;
     if (Math.hypot(x - WORLD_LANDMARKS.refinery.x, z - WORLD_LANDMARKS.refinery.z) < 165) return true;
     if (x > 510 && x < 710 && z > -320 && z < -130) return true;
     // 4. Capture zones, ground spawns, strait bridges, canyon & hydro dam

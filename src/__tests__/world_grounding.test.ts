@@ -66,6 +66,24 @@ describe('World Grounding, Twin-Frontline Theatre & Performance Budget', () => {
     expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x, WORLD_LANDMARKS.lighthouse.z + 1040)).toBeLessThan(-2.0);
   });
 
+  it('fills the western downtown residential block instead of masking it as factory land', () => {
+    const scene = new THREE.Scene();
+    const colliders = new ColliderWorld();
+    buildIslandTerrainMesh(scene);
+    buildTownAndHarbor(scene, colliders);
+
+    // The western block sits between the downtown avenues. It is not part
+    // of the factory halls (which start east of x≈150); require a real row
+    // of distinct tower footprints so a broad exclusion cannot empty it.
+    const centralResidentialTowers = colliders.boxes.filter((b) => {
+      if (!b.id.startsWith('downtown_tower_')) return false;
+      const x = (b.minX + b.maxX) * 0.5;
+      const z = (b.minZ + b.maxZ) * 0.5;
+      return x > -130 && x < 130 && z > -340 && z < -120;
+    });
+    expect(centralResidentialTowers.length).toBeGreaterThanOrEqual(8);
+  });
+
   it('batches world scene well within 144+ FPS draw call & material budget', () => {
     const scene = new THREE.Scene();
     const colliders = new ColliderWorld();

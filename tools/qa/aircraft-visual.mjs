@@ -35,7 +35,7 @@ const makePage = async () => {
   });
   await page.addInitScript(() => {
     localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
-      mouseSensitivity: 3,
+      mouseSensitivity: 1,
       timeOfDay: 'day',
       customHour: 12,
       weather: 'clear',
@@ -104,7 +104,7 @@ for (const id of aircraft) {
   await page.waitForTimeout(180);
   const yawStart = await page.evaluate(() => window.__SKY_RUMBLE__.getCameraDebug().freeWorldYaw);
 
-  // Fifteen clamped mouse deltas make a measured complete 360° yaw sweep.
+  // At the test sensitivity of 1.0, fifteen clamped 120 px deltas at 0.0036 rad/px make a measured complete 360° yaw sweep.
   // Capture every second delta (45° spacing) to limit expensive software-WebGL
   // screenshots while retaining front, side, rear and oblique views.
   let sweepDelta = 0;

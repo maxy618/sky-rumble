@@ -46,6 +46,15 @@ jobs:
         env:
           QA_URL: http://127.0.0.1:4173/
 
+      - name: Upload aircraft evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-aircraft-visual
+          path: screenshots/visual-audit/aircraft
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Capture ground vehicle models
         if: always()
         run: node tools/qa/ground.mjs screenshots/visual-audit/ground
@@ -53,12 +62,30 @@ jobs:
         env:
           QA_URL: http://127.0.0.1:4173/
 
+      - name: Upload ground vehicle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-ground-visual
+          path: screenshots/visual-audit/ground
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Capture mobile HUD and touch layout
         if: always()
         run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
         timeout-minutes: 4
         env:
           QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload mobile evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-mobile-visual
+          path: screenshots/visual-audit/mobile
+          if-no-files-found: warn
+          retention-days: 14
 
       # World survey is last and bounded. A stalled overview must not prevent
       # aircraft/ground/mobile evidence from being uploaded.
