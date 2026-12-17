@@ -476,6 +476,155 @@ body,
   color: rgba(154, 210, 255, 0.94);
 }
 
+/* Ground war: target labels, weapon selector, bombsight */
+.ground-markers {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ground-marker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.ground-marker .ground-label {
+  font-size: 8.4px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
+  white-space: nowrap;
+  color: #ffb347;
+}
+
+.ground-marker .ground-dist {
+  font-size: 7.4px;
+  font-weight: 500;
+  color: rgba(255, 197, 128, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+
+.ground-marker.is-infantry .ground-label {
+  color: #ffd166;
+}
+
+.ground-marker.is-base .ground-label {
+  color: #ff7b6b;
+  font-size: 9.4px;
+}
+
+.ground-marker.is-aa .ground-label {
+  color: #ff9f43;
+}
+
+.ground-marker.is-ally .ground-label {
+  color: #6ab9ff;
+}
+
+.ground-marker.is-ally .ground-dist {
+  color: rgba(154, 210, 255, 0.9);
+}
+
+.weapon-panel {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 24;
+}
+
+.weapon-slot {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: rgba(10, 14, 19, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(226, 233, 241, 0.55);
+  font-size: 9.6px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  backdrop-filter: blur(3px);
+}
+
+.weapon-slot.is-active {
+  background: rgba(28, 40, 52, 0.76);
+  border-color: rgba(255, 214, 90, 0.65);
+  color: #ffe9a8;
+  box-shadow: 0 0 10px rgba(255, 200, 70, 0.18);
+}
+
+.weapon-slot.is-empty {
+  opacity: 0.45;
+}
+
+.weapon-key {
+  font-size: 8.4px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.13);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.weapon-slot.is-active .weapon-key {
+  background: rgba(255, 214, 90, 0.28);
+  color: #fff3c4;
+}
+
+.weapon-ammo {
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.weapon-slot.is-active .weapon-ammo {
+  color: #ffe9a8;
+}
+
+.bombsight {
+  position: fixed;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  z-index: 22;
+  filter: drop-shadow(0 0 6px rgba(255, 186, 50, 0.35));
+}
+
+.bombsight-meta {
+  margin-top: 2px;
+  font-size: 8.4px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #ffd66a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mobile-active .weapon-panel {
+  bottom: 96px;
+}
+
+.mobile-active .weapon-slot {
+  font-size: 8.6px;
+  padding: 4px 8px;
+}
+
 /* Top-right Radar + Icon Bar */
 .hud-top-right {
   z-index: 30;
@@ -611,10 +760,12 @@ body.mobile-active .quick-icons {
 }
 
 .reticle-nose,
+/* Enemy-damage hit cross: always white, always dead-centre of the screen. */
 .reticle-hit {
   position: fixed;
-  top: 0;
-  left: 0;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
 }
 
@@ -623,24 +774,50 @@ body.mobile-active .quick-icons {
   transition: transform 0.12s ease;
 }
 
-.reticle-hit.hit-normal path {
-  stroke: #ffffff;
-}
-
-.reticle-hit.hit-crit path {
+.reticle-hit.hit-normal path,
+.reticle-hit.hit-crit path,
+.reticle-hit.hit-fatal path {
   stroke: #ffffff;
 }
 
 .reticle-hit.hit-crit svg {
-  transform: scale(1.18);
-}
-
-.reticle-hit.hit-fatal path {
-  stroke: #ff3b30;
+  transform: scale(1.24);
 }
 
 .reticle-hit.hit-fatal svg {
-  transform: scale(1.36);
+  transform: scale(1.5);
+}
+
+/* White, centred enemy crit/kill confirmation text. */
+.hit-confirm {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 56px);
+  transform: translate(-50%, -50%);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95), 0 0 14px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.hit-confirm.show {
+  animation: hitConfirmPop 0.18s ease-out;
+}
+
+@keyframes hitConfirmPop {
+  from {
+    transform: translate(-50%, -50%) scale(1.28);
+    opacity: 0.45;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
 }
 
 .reticle-lead {
@@ -719,21 +896,17 @@ body.mobile-active .quick-icons {
   .touch-aim-pad {
     left: 45%;
   }
-  /* Small phones: keep the damage doll clear of the throttle column. */
-  .damage-doll {
-    left: max(66px, calc(env(safe-area-inset-left) + 60px));
-  }
 }
 
 .touch-throttle {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
-  top: max(160px, calc(env(safe-area-inset-top) + 154px));
+  top: auto;
   bottom: max(12px, env(safe-area-inset-bottom));
-  width: 44px;
-  height: auto;
-  max-height: 215px;
-  border-radius: 15px;
+  width: 30px;
+  height: 150px;
+  max-height: 40vh;
+  border-radius: 11px;
   background: rgba(14, 26, 42, 0.48);
   border: 1.5px solid rgba(255, 255, 255, 0.30);
   backdrop-filter: blur(6px);
@@ -757,23 +930,24 @@ body.mobile-active .quick-icons {
 
 .touch-throttle-knob {
   position: absolute;
-  left: -3px;
-  right: -3px;
-  height: 16px;
-  border-radius: 9px;
+  left: -2px;
+  right: -2px;
+  height: 12px;
+  border-radius: 7px;
   background: #ffffff;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   z-index: 3;
 }
 
-/* WEP flame button — sits right above the throttle track, same toy style */
+/* WEP flame button — sits directly above the throttle track, same toy style */
 .touch-wep-btn {
   position: fixed;
-  left: max(12px, env(safe-area-inset-left));
-  top: max(108px, calc(env(safe-area-inset-top) + 102px));
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
+  left: max(11px, env(safe-area-inset-left));
+  top: auto;
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 158px);
+  width: 32px;
+  height: 32px;
+  border-radius: 11px;
   background: rgba(14, 26, 42, 0.48);
   border: 1.5px solid rgba(255, 255, 255, 0.30);
   backdrop-filter: blur(6px);
@@ -788,8 +962,8 @@ body.mobile-active .quick-icons {
 }
 
 .touch-wep-btn svg {
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: #ffb347;
   stroke-width: 2.1;
@@ -814,17 +988,17 @@ body.mobile-active .quick-icons {
 
 .touch-roll-cluster {
   position: fixed;
-  left: max(62px, calc(env(safe-area-inset-left) + 56px));
-  bottom: max(18px, calc(env(safe-area-inset-bottom) + 14px));
+  left: max(52px, calc(env(safe-area-inset-left) + 46px));
+  bottom: max(12px, env(safe-area-inset-bottom));
   display: flex;
-  gap: 12px;
+  gap: 10px;
   pointer-events: auto;
-  z-index: 3;
+  z-index: 4;
 }
 
 .touch-roll-cluster .toy-icon-btn {
-  width: 50px;
-  height: 50px;
+  width: 52px;
+  height: 52px;
   border-radius: 16px;
 }
 
@@ -978,11 +1152,14 @@ body.mobile-active .quick-icons {
   font-size: 10px;
 }
 
+/* Mobile paper-doll: sits in the clear space right of the throttle and above
+   the roll buttons, clear of both so nothing shows behind it. */
 .mobile-active .damage-doll {
-  left: max(62px, calc(env(safe-area-inset-left) + 56px));
-  bottom: max(76px, calc(env(safe-area-inset-bottom) + 72px));
-  transform: scale(0.58);
+  left: max(52px, calc(env(safe-area-inset-left) + 46px));
+  bottom: max(74px, calc(env(safe-area-inset-bottom) + 70px));
+  transform: scale(0.62);
   transform-origin: bottom left;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75));
 }
 
 .mobile-active .hud-top-right {
@@ -1046,6 +1223,11 @@ body.mobile-active .quick-icons {
 
 .mobile-active .hud-toast.toast-kill {
   font-size: 17px;
+}
+
+.mobile-active .hit-confirm {
+  top: calc(50% + 42px);
+  font-size: 14px;
 }
 
 /* Title Menu (Live 3D Airfield) */
@@ -1479,6 +1661,131 @@ body.flight-cursor-hidden .pwa-update {
   cursor: pointer;
 }
 
+/* Aircraft hangar / selection on the title screen */
+.hangar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: center;
+  width: 100%;
+  max-width: 680px;
+  pointer-events: auto;
+  margin: auto 0;
+}
+
+.hangar-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: rgba(226, 236, 248, 0.74);
+  text-shadow: var(--shadow);
+}
+
+.hangar-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hangar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(14, 22, 33, 0.72), rgba(9, 14, 21, 0.82));
+  color: #e8f0fa;
+  text-align: left;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+
+.hangar-card:hover {
+  border-color: rgba(255, 255, 255, 0.42);
+  transform: translateY(-2px);
+}
+
+.hangar-card.is-selected {
+  border-color: rgba(255, 214, 90, 0.9);
+  background: linear-gradient(180deg, rgba(48, 38, 16, 0.86), rgba(26, 21, 11, 0.9));
+  box-shadow: 0 0 0 1px rgba(255, 214, 90, 0.25), 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.hangar-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hangar-name {
+  font-size: 12.6px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.hangar-br {
+  font-size: 8.6px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(217, 56, 41, 0.82);
+  color: #fff3e8;
+}
+
+.hangar-tag {
+  font-size: 9.2px;
+  line-height: 1.28;
+  color: rgba(212, 224, 238, 0.78);
+}
+
+.hangar-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.hangar-stat {
+  display: grid;
+  grid-template-columns: 54px 1fr;
+  align-items: center;
+  gap: 6px;
+  font-size: 8.2px;
+  letter-spacing: 0.06em;
+  color: rgba(198, 212, 228, 0.72);
+}
+
+.hangar-stat i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.hangar-stat b {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ffb347, #ffd66a);
+}
+
+.hangar-card.is-selected .hangar-stat b {
+  background: linear-gradient(90deg, #ffc861, #fff0b8);
+}
+
+.hangar-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 8.2px;
+  color: rgba(184, 199, 216, 0.68);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 740px), (max-height: 520px) {
   .keybinds-grid {
     grid-template-columns: 1fr;
@@ -1490,12 +1797,68 @@ body.flight-cursor-hidden .pwa-update {
   .title-overlay {
     padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
   }
+  .title-badge {
+    font-size: 9px;
+    padding: 2px 8px;
+    margin-bottom: 4px;
+  }
+  .game-logo {
+    font-size: clamp(26px, 4.4vw, 40px);
+  }
+  .plane-subtitle {
+    margin-top: 3px;
+    font-size: 11px;
+  }
   .pwa-install-card {
-    padding: 7px 10px;
+    padding: 5px 8px;
     gap: 8px;
+    border-radius: 12px;
+  }
+  .pwa-install-sub {
+    display: none;
   }
   .pwa-install-icon {
-    width: 30px;
-    height: 30px;
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+  }
+  .title-bottom-stack {
+    gap: 6px;
+  }
+  .fly-btn {
+    padding: 10px 30px;
+    font-size: 16px;
+    border-radius: 14px;
+  }
+  .title-sub-icons {
+    gap: 6px;
+  }
+  .hangar {
+    max-width: 640px;
+    margin: 4px 0;
+  }
+  .hangar-meta {
+    display: none;
+  }
+  .hangar-cards {
+    gap: 6px;
+  }
+  .hangar-card {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+  .hangar-name {
+    font-size: 10.6px;
+  }
+  .hangar-tag,
+  .hangar-meta {
+    font-size: 7.6px;
+  }
+  .hangar-stat {
+    grid-template-columns: 44px 1fr;
+    font-size: 7.4px;
+  }
+  .hangar-stat i {
+    height: 3px;
   }
 }

@@ -1,0 +1,7 @@
+[
+ {"name":"w_overview","cam":[0,11000,1200],"hour":11,"noFog":true,"wait":1400},
+ {"name":"w_inner","cam":[-1200,3000,900],"hour":11,"wait":1200},
+ {"name":"w_airfield","cam":[0,650,5700],"hour":10,"wait":1200},
+ {"name":"w_harbor","cam":[-2100,700,-440],"hour":11,"wait":1200},
+ {"name":"w_downtown","cam":[-100,900,-380],"hour":16.5,"wait":1200}
+]

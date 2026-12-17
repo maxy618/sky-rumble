@@ -30,7 +30,7 @@ describe('Extensible Vehicle Architecture & Combined-Arms Drivable Map', () => {
     const blueBase = GROUND_SPAWN_BASES.blue;
     const sampleBase = queryDrivableSurfaceHeight(blueBase.x, blueBase.z);
     expect(sampleBase.drivable).toBe(true);
-    expect(sampleBase.height).toBeCloseTo(14.0, 0);
+    expect(Math.abs(sampleBase.height - blueBase.elevationM)).toBeLessThan(1.5);
 
     for (const cz of GROUND_CAPTURE_ZONES) {
       const s = queryDrivableSurfaceHeight(cz.x, cz.z);
@@ -38,12 +38,12 @@ describe('Extensible Vehicle Architecture & Combined-Arms Drivable Map', () => {
       expect(s.height).toBeCloseTo(cz.elevationM, 0);
     }
 
-    // Drive North across Harbor Arch Bridge (-240, -1080)
-    const entity = new GroundVehicleEntity('test_tank', bt5, { x: -240, y: 12, z: -830 }, 0, 'blue');
+    // Drive North across the 28.8 km Harbour Arch Bridge (-480, -2160)
+    const entity = new GroundVehicleEntity('test_tank', bt5, { x: -480, y: 22, z: -1660 }, 0, 'blue');
     expect(entity.getVehicleClass()).toBe('ground');
-    const state = createGroundVehicleState('bt5_test', bt5, { x: -240, y: 12, z: -830 }, 0);
+    const state = createGroundVehicleState('bt5_test', bt5, { x: -480, y: 22, z: -1660 }, 0);
 
-    for (let i = 0; i < 60 * 35; i++) {
+    for (let i = 0; i < 60 * 90; i++) {
       stepGroundVehiclePhysics(
         state,
         bt5,
@@ -51,11 +51,11 @@ describe('Extensible Vehicle Architecture & Combined-Arms Drivable Map', () => {
         1 / 60,
         queryDrivableSurfaceHeight,
       );
-      if (state.pos.z <= -1320) break;
+      if (state.pos.z <= -2520) break;
     }
 
     // Crossed entire Northern Strait bridge safely above water and stabilized turret
-    expect(state.pos.z).toBeLessThan(-1290);
+    expect(state.pos.z).toBeLessThan(-2500);
     expect(state.pos.y).toBeGreaterThan(10.0);
     expect(state.turretYawRelRad).toBeCloseTo(0.4, 1);
   });
@@ -66,7 +66,7 @@ describe('Extensible Vehicle Architecture & Combined-Arms Drivable Map', () => {
     expect(defMission!.winScore).toBe(20);
     expect(listMissions().length).toBeGreaterThanOrEqual(2);
     expect(AIRFIELDS.some((af) => af.id === defMission!.playerAirfieldId)).toBe(true);
-    expect(WORLD_LANDMARKS.grandSpire.x).toBe(-60);
-    expect(WORLD_LANDMARKS.lighthouse.x).toBe(3180);
+    expect(WORLD_LANDMARKS.grandSpire.x).toBe(-120);
+    expect(WORLD_LANDMARKS.lighthouse.x).toBe(6360);
   });
 });

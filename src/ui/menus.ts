@@ -1,3 +1,6 @@
+import { AircraftSpec, AIRCRAFT_SPECS } from '../data/aircraft';
+import { BOMBS, getBombSpec } from '../data/bombs';
+import { WEAPONS } from '../data/weapons';
 import {
   DEFAULT_KEYBINDS,
   GameSettings,
@@ -11,7 +14,57 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.5.4';
+export const APP_VERSION = 'v0.6.0';
+
+/** Hangar order: the starter I-16 first, then the two Rank I additions. */
+export const SELECTABLE_AIRCRAFT: readonly AircraftSpec[] = [
+  AIRCRAFT_SPECS.i16_type10,
+  AIRCRAFT_SPECS.i153,
+  AIRCRAFT_SPECS.lagg3_11,
+];
+
+/**
+ * Card bars are derived from the actual flight and gun data, so the hangar
+ * never advertises numbers the aircraft does not have. Each returns 0..1.
+ */
+function aircraftStatBars(spec: AircraftSpec): { speed: number; turn: number; firepower: number } {
+  const powerToWeight = spec.enginePowerHp / spec.massKg;
+  const wingLoading = spec.massKg / spec.wingAreaM2;
+  let dps = 0;
+  for (const gun of spec.guns) {
+    const w = WEAPONS[gun.weaponId];
+    if (!w) continue;
+    dps += w.damage * (w.rpm / 60);
+  }
+  const norm = (v: number, lo: number, hi: number) => Math.max(0.06, Math.min(1, (v - lo) / (hi - lo)));
+  return {
+    speed: norm(powerToWeight, 0.34, 0.58),
+    turn: 1 - norm(wingLoading, 72, 178),
+    firepower: norm(dps, 560, 1080),
+  };
+}
+
+function bombLoadLabel(spec: AircraftSpec): string {
+  if (!spec.bombs || spec.bombs.length === 0) return 'No bombs';
+  const counts = new Map<string, number>();
+  for (const rack of spec.bombs) counts.set(rack.bombId, (counts.get(rack.bombId) ?? 0) + rack.count);
+  return [...counts.entries()]
+    .map(([id, n]) => `${n} × ${getBombSpec(id)?.name ?? BOMBS[id]?.name ?? id}`)
+    .join(' · ');
+}
+
+function gunLoadLabel(spec: AircraftSpec): string {
+  const counts = new Map<string, number>();
+  for (const gun of spec.guns) counts.set(gun.weaponId, (counts.get(gun.weaponId) ?? 0) + 1);
+  return [...counts.entries()]
+    .map(([id, n]) => `${n} × ${WEAPONS[id]?.name ?? id}`)
+    .join(' + ');
+}
+
+function statBarHtml(label: string, frac: number): string {
+  const pct = Math.round(Math.max(0.06, Math.min(1, frac)) * 100);
+  return `<div class="hangar-stat"><span>${label}</span><i><b style="width:${pct}%"></b></i></div>`;
+}
 
 function formatHourLabel(hour: number): string {
   const hNorm = ((hour % 24) + 24) % 24;
@@ -34,6 +87,7 @@ export interface MenuCallbacks {
   onResumeFlight: () => void;
   onRespawn: () => void;
   onPlayAgain: () => void;
+  onSelectAircraft: (spec: AircraftSpec) => void;
   onSettingsChanged: (settings: GameSettings) => void;
   onHourScrub: (hour: number) => void;
   onInstallPwa: () => Promise<'prompted' | 'unavailable'>;
@@ -59,6 +113,9 @@ export class MenusView {
   private readonly installTitleBtn: HTMLButtonElement;
   private readonly checkUpdateBtn: HTMLButtonElement;
   private readonly updateStatusText: HTMLElement;
+  private readonly hangarCardsEl: HTMLElement;
+  private readonly hangarCards = new Map<string, HTMLButtonElement>();
+  private selectedAircraftId = SELECTABLE_AIRCRAFT[0].id;
 
   private settings: GameSettings;
   private callbacks: MenuCallbacks;
@@ -82,7 +139,12 @@ export class MenusView {
         <div class="title-header">
           <div class="title-badge">USSR · RANK I · BR 1.7 · ${APP_VERSION}</div>
           <h1 class="game-logo">SKY RUMBLE</h1>
-          <div class="plane-subtitle">I-16 type 10 · 4 × 7.62 mm ShKAS</div>
+          <div class="plane-subtitle" id="plane-subtitle">I-16 type 10 · 4 × 7.62 mm ShKAS</div>
+        </div>
+
+        <div class="hangar" id="hangar">
+          <div class="hangar-label">SELECT AIRCRAFT · USSR · RANK I</div>
+          <div class="hangar-cards" id="hangar-cards"></div>
         </div>
 
         <div class="title-bottom-stack">
@@ -271,7 +333,9 @@ export class MenusView {
     this.installTitleBtn = this.root.querySelector('#btn-title-install')!;
     this.checkUpdateBtn = this.root.querySelector('#btn-check-update')!;
     this.updateStatusText = this.root.querySelector('#update-status-text')!;
+    this.hangarCardsEl = this.root.querySelector('#hangar-cards')!;
 
+    this.buildHangar();
     this.bindEvents();
     this.syncInputs();
     this.refreshInstallCardVisibility();
@@ -280,6 +344,70 @@ export class MenusView {
   private refreshInstallCardVisibility(): void {
     const showCard = !isRunningStandalone() && !this.installDismissed;
     this.installCard.classList.toggle('hidden', !showCard);
+  }
+
+  /** Builds the three Rank I hangar cards from their real flight data. */
+  private buildHangar(): void {
+    this.hangarCardsEl.innerHTML = '';
+    this.hangarCards.clear();
+    for (const spec of SELECTABLE_AIRCRAFT) {
+      const bars = aircraftStatBars(spec);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hangar-card';
+      btn.dataset.aircraft = spec.id;
+      btn.innerHTML = `
+        <div class="hangar-card-head">
+          <span class="hangar-name">${spec.nameRu}</span>
+          <span class="hangar-br">BR ${spec.battleRating}</span>
+        </div>
+        <div class="hangar-tag">${spec.tagline ?? ''}</div>
+        <div class="hangar-stats">
+          ${statBarHtml('Speed', bars.speed)}
+          ${statBarHtml('Turn', bars.turn)}
+          ${statBarHtml('Firepower', bars.firepower)}
+        </div>
+        <div class="hangar-meta">
+          <span>${spec.engineName}</span>
+          <span>${gunLoadLabel(spec)}</span>
+          <span>${bombLoadLabel(spec)}</span>
+        </div>`;
+      btn.addEventListener('click', () => this.selectAircraft(spec.id));
+      this.hangarCardsEl.appendChild(btn);
+      this.hangarCards.set(spec.id, btn);
+    }
+    this.syncAircraftSelection();
+  }
+
+  private selectAircraft(id: string): void {
+    if (id === this.selectedAircraftId) return;
+    this.selectedAircraftId = id;
+    this.syncAircraftSelection();
+    this.callbacks.onSelectAircraft(this.selectedAircraft);
+  }
+
+  /** Syncs the hangar without firing a callback (used by tests and respawns). */
+  public setSelectedAircraft(id: string): void {
+    if (!this.hangarCards.has(id)) return;
+    this.selectedAircraftId = id;
+    this.syncAircraftSelection();
+  }
+
+  public get selectedAircraft(): AircraftSpec {
+    return this.hangarCards.has(this.selectedAircraftId)
+      ? SELECTABLE_AIRCRAFT.find((s) => s.id === this.selectedAircraftId) ?? SELECTABLE_AIRCRAFT[0]
+      : SELECTABLE_AIRCRAFT[0];
+  }
+
+  private syncAircraftSelection(): void {
+    for (const [id, card] of this.hangarCards) {
+      const active = id === this.selectedAircraftId;
+      card.classList.toggle('is-selected', active);
+      card.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+    const spec = this.selectedAircraft;
+    const subtitle = this.root.querySelector('#plane-subtitle');
+    if (subtitle) subtitle.textContent = `${spec.nameRu} · ${gunLoadLabel(spec)}`;
   }
 
   private async handleInstallClick(): Promise<void> {

@@ -2,10 +2,11 @@ import './styles.css';
 import * as THREE from 'three';
 import { registerSW } from 'virtual:pwa-register';
 import { SoundEngine } from './audio/soundEngine';
-import { AIRCRAFT_SPECS, PartId } from './data/aircraft';
+import { AIRCRAFT_SPECS, AircraftSpec, PartId } from './data/aircraft';
+import { getBombSpec } from './data/bombs';
 import { LIVERIES } from './data/liveries';
 import { DEFAULT_MISSION_ID, getMissionSpec } from './data/missions';
-import { AircraftEntity, preloadAircraftModel } from './entities/aircraftEntity';
+import { AircraftEntity, loadAircraftTemplate } from './entities/aircraftEntity';
 import { AiFleetManager, SCORE_AIRCRAFT_KILL } from './entities/aiPilot';
 import { PilotEjectionSystem } from './entities/pilotEjection';
 import { InputManager } from './input/inputManager';
@@ -29,6 +30,7 @@ import {
 import { resolveBuildingCollisions } from './physics/buildingCollision';
 import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/damage';
 import { DebrisSystem } from './physics/debris';
+import { BombImpact, BombSolution, BombSystem, predictBombImpact } from './physics/bombs';
 import { WarThunderInstructor } from './physics/instructor';
 import { clamp, lerp, qInvRotateVec, qRotateVec, v3, v3Add, v3DistSq, v3Len, v3Sub } from './physics/math';
 import { CAMERA_LABELS_RU, CameraMode, CameraRig } from './render/cameraRig';
@@ -55,6 +57,7 @@ import {
 import { createLegacyWorldRoot, ScaledColliderWorld } from './world/legacyTerrain';
 import { buildLivingProps } from './world/livingProps';
 import { buildTownAndHarbor } from './world/townAndHarbor';
+import { GroundBattle } from './world/groundBattle';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -109,30 +112,54 @@ async function bootstrap(): Promise<void> {
   const ballistics = new BallisticsSystem();
   const cameraRig = new CameraRig();
 
-  // Load mission spec & aircraft model
+  // Load mission spec & every flyable Rank I aircraft: the hangar presents all
+  // three, and the AI squadrons fly a mixed fleet of the same types.
   const mission = getMissionSpec(DEFAULT_MISSION_ID)!;
-  const spec = AIRCRAFT_SPECS.i16_type10;
-  const i16Template = await preloadAircraftModel(spec.modelPath);
+  const FLYABLE_IDS = ['i16_type10', 'i153', 'lagg3_11'] as const;
+  const templates = new Map<string, THREE.Group>();
+  await Promise.all(
+    FLYABLE_IDS.map(async (id) => {
+      templates.set(id, await loadAircraftTemplate(AIRCRAFT_SPECS[id]));
+    }),
+  );
+  let spec: AircraftSpec = AIRCRAFT_SPECS.i16_type10;
 
   const playerAf = AIRFIELDS.find((a) => a.id === mission.playerAirfieldId) ?? AIRFIELDS[0];
   const spawnPos = { x: playerAf.cx, y: playerAf.elevation + 0.175 + 1.16, z: playerAf.maxZ - 150 };
-  const player = new AircraftEntity(
-    'player',
-    spec,
-    LIVERIES.ussr_classic,
-    i16Template,
-    spawnPos,
-    playerAf.spawnYaw,
-    0,
-    true,
-    true,
-    false,
-    'blue',
-  );
+  const createPlayerEntity = (s: AircraftSpec): AircraftEntity => {
+    const template = templates.get(s.id);
+    if (!template) throw new Error(`No template for aircraft ${s.id}`);
+    return new AircraftEntity(
+      'player',
+      s,
+      LIVERIES.ussr_classic,
+      template,
+      spawnPos,
+      playerAf.spawnYaw,
+      0,
+      true,
+      true,
+      false,
+      'blue',
+    );
+  };
+  let player = createPlayerEntity(spec);
   sceneMgr.scene.add(player.root);
+  cameraRig.setCockpitLayout(spec.cockpit);
+
+  const groundBattle = new GroundBattle(sceneMgr.scene);
+  const bombSystem = new BombSystem(sceneMgr.scene);
 
   const instructor = new WarThunderInstructor({ x: 0, y: 0.04, z: -1 });
-  const aiFleet = new AiFleetManager(sceneMgr.scene, i16Template, mission.winScore * SCORE_AIRCRAFT_KILL);
+  const aiFleet = new AiFleetManager(
+    sceneMgr.scene,
+    FLYABLE_IDS.map((id) => ({
+      spec: AIRCRAFT_SPECS[id],
+      template: templates.get(id)!,
+      livery: LIVERIES.ussr_classic,
+    })),
+    mission.winScore * SCORE_AIRCRAFT_KILL,
+  );
   const ejection = new PilotEjectionSystem(sceneMgr.scene);
   const queryGroundHeight = (x: number, z: number): number => queryTerrainForPhysics(x, z).height;
   const shadowTargetTmp = new THREE.Vector3();
@@ -263,6 +290,7 @@ let playerSpawnGraceSec = 0;
 
   const respawnPlayer = (airborne = false) => {
     debris.clear();
+    bombSystem.clear();
     if (airborne) {
       player.reset({ x: 0, y: 560, z: 2400 }, 0, 86, false);
       gearDown = false;
@@ -293,6 +321,133 @@ let playerSpawnGraceSec = 0;
     playerSpawnGraceSec = 8;
   };
 
+  // --- Ground war & ordnance state -----------------------------------------
+  /** Selected weapon station: machine guns or the wing bomb racks. */
+  let weapon: 'guns' | 'bombs' = 'guns';
+  /** Last frame's trigger state, so one press = one bomb, never a salvo. */
+  let prevFireHeld = false;
+  let bombSolution: BombSolution | null = null;
+  let groundScoreAt = -10;
+
+  /** Swaps the player's mount from the hangar (title screen only). */
+  const selectAircraft = (next: AircraftSpec) => {
+    if (next.id === spec.id || mode !== 'title') return;
+    sceneMgr.scene.remove(player.root);
+    spec = next;
+    player = createPlayerEntity(spec);
+    sceneMgr.scene.add(player.root);
+    cameraRig.setCockpitLayout(spec.cockpit);
+    bombSystem.clear();
+    weapon = 'guns';
+    prevFireHeld = false;
+    bombSolution = null;
+    gearDown = true;
+    flapsStage = 0;
+    input.throttle = 0;
+    player.flight.throttle = 0;
+    instructor.syncToNose(player.flight);
+    cameraRig.resetToFlight(player.flight);
+    respawnDelayTimer = 0;
+    deathCounted = false;
+    crashExploded = false;
+    hud.showToast(`${spec.nameRu} ready on the apron`, 1.8, 'info');
+  };
+
+  /** One bomb off the rack, retaining the aircraft's velocity. */
+  const dropPlayerBomb = (): void => {
+    const next = player.peekNextBomb();
+    if (!next) {
+      hud.showToast('BOMB RACKS EMPTY', 1.4, 'danger');
+      return;
+    }
+    const station = v3Add(player.flight.pos, qRotateVec(player.flight.quat, next.localPos));
+    const bomb = bombSystem.drop({
+      bombId: next.bombId,
+      pos: { x: station.x, y: station.y - 0.1, z: station.z },
+      vel: player.flight.vel,
+      team: 'blue',
+      ownerId: 'player',
+      quat: player.flight.quat,
+    });
+    if (!bomb) return;
+    player.releaseNextBomb();
+    cameraRig.addShake(0.12);
+    sound.playGearOrFlaps();
+    hud.showToast(`BOMB AWAY · ${bomb.spec.name}`, 1.5, 'info');
+  };
+
+  /** Resolves a bomb on the ground: blast VFX, base/unit damage, team points. */
+  const resolveBombImpact = (impact: BombImpact) => {
+    const scale = Math.min(2.1, 0.75 + impact.spec.massKg / 140);
+    vfx.spawnExplosion(impact.pos, scale);
+    for (let i = 0; i < 5; i++) {
+      vfx.spawnPuff(
+        {
+          x: impact.pos.x + (Math.random() - 0.5) * impact.spec.blastRadiusM * 0.7,
+          y: impact.pos.y + 0.6 + Math.random() * 3,
+          z: impact.pos.z + (Math.random() - 0.5) * impact.spec.blastRadiusM * 0.7,
+        },
+        { x: 0, y: 4 + Math.random() * 5, z: 0 },
+        0x6b6255,
+        3,
+        16 + impact.spec.blastRadiusM * 0.4,
+        1.9,
+      );
+    }
+    const result = groundBattle.applyBombImpact(impact);
+    const camDist = v3Len(v3Sub(impact.pos, sceneMgr.camera.position));
+    if (camDist < 900) cameraRig.addShake(Math.max(0, 0.5 - camDist / 1800));
+
+    if (result.score > 0) aiFleet.addTeamScore(result.team, result.score);
+    const parts: string[] = [];
+    if (result.infantryKills > 0) parts.push(`${result.infantryKills} infantry`);
+    if (result.aaKills > 0) parts.push(`${result.aaKills} AA`);
+    if (result.baseDamageTnt > 0 && result.baseName) {
+      const base = groundBattle.bases.find((b) => b.name === result.baseName);
+      const pct = base ? Math.round((base.durabilityTnt / base.maxDurabilityTnt) * 100) : 0;
+      parts.push(`${result.baseName} ${pct}%`);
+    }
+    if (parts.length > 0) {
+      const style = result.baseDestroyed ? 'kill' : result.infantryKills + result.aaKills > 0 ? 'crit' : 'hit';
+      hud.showToast(`${parts.join(' · ')}  +${result.score}`, 2.4, style);
+      sound.playKillConfirm();
+    }
+  };
+
+  /** Damage from a ground hit is applied to a plausible airframe part. */
+  const applyGroundHitToPlayer = (damage: number, worldPos: { x: number; y: number; z: number }) => {
+    if (player.damage.destroyed) return;
+    const table: PartId[] = ['fuselage', 'fuselage', 'wing_l', 'wing_r', 'engine', 'tail_h_l', 'fuselage'];
+    const part = table[Math.floor(Math.random() * table.length)];
+    const evs = applyPartDamage(
+      'player',
+      spec,
+      player.damage,
+      part,
+      damage,
+      player.flight.pos,
+      player.flight.quat,
+      player.flight.vel,
+      'ballistic',
+    );
+    player.handleDamageEvents(evs, debris);
+    processDamageNotifications(evs, true);
+    vfx.spawnImpactSparks(worldPos);
+  };
+
+  /** Switch between the gun battery and the bomb racks (X key or tap on the strip). */
+  const toggleWeapon = () => {
+    if (mode !== 'flight') return;
+    weapon = weapon === 'guns' ? 'bombs' : 'guns';
+    prevFireHeld = true; // never drop a bomb from the same press that switched to it
+    sound.playReloadClick();
+    hud.showToast(
+      weapon === 'guns' ? 'Weapon: GUNS' : `Weapon: BOMBS · ${player.bombsRemaining} left`,
+      1.4,
+      'info',
+    );
+  };
+
   hud = new HudView(hudRoot, {
     onOpenSettings: () => {
       mode = 'paused';
@@ -303,6 +458,7 @@ let playerSpawnGraceSec = 0;
     onInstallPwa: () => {
       void triggerInstallPwa();
     },
+    onToggleWeapon: () => toggleWeapon(),
   });
 
   const mobileControls = new MobileControls(mobileRoot, input, () => sound.unlock());
@@ -346,12 +502,15 @@ let playerSpawnGraceSec = 0;
     },
     onPlayAgain: () => {
       aiFleet.resetMatch();
+      groundBattle.reset();
+      bombSystem.clear();
       playerKills = 0;
       playerDeaths = 0;
       playerBalloons = 0;
       respawnPlayer(false);
       startActiveFlight(true);
     },
+    onSelectAircraft: (next) => selectAircraft(next),
     onSettingsChanged: applySettings,
     onHourScrub: (hour: number) => {
       settings.customHour = hour;
@@ -419,7 +578,6 @@ let playerSpawnGraceSec = 0;
 
   applySettings(settings);
 
-  let lastHitToastTime = -1;
   const processDamageNotifications = (evs: DamageEvent[], isPlayerTarget: boolean) => {
     for (const ev of evs) {
       if (ev.reason !== 'overheat' && (ev.wasDetached || ev.severity !== 'hit' || Math.random() < 0.35)) {
@@ -427,29 +585,27 @@ let playerSpawnGraceSec = 0;
       }
 
       if (isPlayerTarget) {
+        // Own-aircraft damage is conveyed only through the paper-doll, the
+        // oil/fuel gauges and the audio/visual cues: no damage text toasts.
         if (ev.severity === 'fatal') {
           sound.playKillConfirm();
           cameraRig.addShake(0.85);
           if (ev.partId !== 'pilot') {
             vfx.spawnExplosion(player.flight.pos, 1.3);
           }
-          if (ev.partId === 'pilot') {
-            hud.showToast('PILOT KNOCKED OUT', 3.0, 'danger');
-          }
         } else if (ev.wasDetached) {
           sound.playWingRip();
           cameraRig.addShake(0.75);
-          hud.showToast(`Detached: ${spec.parts[ev.partId].labelRu}`, 2.6, 'danger');
         } else if (ev.severity === 'critical') {
           sound.playCriticalHit();
           cameraRig.addShake(0.38);
-          if (ev.partId === 'fuel_tank') hud.showToast('FUEL TANK LEAKING!', 2.4, 'danger');
-          else if (ev.partId === 'engine') hud.showToast('ENGINE / OIL DAMAGED!', 2.4, 'danger');
         } else if (ev.reason === 'ballistic') {
           sound.playHitConfirm();
           cameraRig.addShake(0.10);
         }
       } else if (ev.attackerId === 'player') {
+        // Enemy damage feedback: white hit cross at screen centre, plus a
+        // white centred confirmation on critical hits / kills.
         hud.triggerHitMarker(ev.severity);
         if (ev.severity === 'fatal') {
           playerKills++;
@@ -457,24 +613,12 @@ let playerSpawnGraceSec = 0;
           killedByPlayerIds.add(ev.targetId);
           hud.pushKillFeed('YOU', 'blue', spec.nameRu, 'red');
           vfx.spawnExplosion(ev.worldPos, 1.25);
-          const note =
-            ev.partId === 'pilot'
-              ? 'PILOT KNOCKED OUT'
-              : ev.partId === 'wing_l' || ev.partId === 'wing_r'
-                ? 'WING SEVERED'
-                : ev.partId === 'tail_v' || ev.partId === 'tail_h_l' || ev.partId === 'tail_h_r'
-                  ? 'TAIL SEVERED'
-                  : spec.nameRu;
-          hud.showToast(`AIRCRAFT DESTROYED · ${note}`, 3.2, 'kill');
+          hud.showHitConfirm('AIRCRAFT DESTROYED', 1.6);
         } else if (ev.severity === 'critical') {
           sound.playCriticalHit();
-          hud.showToast(`CRITICAL HIT: ${spec.parts[ev.partId].labelRu}`, 2.5, 'crit');
+          hud.showHitConfirm('CRITICAL HIT', 1.1);
         } else {
           sound.playHitConfirm();
-          if (elapsedTime - lastHitToastTime >= 0.45) {
-            lastHitToastTime = elapsedTime;
-            hud.showToast('HIT', 1.0, 'hit');
-          }
         }
         if (ev.wasDetached && ev.severity !== 'fatal') {
           sound.playWingRip();
@@ -553,6 +697,35 @@ let playerSpawnGraceSec = 0;
     setScoresForTest: (blue: number, red: number) => {
       aiFleet.setScoresForTest(blue, red);
     },
+    selectAircraft: (id: string) => {
+      const found = FLYABLE_IDS.map((f) => AIRCRAFT_SPECS[f]).find((s) => s.id === id);
+      if (!found) return false;
+      menus.setSelectedAircraft(id);
+      selectAircraft(found);
+      return spec.id === id;
+    },
+    getSelectedAircraft: () => ({ id: spec.id, name: spec.nameRu }),
+    setWeapon: (w: 'guns' | 'bombs') => {
+      weapon = w;
+    },
+    hitConfirmForTest: (text: string, severity: 'hit' | 'critical' | 'fatal' = 'critical') => {
+      hud.triggerHitMarker(severity);
+      if (severity !== 'hit') hud.showHitConfirm(text, 3);
+    },
+    dropBomb: () => dropPlayerBomb(),
+    getCombatState: () => ({
+      weapon,
+      bombsRemaining: player.bombsRemaining,
+      bombSolution: bombSolution
+        ? { point: bombSolution.point, timeSec: Number(bombSolution.timeSec.toFixed(2)) }
+        : null,
+      bases: groundBattle.baseStatus,
+      groundTargets: groundBattle.targets.length,
+      groundDestroyed: groundBattle.targets.filter((t) => t.destroyed).length,
+      blueScore: aiFleet.blueScore,
+      redScore: aiFleet.redScore,
+      weaponToggle: 'KeyX',
+    }),
     openSettings: (inFlight = true) => {
       mode = 'paused';
       input.setFlightActive(false);
@@ -770,7 +943,7 @@ let playerSpawnGraceSec = 0;
         if (player.flight.isOnGround) {
           hud.showToast('Landing Gear Locked on Ground', 1.6, 'danger');
         } else if (player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached) {
-          hud.showToast('Landing Gear Ripped · Return to Runway', 2.0, 'danger');
+          // Gear is gone: the paper-doll shows it, no damage text toast.
         } else {
           gearDown = !gearDown;
           sound.playGearOrFlaps();
@@ -779,7 +952,7 @@ let playerSpawnGraceSec = 0;
       }
       if (actions.cycleFlapsPressed) {
         if (player.flight.flapsDamaged) {
-          hud.showToast('Flaps Ripped · Return to Runway', 1.8, 'danger');
+          // Flaps are gone: visible on the paper-doll, no damage text toast.
         } else {
           flapsStage = ((flapsStage + 1) % 3) as FlapsStage;
           sound.playGearOrFlaps();
@@ -797,6 +970,16 @@ let playerSpawnGraceSec = 0;
           hud.showToast('Reloading Belts…', 2.0);
         }
       }
+      if (actions.weaponTogglePressed) {
+        toggleWeapon();
+      }
+      // Bombs are released on the rising edge of the trigger: one press, one
+      // bomb, exactly like the War Thunder bomb button.
+      const fireHeld = actions.firing && !player.damage.destroyed && !ejection.active;
+      if (weapon === 'bombs' && fireHeld && !prevFireHeld && !player.flight.isOnGround) {
+        dropPlayerBomb();
+      }
+      prevFireHeld = fireHeld;
       // Hold-J 2.0s War Thunder bailout / ejection (or decay when released)
       if (ejection.active) {
         bailHoldSec = 0;
@@ -938,7 +1121,7 @@ let playerSpawnGraceSec = 0;
           flapsStage = 0;
           sound.playWingRip();
           cameraRig.addShake(0.45);
-          hud.showToast('Flaps Ripped by Airflow!', 2.6, 'danger');
+          // No damage text toast: flaps show up on the paper-doll.
         }
         player.handleDamageEvents(pEvs, debris);
         processDamageNotifications(pEvs, true);
@@ -1016,7 +1199,7 @@ let playerSpawnGraceSec = 0;
           player.flight,
           player.damage,
           player.guns,
-          actions.firing && !player.damage.destroyed && !ejection.active,
+          actions.firing && weapon === 'guns' && !player.damage.destroyed && !ejection.active,
           fixedDt,
           player.team,
         );
@@ -1046,6 +1229,22 @@ let playerSpawnGraceSec = 0;
         for (const wh of bRes.worldHits) {
           if (wh.isWater) vfx.spawnWaterSplash(wh.pos.x, wh.pos.z);
           else vfx.spawnImpactSparks(wh.pos);
+          // Strafing pass: player bullets landing on a trench or battery count.
+          if (wh.ownerId === 'player' && !wh.isWater) {
+            const struck = groundBattle.applyGunHit(wh.pos);
+            if (struck.score > 0) {
+              aiFleet.addTeamScore('blue', struck.score);
+              if (elapsedTime - groundScoreAt > 0.3) {
+                groundScoreAt = elapsedTime;
+                hud.showToast(
+                  struck.aa > 0 ? `AA BATTERY DESTROYED · +${struck.score}` : `INFANTRY ELIMINATED · +${struck.score}`,
+                  1.5,
+                  struck.aa > 0 ? 'crit' : 'kill',
+                );
+                sound.playHitConfirm();
+              }
+            }
+          }
         }
       }
 
@@ -1156,16 +1355,11 @@ let playerSpawnGraceSec = 0;
           playerDeaths++;
           aiFleet.notifyKill('blue');
           if (!ejection.active) {
-            hud.pushKillFeed('Enemy', 'red', 'YOU (I-16)', 'blue');
-            hud.showToast(
-              player.damage.pilotDead
-                ? 'Pilot Knocked Out · Returning to Allied Runway…'
-                : 'Aircraft Destroyed · Hold J to Bail Out…',
-              2.8,
-              'danger',
-            );
+            hud.pushKillFeed('Enemy', 'red', `YOU (${spec.nameRu})`, 'blue');
+            // No death text banner: the kill feed row and the bail-out ring
+            // are the only feedback (the aircraft itself is visibly dead).
           } else {
-            hud.pushKillFeed('BAILOUT', 'blue', 'YOU (I-16)', 'blue');
+            hud.pushKillFeed('BAILOUT', 'blue', `YOU (${spec.nameRu})`, 'blue');
           }
         }
         if (
@@ -1183,7 +1377,7 @@ let playerSpawnGraceSec = 0;
         ejection.update(realDt, getVisualTerrainHeight);
         if (ejection.isFinished() && aiFleet.matchWinner === null) {
           respawnPlayer(false);
-          hud.showToast('Safe Landing · I-16 on Runway', 2.2);
+          hud.showToast(`Safe Landing · ${spec.nameRu} on Runway`, 2.2);
         }
       } else if (player.damage.destroyed && bailHoldSec <= 0) {
         // Keep the death camera above the terrain while the wreck tumbles.
@@ -1222,6 +1416,74 @@ let playerSpawnGraceSec = 0;
           vfx.spawnExplosion(pos, 1.35);
         },
       });
+
+      // --- Ground war: AA fire, flak bursts, falling ordnance ---------------
+      const airSamples = [
+        {
+          id: player.id,
+          team: 'blue' as const,
+          pos: player.flight.pos,
+          vel: player.flight.vel,
+          speedKmh: player.flight.iasKmh,
+        },
+        ...aiFleet.flying
+          .filter((s) => s.respawnTimer <= 0 && !s.entity.damage.destroyed)
+          .map((s) => ({
+            id: s.entity.id,
+            team: s.team,
+            pos: s.entity.flight.pos,
+            vel: s.entity.flight.vel,
+            speedKmh: s.entity.flight.iasKmh,
+          })),
+      ];
+      const groundRes = groundBattle.step(frameDt, airSamples);
+      for (const burst of groundRes.bursts) {
+        vfx.spawnPuff(burst.pos, { x: 0, y: 1.5, z: 0 }, 0x35342f, 4, 24, 1.6);
+        if (Math.random() < 0.4) vfx.spawnImpactSparks(burst.pos);
+      }
+      for (const hit of groundRes.hits) {
+        if (hit.targetId === 'player') {
+          applyGroundHitToPlayer(hit.damage, hit.pos);
+          continue;
+        }
+        const slot = aiFleet.flying.find((s) => s.entity.id === hit.targetId);
+        if (!slot) continue;
+        const evs = applyPartDamage(
+          slot.entity.id,
+          slot.entity.spec,
+          slot.entity.damage,
+          'fuselage',
+          hit.damage * 0.6,
+          slot.entity.flight.pos,
+          slot.entity.flight.quat,
+          slot.entity.flight.vel,
+          'ballistic',
+        );
+        slot.entity.handleDamageEvents(evs, debris);
+        aiFleet.notifyHit(slot.entity.id);
+      }
+
+      for (const impact of bombSystem.step(frameDt, getVisualTerrainHeight)) {
+        resolveBombImpact(impact);
+      }
+
+      // Bombsight: predict where the next released bomb lands, but only when
+      // the aircraft is low enough for the sight to be readable.
+      bombSolution = null;
+      if (weapon === 'bombs' && !player.damage.destroyed) {
+        const next = player.peekNextBomb();
+        const agl = player.flight.pos.y - getVisualTerrainHeight(player.flight.pos.x, player.flight.pos.z);
+        const bombSpec = next ? getBombSpec(next.bombId) : undefined;
+        if (next && bombSpec && agl > 6 && agl < 1600) {
+          const station = v3Add(player.flight.pos, qRotateVec(player.flight.quat, next.localPos));
+          bombSolution = predictBombImpact(
+            bombSpec,
+            { x: station.x, y: station.y - 0.1, z: station.z },
+            player.flight.vel,
+            getVisualTerrainHeight,
+          );
+        }
+      }
 
       const teamCounts = aiFleet.getTeamCounts(player);
       if (teamCounts.matchWinner !== null) {
@@ -1298,6 +1560,16 @@ let playerSpawnGraceSec = 0;
         teamCounts,
         cameraRig.mode === 'hood' && !ejection.active,
         ejection.active,
+        {
+          weapon,
+          bombsRemaining: player.bombsRemaining,
+          bombName: (() => {
+            const next = player.peekNextBomb();
+            return next ? getBombSpec(next.bombId)?.name ?? '' : '';
+          })(),
+          bombSolution,
+          groundMarkers: groundBattle.getMarkers(player.flight.pos, player.team),
+        },
       );
       const gearBothRipped = player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached;
       mobileControls.sync(input.isTouchDevice(), input.throttle, gearDown && !gearBothRipped, flapsStage);

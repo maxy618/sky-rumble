@@ -38,12 +38,14 @@ function makeDummyTemplate(): THREE.Group {
   return g;
 }
 
-describe('Match to 20 Points Victory/Defeat Loop', () => {
-  it('awards points to opposing team up to MATCH_SCORE_LIMIT (20) and resets cleanly', () => {
-    expect(MATCH_SCORE_LIMIT).toBe(20);
+describe('Match to 2000 Points Victory/Defeat Loop', () => {
+  it('awards points to opposing team up to MATCH_SCORE_LIMIT and resets cleanly', () => {
+    expect(MATCH_SCORE_LIMIT).toBe(2000);
     const scene = new THREE.Scene();
     const tpl = makeDummyTemplate();
-    const fleet = new AiFleetManager(scene, tpl);
+    const fleet = new AiFleetManager(scene, [
+      { spec: AIRCRAFT_SPECS.i16_type10, template: tpl, livery: LIVERIES.ussr_classic },
+    ]);
     const player = new AircraftEntity(
       'player',
       AIRCRAFT_SPECS.i16_type10,
@@ -66,7 +68,7 @@ describe('Match to 20 Points Victory/Defeat Loop', () => {
       fleet.notifyKill('red');
     }
     const afterWin = fleet.getTeamCounts(player);
-    expect(afterWin.blueScore).toBe(20);
+    expect(afterWin.blueScore).toBe(2000);
     expect(afterWin.matchWinner).toBe('blue');
 
     // Further kills after match ends do not overshoot 20 or overwrite winner

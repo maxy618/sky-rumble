@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AircraftSpec, PartId } from '../data/aircraft';
+import { getBombSpec } from '../data/bombs';
 import { QualityPreset } from '../input/settings';
 import { BaseVehicleEntity } from './baseVehicleEntity';
 import { CockpitInteriorRig, createCockpitInterior } from './cockpitInterior';
+import { createBombMesh } from './bombMesh';
+import { buildProceduralAircraft, buildProceduralLodGeometry } from './proceduralAircraft';
 import { LiverySpec } from '../data/liveries';
 import { FlightState, createFlightState } from '../physics/aerodynamics';
 import { createGunRuntimes } from '../physics/ballistics';
@@ -246,8 +249,15 @@ function buildLowPolyI16LodGeo(livery: LiverySpec, includeGear: boolean): THREE.
   return merged;
 }
 
-function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: LiverySpec): AircraftBlueprint {
-  const existing = blueprintCache.get(livery.id);
+function getOptimizedAircraftBlueprint(
+  templateScene: THREE.Group,
+  livery: LiverySpec,
+  spec: AircraftSpec,
+): AircraftBlueprint {
+  // Keyed by model *and* livery: two aircraft types sharing a livery must never
+  // hand back each other's articulated template or LOD proxies.
+  const cacheKey = `${spec.id}:${livery.id}`;
+  const existing = blueprintCache.get(cacheKey);
   if (existing) return existing;
 
   const sharedMat = getSharedToyMaterial({
@@ -402,8 +412,12 @@ function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: Liver
   addFlapHingeShroud('wing_l', 'flap_l');
   addFlapHingeShroud('wing_r', 'flap_r');
 
-  const lodFlyingGeo = buildLowPolyI16LodGeo(livery, false);
-  const lodParkedGeo = buildLowPolyI16LodGeo(livery, true);
+  const lodFlyingGeo = spec.proceduralModel
+    ? buildProceduralLodGeometry(spec, livery, false)
+    : buildLowPolyI16LodGeo(livery, false);
+  const lodParkedGeo = spec.proceduralModel
+    ? buildProceduralLodGeometry(spec, livery, true)
+    : buildLowPolyI16LodGeo(livery, true);
   for (const g of parkedGeos) g.dispose();
 
   const bp: AircraftBlueprint = {
@@ -412,7 +426,7 @@ function getOptimizedAircraftBlueprint(templateScene: THREE.Group, livery: Liver
     lodParkedGeo,
     sharedMat,
   };
-  blueprintCache.set(livery.id, bp);
+  blueprintCache.set(cacheKey, bp);
   return bp;
 }
 
@@ -434,6 +448,15 @@ export function preloadAircraftModel(modelPath: string): Promise<THREE.Group> {
 
 export function preloadI16Model(modelPath: string): Promise<THREE.Group> {
   return preloadAircraftModel(modelPath);
+}
+
+/**
+ * Resolves the source scene for any aircraft: a cached GLB when the spec has a
+ * model path, otherwise the procedural builder (I-153, LaGG-3).
+ */
+export async function loadAircraftTemplate(spec: AircraftSpec): Promise<THREE.Group> {
+  if (spec.proceduralModel) return buildProceduralAircraft(spec);
+  return preloadAircraftModel(spec.modelPath);
 }
 
 export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
@@ -463,6 +486,10 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
   private pilotEjected = false;
   private bodyMeshes: THREE.Mesh[] = [];
   private shadowsEnabled = true;
+  /** Bomb meshes hung on the racks, in drop order (null once released). */
+  private bombVisuals: THREE.Object3D[] = [];
+  private bombRackOfVisual: number[] = [];
+  private bombVisualAlive: boolean[] = [];
 
   constructor(
     id: string,
@@ -486,18 +513,98 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     this.damage = createDamageState(spec);
     this.guns = createGunRuntimes(spec);
 
-    const bp = getOptimizedAircraftBlueprint(templateScene, livery);
+    const bp = getOptimizedAircraftBlueprint(templateScene, livery, spec);
     this.articulatedRoot = bp.articulatedTemplate.clone(true);
     this.root.add(this.articulatedRoot);
 
     this.setupMaterialsAndOutlines(bp);
     this.bindNodes();
     this.createMuzzleFlashes();
+    this.attachBombVisuals();
     if (this.isPlayer) {
-      this.cockpitInterior = createCockpitInterior();
+      this.cockpitInterior = createCockpitInterior(this.spec.cockpit);
       this.articulatedRoot.add(this.cockpitInterior.group);
     }
     this.syncVisuals();
+  }
+
+  /** Hangs one mesh per carried bomb under its rack's station. */
+  private attachBombVisuals(): void {
+    const racks = this.spec.bombs;
+    if (!racks || racks.length === 0) return;
+    racks.forEach((rack, rackIndex) => {
+      const bombSpec = getBombSpec(rack.bombId);
+      if (!bombSpec) return;
+      for (let i = 0; i < rack.count; i++) {
+        const { group, lengthM } = createBombMesh(bombSpec);
+        const spread = rack.count > 1 ? (i - (rack.count - 1) / 2) * rack.spacingM : 0;
+        group.position.set(
+          rack.localPos[0] + spread,
+          rack.localPos[1] - lengthM * 0.32,
+          rack.localPos[2],
+        );
+        group.rotation.set(0, 0, 0);
+        group.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            (o as THREE.Mesh).castShadow = true;
+            (o as THREE.Mesh).receiveShadow = true;
+          }
+        });
+        this.articulatedRoot.add(group);
+        this.bombVisuals.push(group);
+        this.bombRackOfVisual.push(rackIndex);
+        this.bombVisualAlive.push(true);
+      }
+    });
+  }
+
+  public get bombsRemaining(): number {
+    return this.bombVisualAlive.reduce((n, alive) => n + (alive ? 1 : 0), 0);
+  }
+
+  public get bombCapacity(): number {
+    return this.bombVisualAlive.length;
+  }
+
+  /** Peeks at the next bomb without releasing it (bombsight prediction). */
+  public peekNextBomb(): { localPos: Vec3; bombId: string } | null {
+    const racks = this.spec.bombs;
+    if (!racks) return null;
+    for (let i = 0; i < this.bombVisualAlive.length; i++) {
+      if (!this.bombVisualAlive[i]) continue;
+      const visual = this.bombVisuals[i];
+      const rack = racks[this.bombRackOfVisual[i]];
+      if (!visual || !rack) continue;
+      return {
+        localPos: { x: visual.position.x, y: visual.position.y, z: visual.position.z },
+        bombId: rack.bombId,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Releases the next armed bomb. Returns its aircraft-space station and bomb
+   * id, or null when the racks are empty.
+   */
+  public releaseNextBomb(): { localPos: Vec3; bombId: string } | null {
+    const next = this.peekNextBomb();
+    if (!next) return null;
+    for (let i = 0; i < this.bombVisualAlive.length; i++) {
+      if (!this.bombVisualAlive[i]) continue;
+      this.bombVisualAlive[i] = false;
+      this.bombVisuals[i].visible = false;
+      break;
+    }
+    return next;
+  }
+
+  /** Restores every bomb (rearm on the runway, respawn, match reset). */
+  public resetBombs(): void {
+    for (let i = 0; i < this.bombVisuals.length; i++) {
+      this.bombVisualAlive[i] = true;
+      this.bombVisuals[i].visible = true;
+    }
   }
 
   public getWorldPosition(): Vec3 {
@@ -711,27 +818,34 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       if (found) this.nodes[n] = found;
     }
     this.propMesh = this.nodes.propeller ?? null;
-    // Yak-9 / I-16 props are 3-blade: the GLB ships 2 blades, so clone a third
-    // blade (with its tip) and space all three at 120°. Runs once per entity on
-    // its own cloned template; shared geometry/materials keep it cheap.
-    if (this.propMesh && !this.propMesh.getObjectByName('prop_blade_3')) {
+    // Templates ship two blades (one + mirrored). The I-153 really flew a
+    // two-blade prop; the fighters use three, so clone the missing blades and
+    // space the whole set evenly. Runs once per entity on its own clone.
+    if (this.propMesh) {
+      const bladeCount = this.spec.propBlades ?? 3;
       const blade1 = this.propMesh.getObjectByName('prop_blade_1');
       const bladeM1 = this.propMesh.getObjectByName('prop_blade_-1');
       if (blade1) {
-        // GLB blade_1 points along +Y with its tip baked in. Hide the raw
-        // mirrored -Y blade and clone blade_1 twice so all three blades and
-        // yellow tips are identical and exactly 120° apart around the hub.
         const baseAngle = blade1.rotation.z;
-        const third = (Math.PI * 2) / 3;
+        const step = (Math.PI * 2) / bladeCount;
         if (bladeM1) bladeM1.visible = false;
-        const blade3 = blade1.clone(true);
-        blade3.name = 'prop_blade_3';
-        blade3.rotation.z = baseAngle + third;
-        this.propMesh.add(blade3);
-        const blade4 = blade1.clone(true);
-        blade4.name = 'prop_blade_4';
-        blade4.rotation.z = baseAngle + third * 2;
-        this.propMesh.add(blade4);
+        for (let i = 2; i < bladeCount; i++) {
+          const name = `prop_blade_${i}`;
+          let blade = this.propMesh.getObjectByName(name);
+          if (!blade) {
+            blade = blade1.clone(true);
+            blade.name = name;
+            this.propMesh.add(blade);
+          }
+          blade.visible = true;
+          blade.rotation.z = baseAngle + step * i;
+        }
+        // A two-blade prop has no clone to make: reveal the mirrored blade and
+        // put it exactly opposite blade 1.
+        if (bladeCount === 2 && bladeM1) {
+          bladeM1.visible = true;
+          bladeM1.rotation.z = baseAngle + Math.PI;
+        }
       }
     }
     const pb = this.nodes.prop_blur;
@@ -767,6 +881,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     for (const key of Object.keys(this.nodes)) {
       this.nodes[key].visible = true;
     }
+    this.resetBombs();
     this.root.visible = true;
     this.articulatedRoot.visible = true;
     if (this.lodMesh) this.lodMesh.visible = false;
@@ -790,6 +905,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     for (const key of Object.keys(this.nodes)) {
       this.nodes[key].visible = true;
     }
+    this.resetBombs();
     this.applyCockpitVisibility();
   }
 
@@ -842,6 +958,22 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
       const node = this.nodes[pSpec.visualNodeName];
       if (node) {
         node.visible = !this.damage.parts[partId].detached;
+      }
+    }
+
+    // Bombs follow their rack's wing: a detached wing must not keep its bombs.
+    const racks = this.spec.bombs;
+    if (racks && this.bombVisuals.length > 0) {
+      for (let i = 0; i < this.bombVisuals.length; i++) {
+        if (!this.bombVisualAlive[i]) continue;
+        const rack = racks[this.bombRackOfVisual[i]];
+        const wingDetached =
+          rack.attachedTo === 'wing_l'
+            ? this.damage.parts.wing_l.detached
+            : rack.attachedTo === 'wing_r'
+              ? this.damage.parts.wing_r.detached
+              : false;
+        this.bombVisuals[i].visible = !wingDetached;
       }
     }
 

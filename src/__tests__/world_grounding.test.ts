@@ -18,52 +18,52 @@ import {
 
 describe('World Grounding, Twin-Frontline Theatre & Performance Budget', () => {
   it('anchors all 4 bridges solidly into terrain on both ends while clearing water underneath', () => {
-    // Western Harbor Arch Bridge (-240, -1080, len=360, deckY=24.4)
-    expect(getVisualTerrainHeight(-240, -885)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(-240, -1275)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(-240, -1080)).toBeLessThan(-3.0);
+    // Western Harbor Arch Bridge (-480, -2160, len=720, deckY=48.8)
+    expect(getVisualTerrainHeight(-480, -1770)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(-480, -2550)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(-480, -2160)).toBeLessThan(-3.0);
 
-    // Eastern Industrial Rail Bridge (460, -1080, len=360, deckY=20.4)
-    expect(getVisualTerrainHeight(460, -885)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(460, -1275)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(460, -1080)).toBeLessThan(-3.0);
+    // Eastern Industrial Rail Bridge (920, -2160, len=720, deckY=40.8)
+    expect(getVisualTerrainHeight(920, -1770)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(920, -2550)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(920, -2160)).toBeLessThan(-3.0);
 
-    // West Bay Arch Bridge (-1120, -1080, len=360, deckY=24.4)
-    expect(getVisualTerrainHeight(-1120, -885)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(-1120, -1275)).toBeGreaterThan(10.0);
-    expect(getVisualTerrainHeight(-1120, -1080)).toBeLessThan(-3.0);
+    // West Bay Arch Bridge (-2240, -2160, len=720, deckY=48.8)
+    expect(getVisualTerrainHeight(-2240, -1770)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(-2240, -2550)).toBeGreaterThan(10.0);
+    expect(getVisualTerrainHeight(-2240, -2160)).toBeLessThan(-3.0);
 
-    // Eastern Canyon Stone Viaduct (1650, -180, len=380, deckY=66)
-    expect(getVisualTerrainHeight(1480, -180)).toBeGreaterThan(64.0);
-    expect(getVisualTerrainHeight(1480, -180)).toBeLessThan(69.0);
-    expect(getVisualTerrainHeight(1820, -180)).toBeGreaterThan(64.0);
-    expect(getVisualTerrainHeight(1820, -180)).toBeLessThan(69.0);
+    // Eastern Canyon Stone Viaduct (3300, -360, len=760, deckY=132)
+    expect(getVisualTerrainHeight(2960, -360)).toBeGreaterThan(130.0);
+    expect(getVisualTerrainHeight(2960, -360)).toBeLessThan(140.0);
+    expect(getVisualTerrainHeight(3640, -360)).toBeGreaterThan(130.0);
+    expect(getVisualTerrainHeight(3640, -360)).toBeLessThan(140.0);
     expect(getVisualTerrainHeight(WORLD_LANDMARKS.canyonViaduct.x, WORLD_LANDMARKS.canyonViaduct.z)).toBeLessThan(-3.0);
   });
 
   it('seats all 4 runways, downtown, industrial city, quays, dam, cliffside lighthouse & alpine peaks', () => {
-    expect(RUNWAY_BOUNDS.maxZ - RUNWAY_BOUNDS.minZ).toBe(1400);
-    expect(ENEMY_RUNWAY_BOUNDS.maxZ - ENEMY_RUNWAY_BOUNDS.minZ).toBe(1350);
-    expect(isOnAlliedRunway(0, 2850)).toBe(true);
-    expect(isOnAlliedRunway(-2650, 1625)).toBe(true);
-    expect(isOnEnemyRunway(0, -2975)).toBe(true);
-    expect(isOnEnemyRunway(2550, -1975)).toBe(true);
+    expect(RUNWAY_BOUNDS.maxZ - RUNWAY_BOUNDS.minZ).toBe(2800);
+    expect(ENEMY_RUNWAY_BOUNDS.maxZ - ENEMY_RUNWAY_BOUNDS.minZ).toBe(2700);
+    expect(isOnAlliedRunway(0, 5700)).toBe(true);
+    expect(isOnAlliedRunway(20, 6000)).toBe(true);
+    expect(isOnEnemyRunway(0, -5950)).toBe(true);
+    expect(isOnEnemyRunway(-20, -6000)).toBe(true);
 
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.industrial.x, WORLD_LANDMARKS.industrial.z)).toBeCloseTo(14.0, 0);
-    expect(getVisualTerrainHeight(-1020, -710)).toBeGreaterThan(3.0);
-    expect(getVisualTerrainHeight(-1020, -860)).toBeLessThan(-2.5);
-    expect(getVisualTerrainHeight(1650, 180)).toBeLessThan(-2.0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.reservoir.x, WORLD_LANDMARKS.reservoir.z)).toBeCloseTo(30.0, 0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.castle.x, WORLD_LANDMARKS.castle.z)).toBeGreaterThan(159.0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.castle.x, WORLD_LANDMARKS.castle.z)).toBeLessThan(166.0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.observatory.x, WORLD_LANDMARKS.observatory.z)).toBeGreaterThan(202.0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.observatory.x, WORLD_LANDMARKS.observatory.z)).toBeLessThan(208.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.industrial.x, WORLD_LANDMARKS.industrial.z)).toBeCloseTo(28.0, 0);
+    expect(getVisualTerrainHeight(-2040, -1420)).toBeGreaterThan(3.0);
+    expect(getVisualTerrainHeight(-2040, -1720)).toBeLessThan(-2.5);
+    expect(getVisualTerrainHeight(3300, 360)).toBeLessThan(-2.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.reservoir.x, WORLD_LANDMARKS.reservoir.z)).toBeCloseTo(60.0, 0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.castle.x, WORLD_LANDMARKS.castle.z)).toBeGreaterThan(318.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.castle.x, WORLD_LANDMARKS.castle.z)).toBeLessThan(332.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.observatory.x, WORLD_LANDMARKS.observatory.z)).toBeGreaterThan(404.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.observatory.x, WORLD_LANDMARKS.observatory.z)).toBeLessThan(416.0);
     expect(getVisualTerrainHeight(WORLD_LANDMARKS.carrier.x, WORLD_LANDMARKS.carrier.z)).toBeLessThan(-4.0);
 
-    // Cliffside Lighthouse perched at y=28m with deep sea to East and South (bay channel)
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x, WORLD_LANDMARKS.lighthouse.z)).toBeCloseTo(28.0, 0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x + 520, WORLD_LANDMARKS.lighthouse.z)).toBeLessThan(-2.0);
-    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x, WORLD_LANDMARKS.lighthouse.z + 520)).toBeLessThan(-2.0);
+    // Cliffside Lighthouse perched at y=56m with deep sea to East and South (bay channel)
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x, WORLD_LANDMARKS.lighthouse.z)).toBeCloseTo(55.6, 0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x + 1040, WORLD_LANDMARKS.lighthouse.z)).toBeLessThan(-2.0);
+    expect(getVisualTerrainHeight(WORLD_LANDMARKS.lighthouse.x, WORLD_LANDMARKS.lighthouse.z + 1040)).toBeLessThan(-2.0);
   });
 
   it('batches world scene well within 144+ FPS draw call & material budget', () => {

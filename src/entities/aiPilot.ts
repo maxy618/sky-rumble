@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { AIRCRAFT_SPECS, PartId } from '../data/aircraft';
-import { LIVERIES } from '../data/liveries';
+import { AircraftSpec, PartId } from '../data/aircraft';
+import { LiverySpec } from '../data/liveries';
 import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
 import {
   BallisticsSystem,
@@ -66,6 +66,13 @@ const PATROL_RED: Vec3[][] = [
   ],
 ];
 
+/** One flyable type the AI squadrons can be equipped with. */
+export interface AirFleetType {
+  spec: AircraftSpec;
+  template: THREE.Group;
+  livery: LiverySpec;
+}
+
 export interface AiSlot {
   entity: AircraftEntity;
   instructor: WarThunderInstructor;
@@ -113,15 +120,21 @@ export class AiFleetManager {
   public redScore = 0;
   public matchWinner: 'blue' | 'red' | null = null;
 
-  private readonly templateScene: THREE.Group;
+  private readonly types: readonly AirFleetType[];
   private readonly scene: THREE.Scene;
 
-  constructor(scene: THREE.Scene, templateScene: THREE.Group, scoreLimit = MATCH_SCORE_LIMIT) {
+  constructor(scene: THREE.Scene, types: readonly AirFleetType[], scoreLimit = MATCH_SCORE_LIMIT) {
+    if (types.length === 0) throw new Error('AiFleetManager needs at least one aircraft type');
     this.scene = scene;
-    this.templateScene = templateScene;
+    this.types = types;
     this.scoreLimit = scoreLimit;
     this.spawnParkedTargets();
     this.spawnTeamSquadrons();
+  }
+
+  /** Aircraft type for a squadron index: the fleet mixes all Rank I types. */
+  private typeFor(index: number): AirFleetType {
+    return this.types[index % this.types.length];
   }
 
   private parkedSpots(): Array<{ x: number; y: number; z: number; yaw: number }> {
@@ -139,15 +152,15 @@ export class AiFleetManager {
   }
 
   private spawnParkedTargets(): void {
-    const spec = AIRCRAFT_SPECS.i16_type10;
     const spots = this.parkedSpots();
 
     spots.forEach((s, idx) => {
+      const type = this.typeFor(idx);
       const ent = new AircraftEntity(
         `parked_${idx}`,
-        spec,
-        LIVERIES.ussr_classic,
-        this.templateScene,
+        type.spec,
+        type.livery,
+        type.template,
         { x: s.x, y: s.y, z: s.z },
         s.yaw,
         0,
@@ -185,16 +198,15 @@ export class AiFleetManager {
   }
 
   private spawnTeamSquadrons(): void {
-    const spec = AIRCRAFT_SPECS.i16_type10;
-
     // 9 Allied AI fighters (Player + 9 AI = 10 BLUE), launching North from Allied Main.
     for (let i = 0; i < 9; i++) {
       const { pos, yaw, wps } = this.fleetSpawn('blue', i);
+      const type = this.typeFor(i);
       const ent = new AircraftEntity(
         `ally_${i}`,
-        spec,
-        LIVERIES.ussr_classic,
-        this.templateScene,
+        type.spec,
+        type.livery,
+        type.template,
         pos,
         yaw,
         88,
@@ -228,11 +240,12 @@ export class AiFleetManager {
     // 10 Enemy AI fighters (10 RED), launching South from Enemy Main.
     for (let i = 0; i < 10; i++) {
       const { pos, yaw, wps } = this.fleetSpawn('red', i);
+      const type = this.typeFor(i + 2);
       const ent = new AircraftEntity(
         `enemy_${i}`,
-        spec,
-        LIVERIES.ussr_classic,
-        this.templateScene,
+        type.spec,
+        type.livery,
+        type.template,
         pos,
         yaw,
         88,
@@ -383,7 +396,6 @@ export class AiFleetManager {
   }
 
   public step(ctx: AiStepContext): void {
-    const spec = AIRCRAFT_SPECS.i16_type10;
     const { dt, player, cameraPos, terrainQuery, debris, ballistics } = ctx;
     const combatTargets: AircraftEntity[] = [player, ...this.flying.filter((s) => s.respawnTimer <= 0).map((s) => s.entity)];
 
@@ -439,7 +451,7 @@ export class AiFleetManager {
         slot.killReported = true;
         slot.triggerHeld = false;
         this.notifyKill(slot.team);
-        ctx.onAircraftDown(slot.team, undefined, spec.nameRu, slot.entity.id);
+        ctx.onAircraftDown(slot.team, undefined, ent.spec.nameRu, slot.entity.id);
       }
 
       if (slot.evadeTimer > 0) slot.evadeTimer -= dt;
@@ -578,7 +590,7 @@ export class AiFleetManager {
 
         const instCmd = slot.instructor.update(
           ent.flight,
-          spec,
+          ent.spec,
           ent.damage,
           {
             roll: deadOrCrippled ? 0.35 : 0,
@@ -594,7 +606,7 @@ export class AiFleetManager {
           const prevAiPos = { ...ent.flight.pos };
           const evs = stepFlightPhysics(
             ent.flight,
-            spec,
+            ent.spec,
             ent.damage,
             {
               roll: clamp(instCmd.roll, -1, 1),

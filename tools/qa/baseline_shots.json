@@ -1,0 +1,6 @@
+﻿[
+ {"name":"overview_mid","cam":[0,3200,1500],"hour":11},
+ {"name":"ob_harbor","cam":[-1050,700,-220],"hour":11},
+ {"name":"ob_downtown","cam":[-40,900,-190],"hour":17.5},
+ {"name":"ob_airfield","cam":[0,500,2850],"hour":10}
+]

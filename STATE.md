@@ -1,0 +1,56 @@
+# STATE — Sky Rumble v0.6.0 Rank I USSR combined arms + v0.7.0 ground vehicles
+
+Last updated: 2026-12-17 08:34
+
+## Assumptions
+- Assumed: every uncommitted file in the repo is ours; v0.6.0 ships in its own commit/tag, then v0.7.0 in a
+  second commit/tag (user wants frequent releases). Mixed files (menus/main/styles) are backed up before
+  temporarily stripping v0.7.0 additions for the v0.6.0 build.
+- Assumed: parked aircraft keep their engine idling (prop spins) — HUD shows ENG 74°C, so not a bug.
+- Assumed: ground-vehicle milestone = v0.7.0, one vehicle per Rank I class that really existed
+  (heavy T-35, light BT-7, medium T-28, SPAA GAZ-AAA 4M); TD / ATGM-carrier / IFV slots reserved in the data
+  model but not populated (no ATGM carriers at Rank I). Specs researched from memory (web search was 403).
+- Assumed: ground vehicles are a hangar showcase (apron preview + roster cards + reserved slots) in v0.7.0;
+  driving/fighting in them is not part of this milestone.
+
+## v0.6.0 requirements ledger
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| 1 | 2 extra Rank I USSR aircraft (I-153, LaGG-3), toy low-poly, max fidelity | done | `proceduralAircraft.ts`, QA shots 04/05/06/06b (0 console errors) |
+| 2 | Hangar aircraft selection before flight | done | `menus.ts` cards; QA shots 01/02/03 |
+| 3 | Per-aircraft cockpit rework | done | `CockpitLayoutSpec`; QA shots 04/06 |
+| 4 | Ground war: trenches, infantry, AA, denser AA near enemy airfield | done | `groundBattle.ts`; QA 07 front: 48 targets, 0 errors |
+| 5 | Bombs only where carried, weapon selector, bombsight predictor | done | `bombs.ts`, `bombsAndGroundBattle.test.ts`; QA 08 bombsight solution 11.83 s |
+| 6 | Points victory, partial base damage scoring | done | `bombsAndGroundBattle.test.ts` 6/6 |
+| 7 | Infantry labelled ЦЕЛЬ, rest English | done | `groundBattle.ts#getMarkers`; QA 07 screenshot |
+| 8 | Architecture fixed, nothing broken | done | `npm test` 14 files/73 tests, `npm run build` green (v0.6.0 tree) |
+| 9 | Playwright visual QA, zero console errors | done | `qa-rank1.log`: shots 01–09, 0 errors; bomb pass left 1/2, Iron Citadel frac 0.9234, score +38 (`09-bomb-impact.png` inspected; black blob there = close-range balloon-burst smoke puff, transient) |
+| 10 | Version bump, tag, GitHub release v0.6.0 | in progress | package.json + lock 0.6.0, APP_VERSION v0.6.0; v0.6.0 tree rebuilt + 73 tests green |
+| 11 | Push main, Pages deploy green, live URL verified | todo | — |
+
+## Mobile / damage feedback follow-up ledger (ships in v0.6.0)
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| M1 | Mobile UI inspected and fixed (844×390, 720×360) | done | `qa-mobile.log` rects + screenshots 01–05, console issues: none |
+| M2 | Damage doll background/placement fixed | done | doll 52,260 58×56; throttle 12,228 30×150; roll top 326 → 10 px clear both sides; own bg transparent |
+| M3 | Throttle slider slimmed (30×150, bottom-left) | done | rects-chase throttle x12 y228 w30 h150; WEP x11 y188 32×32 (below telemetry y…133) |
+| M4 | Roll buttons repositioned with roll icons | done | cluster x52..166 y326..378, 52×52 gap 10; new circular-roll arrows in `mobileControls.ts` |
+| M5 | Enemy crit/kill feedback white and centred; junk toasts removed | done | `.reticle-hit` fixed 50%/50% white; `.hit-confirm` white centred; shot 03b; `showToast` enemy calls removed |
+| M6 | Own breakdowns (engine, overheat, wing, prop) shown via gauges/doll only | done | `processDamageNotifications` player branch no toasts; HUD tags GEAR RIPPED / FLAPS RIPPED / FUEL LEAK / OIL LEAK / DAMAGED removed; flap-rip + destroyed toasts removed |
+| M7 | Touch weapon toggle (guns/bombs) | done | `.weapon-panel` clickable → `onToggleWeapon`; `qa-mobile.log`: weapon-after-tap "bombs" |
+| M8 | Mobile title overlay fits (FLY visible, cards + install card) | done | shot 01-mobile-title, shot 05-mobile-small-720 |
+
+## v0.7.0 ground vehicles ledger
+| # | Requirement | Status | Evidence |
+|---|---|---|---|
+| G1 | Research real Rank I USSR vehicles per class | done | T-35 (heavy), T-28 (medium), BT-7 (light), GAZ-AAA (4M) SPAA; data in `vehicleTypes.ts` |
+| G2 | Extensible vehicle-class registry (reserved TD / ATGM / IFV slots) | done | `GROUND_VEHICLE_CATEGORIES` + `RESERVED_GROUND_CATEGORIES`; tests in `proceduralGroundVehicles.test.ts` (9) |
+| G3 | Pick + model 1 heavy, 1 light, 1 medium, 1 SPAA | done | `src/entities/proceduralGroundVehicles.ts`; geometry tests: finite verts, dims vs spec, T-35 5 turrets/8 wheels, T-28 3 turrets/12 wheels, BT-7 4 wheels, GAZ 6 wheels + 4 Maxim barrels |
+| G4 | Hangar selection for ground vehicles + tests | in progress | implemented + `tsc` clean + 15 files/82 tests pass pre-strip; v0.7.0 files backed up in `C:\Users\maxim\AppData\Local\Temp\opencode\v07-backup` and temporarily reverted from working tree so v0.6.0 builds clean; restore after v0.6.0 release; visual QA + version bump pending |
+| G5 | Version bump, tag, release v0.7.0, deploy | todo | — |
+
+## Log
+- 08:20 mobile CSS + damage cleanup edits done; build green; mobile QA 0 issues; shots inspected.
+- 08:26 rank1 QA launched in background against v0.6.0 dist (preview :4173); shots 01–08 OK.
+- 08:31 procedural ground vehicles + entity multi-turret binding + 9 tests written → 9/9 pass.
+- 08:32 hangar tabs/ground roster/apron preview integrated; `tsc --noEmit` clean; full vitest 15 files/82 pass.

@@ -19,6 +19,7 @@ export interface Keybinds {
   camera: string;
   reload: string;
   respawn: string;
+  weaponToggle: string;
 }
 
 export interface GameSettings {
@@ -52,6 +53,7 @@ export const DEFAULT_KEYBINDS: Keybinds = {
   camera: 'KeyV',
   reload: 'KeyR',
   respawn: 'KeyJ',
+  weaponToggle: 'KeyX',
 };
 
 export const KEYBIND_LABELS_RU: Record<keyof Keybinds, string> = {
@@ -70,6 +72,7 @@ export const KEYBIND_LABELS_RU: Record<keyof Keybinds, string> = {
   camera: 'Camera View',
   reload: 'Reload Guns',
   respawn: 'Bailout (Hold) / Respawn',
+  weaponToggle: 'Weapons: Guns / Bombs',
 };
 
 const STORAGE_KEY = 'sky_rumble_settings_v4';

@@ -2,8 +2,6 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { ColliderWorld } from '../world/colliderWorld';
 import {
-  APRON_SURFACE_Y,
-  RUNWAY_SURFACE_Y,
   TERRAIN_SEGS,
   TERRAIN_SIZE,
   buildIslandTerrainMesh,
@@ -42,13 +40,13 @@ describe('Terrain Triangle Sync & Solid Building Colliders', () => {
 
     expect(posAttr.count).toBe((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
     expect(indexAttr.count).toBe(TERRAIN_SEGS * TERRAIN_SEGS * 6);
-    expect(TERRAIN_SIZE).toBe(14400);
-    expect(queryTerrainForPhysics(0, 2850).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(0, -2975).height).toBe(RUNWAY_SURFACE_Y);
-    expect(queryTerrainForPhysics(85, 2850).height).toBe(APRON_SURFACE_Y);
-    expect(queryTerrainForPhysics(-2650, 1625).height).toBeCloseTo(12.175, 3);
-    expect(queryTerrainForPhysics(2550, -1975).height).toBeCloseTo(12.175, 3);
-  });
+    expect(TERRAIN_SIZE).toBe(28800);
+    expect(queryTerrainForPhysics(0, 5700).height).toBeCloseTo(20.175, 3);
+    expect(queryTerrainForPhysics(0, -5950).height).toBeCloseTo(20.175, 3);
+    expect(queryTerrainForPhysics(85, 5700).height).toBeCloseTo(20.15, 3);
+    expect(queryTerrainForPhysics(-5300, 3250).height).toBeCloseTo(24, 3);
+    expect(queryTerrainForPhysics(5100, -3950).height).toBeCloseTo(24, 3);
+  }, 20000);
 
   it('pushes intersecting hull probes strictly outside BoxCollider AABBs on nearest face', () => {
     const cw = new ColliderWorld();

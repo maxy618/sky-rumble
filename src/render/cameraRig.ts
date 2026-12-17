@@ -133,6 +133,15 @@ export class CameraRig {
   private hoodHeadPitch = 0;
 
 
+  /**
+   * Eye position in aircraft space, derived from the selected aircraft's
+   * cockpit layout so every aircraft's gunsight reticle sits exactly on the
+   * camera axis (I-16 default: y = 1.014, z = 0.14).
+   */
+  private cockpitEyeY = 1.014;
+  private cockpitEyeZ = 0.14;
+
+
 
 
 
@@ -318,8 +327,21 @@ export class CameraRig {
 
 
 
-  public resetToFlight(flight: FlightState): void {
+  /**
+   * Aligns the first-person eye with the cockpit interior actually built for
+   * the selected aircraft. `offset`/`scale` match `CockpitLayoutSpec`, whose
+   * gunsight ring sits at local (0, 1.014, -0.287).
+   */
+  public setCockpitLayout(layout?: {
+    offset: readonly [number, number, number];
+    scale?: number;
+  }): void {
+    const s = layout?.scale ?? 1;
+    this.cockpitEyeY = (layout?.offset[1] ?? 0) + 1.014 * s;
+    this.cockpitEyeZ = (layout?.offset[2] ?? 0) + 0.14 * s;
+  }
 
+  public resetToFlight(flight: FlightState): void {
 
 
     const q = new THREE.Quaternion(flight.quat.x, flight.quat.y, flight.quat.z, flight.quat.w);
@@ -666,7 +688,7 @@ export class CameraRig {
 
 
 
-      this.tmpDesiredPos.set(0, 1.014, 0.14).applyQuaternion(q).add(planePos);
+      this.tmpDesiredPos.set(0, this.cockpitEyeY, this.cockpitEyeZ).applyQuaternion(q).add(planePos);
 
 
 

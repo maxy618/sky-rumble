@@ -34,6 +34,25 @@ export interface PartSpec {
   readonly internal?: boolean;
 }
 
+/** Under-wing / under-fuselage bomb rack. Bombs are real dropped objects. */
+export interface BombRackSpec {
+  readonly bombId: string;
+  readonly attachedTo: PartId;
+  readonly localPos: readonly [number, number, number];
+  /** Bombs carried on this rack; spaced along X by `spacingM`. */
+  readonly count: number;
+  readonly spacingM: number;
+}
+
+/** Which cockpit shell to build, and where it sits inside the model. */
+export interface CockpitLayoutSpec {
+  readonly variant: 'i16' | 'i153' | 'lagg3';
+  readonly offset: readonly [number, number, number];
+  readonly scale?: number;
+  /** Text stamped on the brass maker's plate on the instrument panel. */
+  readonly placard: string;
+}
+
 export interface AircraftSpec extends VehicleSpec {
   readonly vehicleClass: 'aircraft';
   readonly inertiaDiag: readonly [number, number, number];
@@ -62,6 +81,14 @@ export interface AircraftSpec extends VehicleSpec {
   readonly yawAuthority: number;
   readonly guns: readonly GunMountSpec[];
   readonly parts: Record<PartId, PartSpec>;
+  /** Procedural model id when the aircraft has no GLB asset. */
+  readonly proceduralModel?: 'i153' | 'lagg3';
+  /** Propeller blade count of the real aircraft (2 for the I-153, 3 elsewhere). */
+  readonly propBlades?: 2 | 3 | 4;
+  readonly bombs?: readonly BombRackSpec[];
+  readonly cockpit?: CockpitLayoutSpec;
+  /** Short one-line description for the aircraft selection card. */
+  readonly tagline?: string;
 }
 
 /**
@@ -77,6 +104,7 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     rank: 1,
     battleRating: '1.7',
     modelPath: './assets/models/i16_type10.glb',
+    propBlades: 3,
     massKg: 1541,
     inertiaDiag: [1480, 2150, 1280],
     engineName: 'Shvetsov M-25V (750 hp)',
@@ -221,6 +249,343 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
         massKg: 0,
         localPos: [0, 0.06, -0.58],
         hitRadius: 0.52,
+        visualNodeName: 'fuselage',
+        internal: true,
+      },
+    },
+    bombs: [
+      { bombId: 'fab_50', attachedTo: 'wing_l', localPos: [-1.85, -0.42, -0.55], count: 1, spacingM: 0 },
+      { bombId: 'fab_50', attachedTo: 'wing_r', localPos: [1.85, -0.42, -0.55], count: 1, spacingM: 0 },
+    ],
+    cockpit: { variant: 'i16', offset: [0, 0, 0], placard: 'I-16 TYPE 10' },
+    tagline: 'Stubby radial dogfighter · 4 × ShKAS',
+  },
+
+  i153: {
+    id: 'i153',
+    vehicleClass: 'aircraft',
+    nameRu: 'I-153 "Chaika"',
+    nationRu: 'USSR',
+    rank: 1,
+    battleRating: '1.7',
+    modelPath: '',
+    proceduralModel: 'i153',
+    propBlades: 2,
+    massKg: 1850,
+    inertiaDiag: [1250, 1950, 1180],
+    engineName: 'Shvetsov M-62 (1000 hp)',
+    enginePowerHp: 1000,
+    wepPowerHp: 1050,
+    maxStaticThrustN: 12600,
+    propEfficiency: 0.8,
+    optimalAltM: 3000,
+    wepOverheatSec: 40,
+    wingSpanM: 10.0,
+    wingAreaM2: 22.1,
+    aspectRatio: 4.52,
+    oswaldEfficiency: 0.8,
+    stallAngleDeg: 14.5,
+    clZeroAlpha: 0.2,
+    clSlopePerRad: 4.3,
+    clMaxClean: 1.36,
+    clMaxFlapsLanding: 1.85,
+    cd0Clean: 0.031,
+    cdGear: 0.019,
+    cdFlapsMax: 0.072,
+    vneKmh: 640,
+    maxGLimit: 10.5,
+    minGLimit: -5.5,
+    rollAuthority: 1.12,
+    pitchAuthority: 1.05,
+    yawAuthority: 1.05,
+    guns: [
+      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [-0.2, 0.62, -1.75], ammo: 650, pan: -0.15 },
+      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [0.2, 0.62, -1.75], ammo: 650, pan: 0.15 },
+      { weaponId: 'shkas_762', attachedTo: 'wing_l', localPos: [-2.15, 0.28, -1.2], ammo: 650, pan: -0.5 },
+      { weaponId: 'shkas_762', attachedTo: 'wing_r', localPos: [2.15, 0.28, -1.2], ammo: 650, pan: 0.5 },
+    ],
+    bombs: [
+      { bombId: 'fab_100', attachedTo: 'wing_l', localPos: [-1.85, -0.62, -0.55], count: 1, spacingM: 0 },
+      { bombId: 'fab_100', attachedTo: 'wing_r', localPos: [1.85, -0.62, -0.55], count: 1, spacingM: 0 },
+    ],
+    cockpit: { variant: 'i153', offset: [0, -0.11, 0.35], placard: 'I-153 CHAIKA' },
+    tagline: 'Gull-wing biplane · 4 × ShKAS · 2 × FAB-100',
+    parts: {
+      fuselage: {
+        id: 'fuselage',
+        labelRu: 'Fuselage & Engine',
+        maxHp: 250,
+        massKg: 1225,
+        localPos: [0, 0, -0.1],
+        hitRadius: 1.05,
+        visualNodeName: 'fuselage',
+      },
+      propeller: {
+        id: 'propeller',
+        labelRu: 'Propeller',
+        maxHp: 70,
+        massKg: 55,
+        localPos: [0, 0, -2.55],
+        hitRadius: 0.95,
+        visualNodeName: 'propeller',
+      },
+      wing_l: {
+        id: 'wing_l',
+        labelRu: 'Left Wings',
+        maxHp: 130,
+        massKg: 190,
+        localPos: [-2.55, 0.12, -0.3],
+        hitRadius: 1.85,
+        visualNodeName: 'wing_l',
+      },
+      wing_r: {
+        id: 'wing_r',
+        labelRu: 'Right Wings',
+        maxHp: 130,
+        massKg: 190,
+        localPos: [2.55, 0.12, -0.3],
+        hitRadius: 1.85,
+        visualNodeName: 'wing_r',
+      },
+      tail_h_l: {
+        id: 'tail_h_l',
+        labelRu: 'Left Stabilizer',
+        maxHp: 80,
+        massKg: 30,
+        localPos: [-0.8, 0.15, 2.1],
+        hitRadius: 0.8,
+        visualNodeName: 'tail_h_l',
+      },
+      tail_h_r: {
+        id: 'tail_h_r',
+        labelRu: 'Right Stabilizer',
+        maxHp: 80,
+        massKg: 30,
+        localPos: [0.8, 0.15, 2.1],
+        hitRadius: 0.8,
+        visualNodeName: 'tail_h_r',
+      },
+      tail_v: {
+        id: 'tail_v',
+        labelRu: 'Vertical Fin & Rudder',
+        maxHp: 90,
+        massKg: 40,
+        localPos: [0, 0.7, 2.2],
+        hitRadius: 0.8,
+        visualNodeName: 'tail_v',
+      },
+      gear_l: {
+        id: 'gear_l',
+        labelRu: 'Left Gear',
+        maxHp: 65,
+        massKg: 45,
+        localPos: [-1.5, -0.75, -0.6],
+        hitRadius: 0.55,
+        visualNodeName: 'gear_l',
+        parentPart: 'wing_l',
+      },
+      gear_r: {
+        id: 'gear_r',
+        labelRu: 'Right Gear',
+        maxHp: 65,
+        massKg: 45,
+        localPos: [1.5, -0.75, -0.6],
+        hitRadius: 0.55,
+        visualNodeName: 'gear_r',
+        parentPart: 'wing_r',
+      },
+      pilot: {
+        id: 'pilot',
+        labelRu: 'Pilot',
+        maxHp: 30,
+        massKg: 0,
+        localPos: [0, 0.5, 0.4],
+        hitRadius: 0.5,
+        visualNodeName: 'pilot',
+        internal: true,
+      },
+      engine: {
+        id: 'engine',
+        labelRu: 'Engine',
+        maxHp: 80,
+        massKg: 0,
+        localPos: [0, 0, -1.6],
+        hitRadius: 0.7,
+        visualNodeName: 'fuselage',
+        internal: true,
+      },
+      fuel_tank: {
+        id: 'fuel_tank',
+        labelRu: 'Fuel Tank',
+        maxHp: 45,
+        massKg: 0,
+        localPos: [0, 0.05, -0.4],
+        hitRadius: 0.55,
+        visualNodeName: 'fuselage',
+        internal: true,
+      },
+    },
+  },
+
+  lagg3_11: {
+    id: 'lagg3_11',
+    vehicleClass: 'aircraft',
+    nameRu: 'LaGG-3 series 11',
+    nationRu: 'USSR',
+    rank: 1,
+    battleRating: '2.3',
+    modelPath: '',
+    proceduralModel: 'lagg3',
+    propBlades: 3,
+    massKg: 2968,
+    inertiaDiag: [3400, 4700, 3000],
+    engineName: 'Klimov M-105PF (1180 hp)',
+    enginePowerHp: 1180,
+    wepPowerHp: 1240,
+    maxStaticThrustN: 15800,
+    propEfficiency: 0.82,
+    optimalAltM: 4200,
+    wepOverheatSec: 55,
+    wingSpanM: 9.8,
+    wingAreaM2: 17.5,
+    aspectRatio: 5.49,
+    oswaldEfficiency: 0.78,
+    stallAngleDeg: 16.5,
+    clZeroAlpha: 0.15,
+    clSlopePerRad: 4.9,
+    clMaxClean: 1.45,
+    clMaxFlapsLanding: 1.95,
+    cd0Clean: 0.0225,
+    cdGear: 0.021,
+    cdFlapsMax: 0.075,
+    vneKmh: 730,
+    maxGLimit: 11,
+    minGLimit: -5.5,
+    rollAuthority: 0.85,
+    pitchAuthority: 0.95,
+    yawAuthority: 0.92,
+    guns: [
+      { weaponId: 'shvak_20', attachedTo: 'fuselage', localPos: [0, 0.02, -4.05], ammo: 120, pan: 0 },
+      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [-0.2, 0.54, -3.25], ammo: 750, pan: -0.2 },
+      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [0.2, 0.54, -3.25], ammo: 750, pan: 0.2 },
+    ],
+    bombs: [
+      { bombId: 'fab_100', attachedTo: 'wing_l', localPos: [-2.2, -0.55, -0.5], count: 1, spacingM: 0 },
+      { bombId: 'fab_100', attachedTo: 'wing_r', localPos: [2.2, -0.55, -0.5], count: 1, spacingM: 0 },
+    ],
+    cockpit: { variant: 'lagg3', offset: [0, -0.12, 0.95], scale: 1.08, placard: 'LaGG-3 SER. 11' },
+    tagline: 'All-wood inline fighter · 20 mm ShVAK · 2 × FAB-100',
+    parts: {
+      fuselage: {
+        id: 'fuselage',
+        labelRu: 'Fuselage & Engine',
+        maxHp: 330,
+        massKg: 1863,
+        localPos: [0, 0, -0.2],
+        hitRadius: 1.0,
+        visualNodeName: 'fuselage',
+      },
+      propeller: {
+        id: 'propeller',
+        labelRu: 'Propeller',
+        maxHp: 80,
+        massKg: 85,
+        localPos: [0, 0, -4.0],
+        hitRadius: 1.0,
+        visualNodeName: 'propeller',
+      },
+      wing_l: {
+        id: 'wing_l',
+        labelRu: 'Left Wing',
+        maxHp: 150,
+        massKg: 330,
+        localPos: [-2.9, -0.15, -0.2],
+        hitRadius: 1.9,
+        visualNodeName: 'wing_l',
+      },
+      wing_r: {
+        id: 'wing_r',
+        labelRu: 'Right Wing',
+        maxHp: 150,
+        massKg: 330,
+        localPos: [2.9, -0.15, -0.2],
+        hitRadius: 1.9,
+        visualNodeName: 'wing_r',
+      },
+      tail_h_l: {
+        id: 'tail_h_l',
+        labelRu: 'Left Stabilizer',
+        maxHp: 95,
+        massKg: 55,
+        localPos: [-0.95, 0.12, 3.2],
+        hitRadius: 0.85,
+        visualNodeName: 'tail_h_l',
+      },
+      tail_h_r: {
+        id: 'tail_h_r',
+        labelRu: 'Right Stabilizer',
+        maxHp: 95,
+        massKg: 55,
+        localPos: [0.95, 0.12, 3.2],
+        hitRadius: 0.85,
+        visualNodeName: 'tail_h_r',
+      },
+      tail_v: {
+        id: 'tail_v',
+        labelRu: 'Vertical Fin & Rudder',
+        maxHp: 105,
+        massKg: 70,
+        localPos: [0, 0.7, 3.35],
+        hitRadius: 0.85,
+        visualNodeName: 'tail_v',
+      },
+      gear_l: {
+        id: 'gear_l',
+        labelRu: 'Left Gear',
+        maxHp: 75,
+        massKg: 90,
+        localPos: [-1.55, -0.95, -0.6],
+        hitRadius: 0.6,
+        visualNodeName: 'gear_l',
+        parentPart: 'wing_l',
+      },
+      gear_r: {
+        id: 'gear_r',
+        labelRu: 'Right Gear',
+        maxHp: 75,
+        massKg: 90,
+        localPos: [1.55, -0.95, -0.6],
+        hitRadius: 0.6,
+        visualNodeName: 'gear_r',
+        parentPart: 'wing_r',
+      },
+      pilot: {
+        id: 'pilot',
+        labelRu: 'Pilot',
+        maxHp: 30,
+        massKg: 0,
+        localPos: [0, 0.5, 0.9],
+        hitRadius: 0.5,
+        visualNodeName: 'pilot',
+        internal: true,
+      },
+      engine: {
+        id: 'engine',
+        labelRu: 'Engine',
+        maxHp: 95,
+        massKg: 0,
+        localPos: [0, 0, -2.4],
+        hitRadius: 0.75,
+        visualNodeName: 'fuselage',
+        internal: true,
+      },
+      fuel_tank: {
+        id: 'fuel_tank',
+        labelRu: 'Fuel Tank',
+        maxHp: 50,
+        massKg: 0,
+        localPos: [0, 0, -0.4],
+        hitRadius: 0.6,
         visualNodeName: 'fuselage',
         internal: true,
       },

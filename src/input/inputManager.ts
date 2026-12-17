@@ -28,6 +28,7 @@ export interface InputActions {
   respawnPressed: boolean;
   respawnHeld: boolean;
   pausePressed: boolean;
+  weaponTogglePressed: boolean;
 }
 
 export class InputManager {
@@ -67,6 +68,7 @@ export class InputManager {
   private reloadQueued = false;
   private respawnQueued = false;
   private pauseQueued = false;
+  private weaponToggleQueued = false;
 
   private onFirstGesture?: () => void;
 
@@ -194,6 +196,7 @@ export class InputManager {
         if (e.code === kb.flaps) this.cycleFlapsQueued = true;
         if (e.code === kb.camera) this.cycleCameraQueued = true;
         if (e.code === kb.reload) this.reloadQueued = true;
+        if (e.code === kb.weaponToggle) this.weaponToggleQueued = true;
         if (e.code === 'Escape') this.pauseQueued = true;
       },
       { capture: true },
@@ -375,6 +378,7 @@ export class InputManager {
       respawnPressed: this.respawnQueued,
       respawnHeld: this.keys.has(kb.respawn) || this.touchBailout,
       pausePressed: this.pauseQueued,
+      weaponTogglePressed: this.weaponToggleQueued,
     };
 
     this.aimDeltaX = 0;
@@ -387,6 +391,7 @@ export class InputManager {
     this.reloadQueued = false;
     this.respawnQueued = false;
     this.pauseQueued = false;
+    this.weaponToggleQueued = false;
 
     return actions;
   }

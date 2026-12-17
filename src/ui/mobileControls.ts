@@ -82,10 +82,10 @@ export class MobileControls {
       <!-- Compact left-bottom roll icons -->
       <div class="touch-roll-cluster">
         <div class="toy-icon-btn" id="m-roll-l" role="button" aria-label="Roll Left">
-          <svg viewBox="0 0 24 24"><path d="M9 14l-4-4 4-4"/><path d="M5 10h9a5 5 0 0 1 0 10h-2"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M3 5v5h5"/><path d="M4.6 14.5a8 8 0 1 0 1.9-8.3L3 10"/></svg>
         </div>
         <div class="toy-icon-btn" id="m-roll-r" role="button" aria-label="Roll Right">
-          <svg viewBox="0 0 24 24"><path d="M15 14l4-4-4-4"/><path d="M19 10h-9a5 5 0 0 0 0 10h2"/></svg>
+          <svg viewBox="0 0 24 24"><path d="M21 5v5h-5"/><path d="M19.4 14.5a8 8 0 1 1-1.9-8.3L21 10"/></svg>
         </div>
       </div>
 

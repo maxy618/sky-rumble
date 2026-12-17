@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { CockpitLayoutSpec } from '../data/aircraft';
 import { FlightState } from '../physics/aerodynamics';
 import { clamp, lerp } from '../physics/math';
 import { getSharedToyMaterial } from '../render/toonPbrMaterial';
@@ -38,14 +39,16 @@ function texToLocal(cx: number, cy: number): { x: number; y: number } {
   return { x: (cx / TEX_W - 0.5) * PLATE_W, y: (0.5 - cy / TEX_H) * PLATE_H };
 }
 
-let cachedGaugeTex: THREE.CanvasTexture | null = null;
+const gaugeTexByPlacard = new Map<string, THREE.CanvasTexture>();
 let cachedLabelTex: THREE.CanvasTexture | null = null;
 
-function getGaugePanelTexture(): THREE.CanvasTexture {
-  if (cachedGaugeTex) return cachedGaugeTex;
+function getGaugePanelTexture(placard: string): THREE.CanvasTexture {
+  const cached = gaugeTexByPlacard.get(placard);
+  if (cached) return cached;
   if (typeof document === 'undefined') {
-    cachedGaugeTex = new THREE.Texture() as THREE.CanvasTexture;
-    return cachedGaugeTex;
+    const placeholder = new THREE.Texture() as THREE.CanvasTexture;
+    gaugeTexByPlacard.set(placard, placeholder);
+    return placeholder;
   }
 
   const w = TEX_W;
@@ -194,14 +197,14 @@ function getGaugePanelTexture(): THREE.CanvasTexture {
   ctx.font = 'bold 8px monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('I-16 TYPE 10', 460, 168.5);
+  ctx.fillText(placard, 460, 168.5);
   ctx.textBaseline = 'alphabetic';
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
-  cachedGaugeTex = tex;
+  gaugeTexByPlacard.set(placard, tex);
   return tex;
 }
 
@@ -356,9 +359,10 @@ const COL = {
   seat: 0x74492c,
 };
 
-export function createCockpitInterior(): CockpitInteriorRig {
+export function createCockpitInterior(layout?: CockpitLayoutSpec): CockpitInteriorRig {
+  const variant = layout?.variant ?? 'i16';
   const group = new THREE.Group();
-  group.name = 'I16_CockpitInterior';
+  group.name = `CockpitInterior_${variant}`;
   group.visible = false;
 
   const sharedMat = getSharedToyMaterial({
@@ -419,7 +423,50 @@ export function createCockpitInterior(): CockpitInteriorRig {
   // Windscreen: standard side pillars + top bow only (no beam across glass).
   staticGeos.push(makeBeamBetween(WIND_BL, WIND_TL, 0.018, COL.frame, 0.018));
   staticGeos.push(makeBeamBetween(WIND_BR, WIND_TR, 0.018, COL.frame, 0.018));
-  staticGeos.push(makeBeamBetween(WIND_TL, WIND_TR, 0.018, COL.frame, 0.020));
+  // The I-153 flies with an open cockpit: its tiny screen has no top rail.
+  if (variant !== 'i153') {
+    staticGeos.push(makeBeamBetween(WIND_TL, WIND_TR, 0.018, COL.frame, 0.020));
+  }
+  // LaGG-3 series 11 is enclosed: add the canopy side rails and rear arch so
+  // the first-person view reads as a greenhouse, not an open tub.
+  if (variant === 'lagg3') {
+    for (const side of [-1, 1] as const) {
+      const topX = side * 0.252;
+      staticGeos.push(
+        makeBeamBetween(
+          new THREE.Vector3(topX, 1.165, -0.185),
+          new THREE.Vector3(topX + side * 0.012, 1.20, 0.36),
+          0.016,
+          COL.frame,
+          0.018,
+        ),
+      );
+      staticGeos.push(
+        makeBeamBetween(
+          new THREE.Vector3(topX + side * 0.012, 1.20, 0.36),
+          new THREE.Vector3(side * 0.30, 1.11, 0.46),
+          0.016,
+          COL.frame,
+          0.018,
+        ),
+      );
+    }
+    staticGeos.push(
+      makeBeamBetween(
+        new THREE.Vector3(-0.264, 1.20, 0.36),
+        new THREE.Vector3(0.264, 1.20, 0.36),
+        0.016,
+        COL.frame,
+        0.020,
+      ),
+    );
+  }
+  // I-153: open-cockpit padded rim along the rear of the opening.
+  if (variant === 'i153') {
+    staticGeos.push(makeCylinder(0.024, 0.024, 0.56, 10, 0, 0.955, 0.44, COL.leather, 0, 0, Math.PI / 2));
+    staticGeos.push(makeCylinder(0.020, 0.020, 0.30, 8, -0.28, 0.945, 0.20, COL.leatherDark, 0, 0, Math.PI / 2));
+    staticGeos.push(makeCylinder(0.020, 0.020, 0.30, 8, 0.28, 0.945, 0.20, COL.leatherDark, 0, 0, Math.PI / 2));
+  }
   staticGeos.push(makeSphere(0.014, WIND_TL.x, WIND_TL.y, WIND_TL.z, COL.frame));
   staticGeos.push(makeSphere(0.014, WIND_TR.x, WIND_TR.y, WIND_TR.z, COL.frame));
   staticGeos.push(makeCylinder(0.014, 0.016, 0.016, 10, WIND_BL.x, WIND_BL.y + 0.004, WIND_BL.z, COL.frame));
@@ -523,7 +570,9 @@ export function createCockpitInterior(): CockpitInteriorRig {
 
   const dialPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(PLATE_W, PLATE_H),
-    new THREE.MeshBasicMaterial({ map: getGaugePanelTexture() }),
+    new THREE.MeshBasicMaterial({
+      map: getGaugePanelTexture(layout?.placard ?? 'I-16 TYPE 10'),
+    }),
   );
   dialPlane.position.set(0, 0, 0.020);
   dialPlane.name = 'cockpit_dial_plate';
@@ -785,6 +834,14 @@ export function createCockpitInterior(): CockpitInteriorRig {
     tk.position.set(ox, 1.014 + oy, -0.287);
     tk.renderOrder = 10;
     group.add(tk);
+  }
+
+  // Per-aircraft seating: the whole rig (tub, panel, gunsight) shifts and
+  // scales together so the camera eye stays on the gunsight ring axis.
+  if (layout) {
+    group.position.set(layout.offset[0], layout.offset[1], layout.offset[2]);
+    const s = layout.scale ?? 1;
+    if (s !== 1) group.scale.setScalar(s);
   }
 
   // Animation state.

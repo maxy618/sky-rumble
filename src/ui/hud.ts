@@ -31,6 +31,25 @@ export interface HudTeamStats {
 export interface HudCallbacks {
   onOpenSettings: () => void;
   onInstallPwa: () => void;
+  onToggleWeapon: () => void;
+}
+
+export interface HudCombatTarget {
+  id: string;
+  kind: 'infantry' | 'aa' | 'base';
+  team: 'blue' | 'red';
+  label: string;
+  pos: Vec3;
+  hpFrac: number;
+  dist: number;
+}
+
+export interface HudCombatState {
+  weapon: 'guns' | 'bombs';
+  bombsRemaining: number;
+  bombName: string;
+  bombSolution: { point: Vec3; timeSec: number } | null;
+  groundMarkers: readonly HudCombatTarget[];
 }
 
 interface PooledEnemyMarker {
@@ -60,6 +79,10 @@ export class HudView {
   private readonly teamScoreEl: HTMLElement;
   private readonly fpsEl: HTMLElement;
   private readonly enemyMarkersEl: HTMLElement;
+  private readonly groundMarkersEl: HTMLElement;
+  private readonly weaponPanelEl: HTMLElement;
+  private readonly bombsightEl: HTMLElement;
+  private readonly bombsightMetaEl: HTMLElement;
   private readonly gVignetteEl: HTMLElement;
   private readonly cursorCircle: HTMLElement;
   private readonly noseCross: HTMLElement;
@@ -68,6 +91,8 @@ export class HudView {
   private readonly leadPips: HTMLElement[] = [];
   private readonly leadDotGroups: SVGGElement[] = [];
   private readonly hitMarker: HTMLElement;
+  private readonly hitConfirmEl: HTMLElement;
+  private hitConfirmTimer = 0;
   private readonly radarCanvas: HTMLCanvasElement;
   private readonly radarCtx: CanvasRenderingContext2D;
   private readonly toastEl: HTMLElement;
@@ -91,6 +116,9 @@ export class HudView {
   private tmpQ = new THREE.Quaternion();
 
   private markerPool: PooledEnemyMarker[] = [];
+  private groundMarkerPool: PooledEnemyMarker[] = [];
+  private prevWeaponHtml = '';
+  private prevBombsightMeta = '';
   private prevTelemHtml = '';
   private prevTagsHtml = '';
   private prevEngineHtml = '';
@@ -105,6 +133,27 @@ export class HudView {
     this.root.innerHTML = `
       <div class="g-vignette" id="g-vignette"></div>
       <div class="enemy-markers" id="enemy-markers"></div>
+      <div class="ground-markers" id="ground-markers"></div>
+
+      <div class="weapon-panel" id="weapon-panel">
+        <div class="weapon-slot is-active" id="weapon-slot-guns">
+          <span class="weapon-key">1</span><span class="weapon-name">GUNS</span>
+          <span class="weapon-ammo" id="weapon-guns-ammo">0</span>
+        </div>
+        <div class="weapon-slot" id="weapon-slot-bombs">
+          <span class="weapon-key">2</span><span class="weapon-name">BOMBS</span>
+          <span class="weapon-ammo" id="weapon-bombs-ammo">0</span>
+        </div>
+      </div>
+
+      <div class="bombsight hidden" id="bombsight">
+        <svg viewBox="0 0 72 72" width="72" height="72">
+          <circle cx="36" cy="36" r="24" fill="none" stroke="rgba(255,214,90,0.9)" stroke-width="2"/>
+          <circle cx="36" cy="36" r="3" fill="rgba(255,214,90,0.95)"/>
+          <path d="M36 4v10M36 58v10M4 36h10M58 36h10" stroke="rgba(255,214,90,0.85)" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <div class="bombsight-meta" id="bombsight-meta"></div>
+      </div>
 
       <div class="wt-telemetry">
         <div class="wt-telem-lines" id="wt-telem-lines"></div>
@@ -170,11 +219,16 @@ export class HudView {
           <path d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
         </svg>
       </div>
+      <div class="hit-confirm hidden" id="hit-confirm"></div>
     `;
     container.appendChild(this.root);
 
     this.gVignetteEl = this.root.querySelector('#g-vignette')!;
     this.enemyMarkersEl = this.root.querySelector('#enemy-markers')!;
+    this.groundMarkersEl = this.root.querySelector('#ground-markers')!;
+    this.weaponPanelEl = this.root.querySelector('#weapon-panel')!;
+    this.bombsightEl = this.root.querySelector('#bombsight')!;
+    this.bombsightMetaEl = this.root.querySelector('#bombsight-meta')!;
     this.telemetryEl = this.root.querySelector('#wt-telem-lines')!;
     this.tagsEl = this.root.querySelector('#wt-tags')!;
     this.engineLinesEl = this.root.querySelector('#wt-engine-lines')!;
@@ -195,6 +249,7 @@ export class HudView {
       this.root.querySelector('#lead-dots-3')!,
     );
     this.hitMarker = this.root.querySelector('#reticle-hit')!;
+    this.hitConfirmEl = this.root.querySelector('#hit-confirm')!;
     this.toastEl = this.root.querySelector('#hud-toast')!;
     this.radarCanvas = this.root.querySelector('.mini-radar')!;
     this.radarCtx = this.radarCanvas.getContext('2d')!;
@@ -208,6 +263,12 @@ export class HudView {
 
     this.root.querySelector('#btn-settings')!.addEventListener('click', callbacks.onOpenSettings);
     this.installBtn.addEventListener('click', callbacks.onInstallPwa);
+    // Tap/click the GUNS | BOMBS strip to switch stations (the only way on touch,
+    // where there is no X key).
+    this.weaponPanelEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onToggleWeapon();
+    });
   }
 
   public setVisible(visible: boolean): void {
@@ -274,6 +335,19 @@ export class HudView {
     this.toastEl.className = `hud-toast toast-${style}`;
   }
 
+  /**
+   * White, screen-centred enemy-damage confirmation ("CRITICAL HIT",
+   * "AIRCRAFT DESTROYED"). Replaces the old coloured top toasts.
+   */
+  public showHitConfirm(text: string, duration = 1.3): void {
+    this.hitConfirmEl.textContent = text;
+    this.hitConfirmEl.classList.remove('hidden', 'show');
+    // Restart the pop animation even on rapid double triggers.
+    void this.hitConfirmEl.offsetWidth;
+    this.hitConfirmEl.classList.add('show');
+    this.hitConfirmTimer = duration;
+  }
+
   public triggerHitMarker(severity: DamageSeverity = 'hit'): void {
     this.hitMarker.classList.remove('hit-normal', 'hit-crit', 'hit-fatal');
     if (severity === 'fatal') {
@@ -305,6 +379,22 @@ export class HudView {
     return this.markerPool[index];
   }
 
+  private getGroundMarker(index: number): PooledEnemyMarker {
+    while (this.groundMarkerPool.length <= index) {
+      const el = document.createElement('div');
+      el.className = 'ground-marker';
+      el.style.display = 'none';
+      const labelEl = document.createElement('div');
+      labelEl.className = 'ground-label';
+      const distEl = document.createElement('div');
+      distEl.className = 'ground-dist';
+      el.append(labelEl, distEl);
+      this.groundMarkersEl.appendChild(el);
+      this.groundMarkerPool.push({ el, labelEl, distEl });
+    }
+    return this.groundMarkerPool[index];
+  }
+
   public update(
     dt: number,
     player: AircraftEntity,
@@ -319,6 +409,7 @@ export class HudView {
     teamStats?: HudTeamStats,
     isCockpitView = false,
     ejected = false,
+    combat?: HudCombatState,
   ): void {
     const f = player.flight;
     const alpha = clamp(interpAlpha, 0, 1);
@@ -348,6 +439,13 @@ export class HudView {
         this.hitMarker.classList.add('hidden');
       }
     }
+    if (this.hitConfirmTimer > 0) {
+      this.hitConfirmTimer -= dt;
+      if (this.hitConfirmTimer <= 0) {
+        this.hitConfirmEl.classList.add('hidden');
+        this.hitConfirmEl.classList.remove('show');
+      }
+    }
 
     // 1. War Thunder G-LOC Tunnel Vision & Redout -> Pitch-Black Unconsciousness
     // Progressive tunnel: grey veil from ~0.25, edges close in steadily, center
@@ -367,7 +465,6 @@ export class HudView {
 
     // 2. Borderless War Thunder Top-Left Telemetry
     const gearBothRipped = player.damage.parts.gear_l.detached && player.damage.parts.gear_r.detached;
-    const gearOneRipped = !gearBothRipped && (player.damage.parts.gear_l.detached || player.damage.parts.gear_r.detached);
     const brakingActive = f.isOnGround && f.brake > 0.05 && !gearBothRipped && f.gearPos > 0.65;
     const thrPct = Math.round(f.throttle * 100);
     const isWep = f.throttle > 1.01;
@@ -402,33 +499,21 @@ export class HudView {
       this.telemetryEl.innerHTML = telemHtml;
     }
 
-    // Each status item sits cleanly on its own line
+    // Each status item sits cleanly on its own line. Damage states (ripped
+    // gear/flaps, fuel/oil leaks) are deliberately NOT spelled out in text:
+    // the pilot reads them off the paper-doll and the oil/fuel gauges.
     const tags: string[] = [];
-    if (gearBothRipped) {
-      tags.push(`<div class="wt-tag wt-tag-danger">GEAR: RIPPED</div>`);
-    } else if (f.gearDown || f.gearPos > 0.05) {
-      tags.push(
-        `<div class="wt-tag${gearOneRipped ? ' wt-tag-warn' : ''}">GEAR: ${f.gearPos > 0.95 ? 'DOWN' : 'MOVING'}${gearOneRipped ? ' (1 LEG)' : ''}</div>`,
-      );
-    } else if (gearOneRipped) {
-      tags.push(`<div class="wt-tag wt-tag-warn">GEAR: DAMAGED</div>`);
+    if (!gearBothRipped && (f.gearDown || f.gearPos > 0.05)) {
+      tags.push(`<div class="wt-tag">GEAR: ${f.gearPos > 0.95 ? 'DOWN' : 'MOVING'}</div>`);
     }
     if (brakingActive) {
       tags.push(`<div class="wt-tag wt-tag-warn">WHEEL BRAKE</div>`);
     }
-    if (f.flapsDamaged) {
-      tags.push(`<div class="wt-tag wt-tag-danger">FLAPS: RIPPED</div>`);
-    } else if (f.flapsStage > 0) {
+    if (f.flapsStage > 0 && !f.flapsDamaged) {
       tags.push(`<div class="wt-tag">FLAPS: ${FLAPS_LABELS_RU[f.flapsStage]}</div>`);
     }
     if (magAmmo === 0 && reserveAmmo === 0 && reloadSec <= 0) {
       tags.push(`<div class="wt-tag wt-tag-danger">NO AMMO · RTB</div>`);
-    }
-    if (player.damage.fuelLeakRate > 0) {
-      tags.push(`<div class="wt-tag wt-tag-warn">FUEL LEAK</div>`);
-    }
-    if (player.damage.oilLeakRate > 0) {
-      tags.push(`<div class="wt-tag wt-tag-warn">OIL LEAK</div>`);
     }
     const tagsHtml = tags.join('');
     if (tagsHtml !== this.prevTagsHtml) {
@@ -567,7 +652,7 @@ export class HudView {
         this.noseCross.classList.remove('hidden');
         this.noseCross.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
       }
-      this.hitMarker.style.transform = `translate3d(${noseScreen.x.toFixed(1)}px, ${noseScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      // The hit marker itself is fixed at the exact screen centre (CSS).
     } else {
       this.noseCross.classList.add('hidden');
     }
@@ -614,7 +699,7 @@ export class HudView {
           const m = this.getPooledMarker(activeCount++);
           const isAlly = t.team === player.team;
           m.el.classList.toggle('is-ally', isAlly);
-          m.labelEl.textContent = t.isParked ? 'Target' : isAlly ? 'Ally · I-16' : t.spec.nameRu;
+          m.labelEl.textContent = t.isParked ? 'Target' : isAlly ? `ALLY · ${t.spec.nameRu}` : t.spec.nameRu;
           m.distEl.textContent = `${Math.round(d)} m`;
           m.el.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${(scr.y - 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
           if (m.el.style.display !== 'flex') m.el.style.display = 'flex';
@@ -696,9 +781,63 @@ export class HudView {
       while (dots.firstChild) dots.removeChild(dots.firstChild);
     }
 
+    // 6b. Weapon selector, ground targets and the bombsight impact ring.
+    if (combat) {
+      const weaponHtml = `
+        <div class="weapon-slot ${combat.weapon === 'guns' ? 'is-active' : ''}">
+          <span class="weapon-key">1</span><span class="weapon-name">GUNS</span>
+          <span class="weapon-ammo">${magAmmo}/${reserveAmmo}</span>
+        </div>
+        <div class="weapon-slot ${combat.weapon === 'bombs' ? 'is-active' : ''} ${combat.bombsRemaining === 0 ? 'is-empty' : ''}">
+          <span class="weapon-key">2</span><span class="weapon-name">BOMBS</span>
+          <span class="weapon-ammo">${combat.bombsRemaining}× ${combat.bombName}</span>
+        </div>`;
+      if (weaponHtml !== this.prevWeaponHtml) {
+        this.prevWeaponHtml = weaponHtml;
+        this.weaponPanelEl.innerHTML = weaponHtml;
+      }
+
+      let groundShown = 0;
+      for (const g of combat.groundMarkers) {
+        this.tmpLead.set(g.pos.x, g.pos.y + (g.kind === 'base' ? 30 : 2.2), g.pos.z);
+        const scr = this.projectToScreen(this.tmpLead, camera, w, h);
+        if (!scr || scr.x < 20 || scr.x > w - 20 || scr.y < 20 || scr.y > h - 20) continue;
+        const m = this.getGroundMarker(groundShown++);
+        m.el.className = `ground-marker is-${g.kind}${g.team === player.team ? ' is-ally' : ''}`;
+        m.labelEl.textContent = g.label;
+        m.distEl.textContent = `${Math.round(g.dist)} m`;
+        m.el.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${(scr.y - 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
+        if (m.el.style.display !== 'flex') m.el.style.display = 'flex';
+      }
+      for (let i = groundShown; i < this.groundMarkerPool.length; i++) {
+        if (this.groundMarkerPool[i].el.style.display !== 'none') {
+          this.groundMarkerPool[i].el.style.display = 'none';
+        }
+      }
+
+      const sol = combat.weapon === 'bombs' ? combat.bombSolution : null;
+      if (sol) {
+        this.tmpLead.set(sol.point.x, sol.point.y + 0.4, sol.point.z);
+        const scr = this.projectToScreen(this.tmpLead, camera, w, h);
+        if (scr && scr.x > 0 && scr.x < w && scr.y > 0 && scr.y < h) {
+          this.bombsightEl.classList.remove('hidden');
+          this.bombsightEl.style.transform = `translate3d(${scr.x.toFixed(1)}px, ${scr.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+          const horiz = Math.hypot(sol.point.x - f.pos.x, sol.point.z - f.pos.z);
+          const meta = `${Math.round(horiz)} m · ${sol.timeSec.toFixed(1)} s`;
+          if (meta !== this.prevBombsightMeta) {
+            this.prevBombsightMeta = meta;
+            this.bombsightMetaEl.textContent = meta;
+          }
+        } else {
+          this.bombsightEl.classList.add('hidden');
+        }
+      } else {
+        this.bombsightEl.classList.add('hidden');
+      }
+    }
+
     // 7. Damage Paper-Doll & Throttled ~24 Hz Radar
-    this.damageDoll.update(player.damage);
-    this.radarAccum += dt;
+    this.damageDoll.update(player.damage);    this.radarAccum += dt;
     if (this.radarAccum >= 0.042) {
       this.radarAccum = 0;
       this.drawRadar(f, player.team, targets);
