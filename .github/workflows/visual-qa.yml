@@ -55,6 +55,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: Capture daylight, night and weather visibility
+        run: node tools/qa/atmosphere-visuals.mjs screenshots/visual-audit/atmosphere
+        timeout-minutes: 6
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload atmosphere photos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-atmosphere-photos
+          path: screenshots/visual-audit/atmosphere
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Capture mobile HUD and touch layout
         run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
         timeout-minutes: 4
