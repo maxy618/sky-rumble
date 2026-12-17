@@ -125,6 +125,16 @@ const captureVehicle = async (kind, id) => {
     if (!geometry.visible || geometry.meshes < 3 || !Number.isFinite(geometry.size.x)) {
       throw new Error('Invalid model geometry for ' + id + ': ' + JSON.stringify(geometry));
     }
+    if (kind === 'aircraft') {
+      const expectedBlades = { lagg3_11: 3, i153: 2, i16_type10: 2 }[id];
+      if (geometry.propellerBladeCount !== expectedBlades) {
+        throw new Error(
+          'Visible propeller count mismatch for ' + id +
+          ': expected ' + expectedBlades + ', got ' + geometry.propellerBladeCount +
+          ' (' + JSON.stringify(geometry.propellerBladeNames) + ')',
+        );
+      }
+    }
     const extent = Math.max(geometry.size.x, geometry.size.z);
     const radius = Math.max(10, extent * 1.55 + 3);
     const elev = Math.max(1.3, geometry.size.y * 0.20);
@@ -166,6 +176,7 @@ const captureVehicle = async (kind, id) => {
     if (kind === 'aircraft') {
       // Enter airborne mode and photograph the actual retractable gear, flaps,
       // control-surface deflection and cockpit view on the same aircraft.
+      await page.evaluate(() => window.__SKY_RUMBLE__.setVisualQaCamera(null));
       await page.evaluate(() => window.__SKY_RUMBLE__.startFlight());
       await page.waitForTimeout(600);
       await page.evaluate(() => {
@@ -188,9 +199,34 @@ const captureVehicle = async (kind, id) => {
       await page.keyboard.press('KeyF');
       await page.waitForTimeout(1200);
       await screenshot(page, id, 'flight-flaps-landing');
-      await page.evaluate(() => window.__SKY_RUMBLE__.setAimDir(0.58, 0.24, -0.78));
-      await page.waitForTimeout(1100);
+      await page.evaluate(() => window.__SKY_RUMBLE__.setVisualQaCamera(null));
+      await page.evaluate(() => window.__SKY_RUMBLE__.setAimDir(0.62, 0.10, -0.78));
+      await page.waitForTimeout(500);
+      const reticleAlignment = await page.evaluate(() => {
+        const hud = document.querySelector('.hud-layer');
+        hud?.classList.remove('hidden');
+        if (hud) hud.style.display = '';
+        const nose = document.querySelector('#reticle-nose');
+        const cursor = document.querySelector('#reticle-cursor');
+        nose?.classList.remove('hidden');
+        const noseRect = nose?.getBoundingClientRect();
+        const cursorRect = cursor?.getBoundingClientRect();
+        const centerX = window.innerWidth * 0.5;
+        const centerY = window.innerHeight * 0.5;
+        const noseErrorPx = noseRect
+          ? Math.hypot(noseRect.left + noseRect.width * 0.5 - centerX, noseRect.top + noseRect.height * 0.5 - centerY)
+          : Infinity;
+        const cursorOffsetPx = cursorRect
+          ? Math.hypot(cursorRect.left + cursorRect.width * 0.5 - centerX, cursorRect.top + cursorRect.height * 0.5 - centerY)
+          : 0;
+        return { noseErrorPx, cursorOffsetPx, aim: window.__SKY_RUMBLE__.getAimDebug() };
+      });
+      console.log('RETICLE ALIGNMENT', id, JSON.stringify(reticleAlignment));
+      if (reticleAlignment.noseErrorPx > 28) {
+        throw new Error('Aircraft nose reticle is off screen-centre for ' + id + ': ' + JSON.stringify(reticleAlignment));
+      }
       await screenshot(page, id, 'flight-control-surfaces-deflected');
+      await screenshot(page, id, 'aim-direction-alignment', reticleAlignment);
       await page.evaluate(() => {
         window.__SKY_RUMBLE__.setVisualQaCamera(null);
         window.__SKY_RUMBLE__.setCameraMode('cockpit');
