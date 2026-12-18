@@ -163,7 +163,7 @@ body,
 
 .wt-top-center-stack {
   position: fixed;
-  top: 54px;
+  top: 88px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -533,64 +533,98 @@ body,
   color: rgba(154, 210, 255, 0.9);
 }
 
+/* Top-centre War Thunder-style weapon selector: GUNS | BOMBS with an amber
+   arrow marking the selected station; tap/click or X cycles one button. */
 .weapon-panel {
   position: fixed;
+  top: max(46px, calc(env(safe-area-inset-top) + 34px));
   left: 50%;
-  bottom: max(18px, env(safe-area-inset-bottom));
   transform: translateX(-50%);
   display: flex;
-  gap: 6px;
+  align-items: stretch;
+  gap: 0;
+  padding: 3px;
+  border-radius: 6px;
+  background: rgba(9, 14, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  color: rgba(222, 230, 239, 0.6);
+  font-size: 10px;
   pointer-events: auto;
   cursor: pointer;
   z-index: 24;
+  user-select: none;
 }
 
 .weapon-slot {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 11px 6px;
   border-radius: 4px;
-  background: rgba(10, 14, 19, 0.52);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: rgba(226, 233, 241, 0.55);
-  font-size: 9.6px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  backdrop-filter: blur(3px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
 }
 
 .weapon-slot.is-active {
-  background: rgba(28, 40, 52, 0.76);
-  border-color: rgba(255, 214, 90, 0.65);
+  background: linear-gradient(180deg, rgba(74, 61, 24, 0.9), rgba(42, 34, 13, 0.9));
+  box-shadow: inset 0 0 0 1px rgba(255, 214, 90, 0.6);
   color: #ffe9a8;
-  box-shadow: 0 0 10px rgba(255, 200, 70, 0.18);
+  text-shadow: 0 0 8px rgba(255, 200, 70, 0.35);
+}
+
+/* Amber arrow at the selected station (WT-style active marker). */
+.weapon-slot.is-active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid #ffd66a;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
 }
 
 .weapon-slot.is-empty {
   opacity: 0.45;
 }
 
-.weapon-key {
-  font-size: 8.4px;
-  padding: 0 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.13);
-  color: rgba(255, 255, 255, 0.8);
+.weapon-sep {
+  width: 1px;
+  margin: 4px 1px;
+  background: rgba(255, 255, 255, 0.16);
 }
 
-.weapon-slot.is-active .weapon-key {
-  background: rgba(255, 214, 90, 0.28);
-  color: #fff3c4;
+.weapon-name {
+  font-size: 10px;
 }
 
 .weapon-ammo {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.7);
 }
 
 .weapon-slot.is-active .weapon-ammo {
   color: #ffe9a8;
+}
+
+.weapon-cycle-key {
+  align-self: center;
+  margin: 0 4px 0 6px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .bombsight {
@@ -617,12 +651,24 @@ body,
 }
 
 .mobile-active .weapon-panel {
-  bottom: 96px;
+  top: max(34px, calc(env(safe-area-inset-top) + 30px));
 }
 
 .mobile-active .weapon-slot {
+  padding: 4px 8px 5px;
+  gap: 4px;
+}
+
+.mobile-active .weapon-name {
   font-size: 8.6px;
-  padding: 4px 8px;
+}
+
+.mobile-active .weapon-ammo {
+  font-size: 7.8px;
+}
+
+.mobile-active .weapon-cycle-key {
+  display: none;
 }
 
 /* Top-right Radar + Icon Bar */
@@ -759,7 +805,14 @@ body.mobile-active .quick-icons {
   box-shadow: 0 0 8px rgba(0, 0, 0, 0.35), inset 0 0 6px rgba(0, 0, 0, 0.2);
 }
 
-.reticle-nose,
+.reticle-nose {
+  position: fixed;
+  top: 0;
+  left: 0;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.65));
+  will-change: transform;
+}
+
 /* Enemy-damage hit cross: always white, always dead-centre of the screen. */
 .reticle-hit {
   position: fixed;
@@ -902,10 +955,11 @@ body.mobile-active .quick-icons {
   position: fixed;
   left: max(12px, env(safe-area-inset-left));
   top: auto;
-  bottom: max(12px, env(safe-area-inset-bottom));
+  /* Raised above the wheel-brake pad that occupies the bottom slot. */
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 38px);
   width: 30px;
-  height: 150px;
-  max-height: 40vh;
+  height: 112px;
+  max-height: 34vh;
   border-radius: 11px;
   background: rgba(14, 26, 42, 0.48);
   border: 1.5px solid rgba(255, 255, 255, 0.30);
@@ -913,6 +967,49 @@ body.mobile-active .quick-icons {
   pointer-events: auto;
   z-index: 4;
   overflow: hidden;
+  touch-action: none;
+}
+
+.touch-throttle.is-braking {
+  border-color: #ffcf5a;
+  box-shadow: 0 0 12px rgba(255, 180, 60, 0.45);
+}
+
+/* Wheel-brake pad directly below the raised throttle track. */
+.touch-brake {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: rgba(14, 26, 42, 0.52);
+  border: 1.5px solid rgba(255, 255, 255, 0.30);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  z-index: 6;
+  touch-action: none;
+  transition: background 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.touch-brake svg {
+  width: 20px;
+  height: 16px;
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.82);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.touch-brake.active {
+  background: rgba(255, 104, 48, 0.62);
+  border-color: #ffcf5a;
+  box-shadow: 0 0 14px rgba(255, 138, 43, 0.75);
 }
 
 .touch-throttle-fill {
@@ -944,7 +1041,7 @@ body.mobile-active .quick-icons {
   position: fixed;
   left: max(11px, env(safe-area-inset-left));
   top: auto;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 158px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 156px);
   width: 32px;
   height: 32px;
   border-radius: 11px;
@@ -1208,7 +1305,7 @@ body.mobile-active .quick-icons {
 }
 
 .mobile-active .wt-top-center-stack {
-  top: 46px;
+  top: 68px;
   gap: 4px;
 }
 

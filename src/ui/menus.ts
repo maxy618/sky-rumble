@@ -21,7 +21,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.7.0';
+export const APP_VERSION = 'v0.7.1';
 
 /** Hangar order: the starter I-16 first, then the two Rank I additions. */
 export const SELECTABLE_AIRCRAFT: readonly AircraftSpec[] = [

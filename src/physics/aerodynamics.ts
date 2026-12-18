@@ -1,4 +1,5 @@
 import { AircraftSpec, PartId } from '../data/aircraft';
+import { getGroundPose } from './groundContact';
 import { DamageEvent, DamageModelState, applyPartDamage, computeCurrentMassKg, triggerFullBreakup } from './damage';
 import {
   Quat,
@@ -102,14 +103,22 @@ export interface FlightState {
 
 export const TAILDRAGGER_PITCH_RAD = 0.285;
 
+type AirportGroundSpec = Pick<AircraftSpec, 'groundContact'>;
+
 export function createFlightState(
   id: string,
   pos: Vec3,
   yawRad: number,
   initialSpeedMs = 0,
   gearDown = true,
+  spec?: AirportGroundSpec,
 ): FlightState {
-  const pitchRad = initialSpeedMs < 2 && gearDown ? TAILDRAGGER_PITCH_RAD : 0;
+  const pitchRad =
+    initialSpeedMs < 2 && gearDown
+      ? spec
+        ? getGroundPose(spec).pitchRad
+        : TAILDRAGGER_PITCH_RAD
+      : 0;
   const quat: Quat = qFromYawPitchRoll(yawRad, pitchRad, 0);
   const fwd = qRotateVec(quat, { x: 0, y: 0, z: -1 });
   const vel = v3Scale(fwd, initialSpeedMs);
@@ -727,9 +736,14 @@ export function stepFlightPhysics(
   state.isOnGround = false;
   state.onRunway = false;
 
-  // Exact wheel bottoms from build_i16.py (-1.46 / -0.45) + 4cm static gear strut preload so visual tires sit flush on tarmac
-  const groundGearH = -1.50;
-  const tailWheelH = -0.49;
+  // Per-aircraft wheel contact geometry derived from the actual visual tyres
+  // (I-16 GLB, I-153 procedural, LaGG-3 procedural), with 4 cm spring preload.
+  const groundPose = getGroundPose(spec);
+  const groundGearH = groundPose.mainContactY;
+  const tailWheelH = groundPose.tailContactY;
+  const mainGearX = spec.groundContact.mainX;
+  const mainGearZ = spec.groundContact.mainZ;
+  const tailGearZ = spec.groundContact.tailZ;
   const contactPoints: Array<{ localPos: Vec3; partId: PartId; springK: number; dampC: number; isWheel: boolean }> = [
     // Lower & aft belly (stiff enough to support weight within ~3cm and slide on belly without sinking!)
     { localPos: { x: 0, y: -0.78, z: -0.45 }, partId: 'fuselage', springK: 220000, dampC: 42000, isWheel: false },
@@ -753,13 +767,13 @@ export function stepFlightPhysics(
     contactPoints.push({ localPos: { x: 0, y: 1.25, z: 2.45 }, partId: 'tail_v', springK: 48000, dampC: 28000, isWheel: false });
   }
   if (!damage.parts.gear_l.detached && state.gearPos > 0.65) {
-    contactPoints.push({ localPos: { x: -1.52, y: groundGearH * state.gearPos, z: -0.92 }, partId: 'gear_l', springK: 145000, dampC: 19500, isWheel: true });
+    contactPoints.push({ localPos: { x: -mainGearX, y: groundGearH * state.gearPos, z: mainGearZ }, partId: 'gear_l', springK: 145000, dampC: 19500, isWheel: true });
   }
   if (!damage.parts.gear_r.detached && state.gearPos > 0.65) {
-    contactPoints.push({ localPos: { x: 1.52, y: groundGearH * state.gearPos, z: -0.92 }, partId: 'gear_r', springK: 145000, dampC: 19500, isWheel: true });
+    contactPoints.push({ localPos: { x: mainGearX, y: groundGearH * state.gearPos, z: mainGearZ }, partId: 'gear_r', springK: 145000, dampC: 19500, isWheel: true });
   }
   if (state.gearPos > 0.65) {
-    contactPoints.push({ localPos: { x: 0, y: tailWheelH, z: 2.52 }, partId: 'fuselage', springK: 115000, dampC: 16000, isWheel: true });
+    contactPoints.push({ localPos: { x: 0, y: tailWheelH, z: tailGearZ }, partId: 'fuselage', springK: 115000, dampC: 16000, isWheel: true });
   }
   if (!damage.parts.wing_l.detached) {
     contactPoints.push({ localPos: { x: -2.15, y: -0.18, z: -0.35 }, partId: 'wing_l', springK: 55000, dampC: 32000, isWheel: false });

@@ -135,15 +135,17 @@ export class HudView {
       <div class="enemy-markers" id="enemy-markers"></div>
       <div class="ground-markers" id="ground-markers"></div>
 
-      <div class="weapon-panel" id="weapon-panel">
+      <div class="weapon-panel" id="weapon-panel" role="button" aria-label="Cycle weapon (X)">
         <div class="weapon-slot is-active" id="weapon-slot-guns">
-          <span class="weapon-key">1</span><span class="weapon-name">GUNS</span>
+          <span class="weapon-name">GUNS</span>
           <span class="weapon-ammo" id="weapon-guns-ammo">0</span>
         </div>
+        <span class="weapon-sep" aria-hidden="true"></span>
         <div class="weapon-slot" id="weapon-slot-bombs">
-          <span class="weapon-key">2</span><span class="weapon-name">BOMBS</span>
+          <span class="weapon-name">BOMBS</span>
           <span class="weapon-ammo" id="weapon-bombs-ammo">0</span>
         </div>
+        <span class="weapon-cycle-key" aria-hidden="true">X</span>
       </div>
 
       <div class="bombsight hidden" id="bombsight">
@@ -637,8 +639,12 @@ export class HudView {
     );
     const aimScreen = this.projectToScreen(this.tmpAim, camera, w, h);
     if (aimScreen && !freeLook && !ejected) {
+      // Never let the aim circle leave the viewport on any aspect ratio.
+      const pad = 24;
+      const cx = clamp(aimScreen.x, pad, Math.max(pad, w - pad));
+      const cy = clamp(aimScreen.y, pad, Math.max(pad, h - pad));
       this.cursorCircle.classList.remove('hidden');
-      this.cursorCircle.style.transform = `translate3d(${aimScreen.x.toFixed(1)}px, ${aimScreen.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      this.cursorCircle.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -50%)`;
     } else {
       this.cursorCircle.classList.add('hidden');
     }
@@ -784,14 +790,16 @@ export class HudView {
     // 6b. Weapon selector, ground targets and the bombsight impact ring.
     if (combat) {
       const weaponHtml = `
-        <div class="weapon-slot ${combat.weapon === 'guns' ? 'is-active' : ''}">
-          <span class="weapon-key">1</span><span class="weapon-name">GUNS</span>
+        <div class="weapon-slot ${combat.weapon === 'guns' ? 'is-active' : ''}" id="weapon-slot-guns">
+          <span class="weapon-name">GUNS</span>
           <span class="weapon-ammo">${magAmmo}/${reserveAmmo}</span>
         </div>
-        <div class="weapon-slot ${combat.weapon === 'bombs' ? 'is-active' : ''} ${combat.bombsRemaining === 0 ? 'is-empty' : ''}">
-          <span class="weapon-key">2</span><span class="weapon-name">BOMBS</span>
+        <span class="weapon-sep" aria-hidden="true"></span>
+        <div class="weapon-slot ${combat.weapon === 'bombs' ? 'is-active' : ''} ${combat.bombsRemaining === 0 ? 'is-empty' : ''}" id="weapon-slot-bombs">
+          <span class="weapon-name">BOMBS</span>
           <span class="weapon-ammo">${combat.bombsRemaining}× ${combat.bombName}</span>
-        </div>`;
+        </div>
+        <span class="weapon-cycle-key" aria-hidden="true">X</span>`;
       if (weaponHtml !== this.prevWeaponHtml) {
         this.prevWeaponHtml = weaponHtml;
         this.weaponPanelEl.innerHTML = weaponHtml;

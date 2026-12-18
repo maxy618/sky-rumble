@@ -82,9 +82,17 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
   const markMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), paintMat, 360);
   markMesh.receiveShadow = true;
   let mIdx = 0;
-  const addMark = (mx: number, mz: number, mw: number, md: number) => {
+  // Surface top heights relative to base `y` (runway box top = y+0.125,
+  // taxiway/connector top = y+0.25, apron top = y+0.06). Paint sits 6 mm above
+  // the surface it belongs to instead of hovering above the whole airfield.
+  const RUNWAY_SURFACE_DY = 0.125;
+  const TAXIWAY_SURFACE_DY = 0.25;
+  const APRON_SURFACE_DY = 0.06;
+  const PAINT_HALF_THICKNESS = 0.02;
+  const PAINT_GAP = 0.006;
+  const addMark = (mx: number, mz: number, mw: number, md: number, surfaceDy = RUNWAY_SURFACE_DY) => {
     if (mIdx >= 360) return;
-    markDummy.position.set(mx, y + 0.30, mz);
+    markDummy.position.set(mx, y + surfaceDy + PAINT_HALF_THICKNESS + PAINT_GAP, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     markMesh.setMatrixAt(mIdx++, markDummy.matrix);
@@ -94,9 +102,9 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
   { const yc = new THREE.Color(0xf7c948); for (let i = 0; i < 220; i++) taxiMesh.setColorAt(i, yc); }
   taxiMesh.receiveShadow = true;
   let tIdx = 0;
-  const addTaxiMark = (mx: number, mz: number, mw: number, md: number) => {
+  const addTaxiMark = (mx: number, mz: number, mw: number, md: number, surfaceDy = APRON_SURFACE_DY) => {
     if (tIdx >= 220) return;
-    markDummy.position.set(mx, y + 0.42, mz);
+    markDummy.position.set(mx, y + surfaceDy + PAINT_HALF_THICKNESS + PAINT_GAP, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     taxiMesh.setMatrixAt(tIdx++, markDummy.matrix);
@@ -157,16 +165,16 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
 
     // Apron/taxi paint: yellow centerline + parking stand boxes (the bare
     // concrete slab read as an empty grey void from the cockpit)
-    for (let z = minZ + 60; z <= maxZ - 60; z += 26) addTaxiMark(L(54), z, 0.7, 13);
-    for (let z = centerZ - 270; z <= centerZ + 270; z += 26) addTaxiMark(L(112), z, 0.7, 13);
+    for (let z = minZ + 60; z <= maxZ - 60; z += 26) addTaxiMark(L(54), z, 0.7, 13, TAXIWAY_SURFACE_DY);
+    for (let z = centerZ - 270; z <= centerZ + 270; z += 26) addTaxiMark(L(112), z, 0.7, 13, APRON_SURFACE_DY);
     for (let i = 0; i < 4; i++) {
       const hz = centerZ - 165 + i * 108;
       const sx = L(150);
-      addTaxiMark(sx, hz - 15, 26, 0.8); // stand box edges
-      addTaxiMark(sx, hz + 15, 26, 0.8);
-      addTaxiMark(L(137), hz, 0.8, 30);
-      addTaxiMark(L(163), hz, 0.8, 30);
-      addTaxiMark(sx, hz, 0.7, 12); // nose-in lead line stub
+      addTaxiMark(sx, hz - 15, 26, 0.8, APRON_SURFACE_DY); // stand box edges
+      addTaxiMark(sx, hz + 15, 26, 0.8, APRON_SURFACE_DY);
+      addTaxiMark(L(137), hz, 0.8, 30, APRON_SURFACE_DY);
+      addTaxiMark(L(163), hz, 0.8, 30, APRON_SURFACE_DY);
+      addTaxiMark(sx, hz, 0.7, 12, APRON_SURFACE_DY); // nose-in lead line stub
     }
 
     // Edge Lights & Threshold Strobes

@@ -53,6 +53,18 @@ export interface CockpitLayoutSpec {
   readonly placard: string;
 }
 
+/** Visual ground-contact geometry in model local space (-Z forward, +Y up). */
+export interface GroundContactSpec {
+  /** Main wheel X offset (mirrored left/right). */
+  readonly mainX: number;
+  readonly mainZ: number;
+  /** Lowest visual point of the main tyre (model local Y). */
+  readonly mainBottomY: number;
+  readonly tailZ: number;
+  /** Lowest visual point of the tail wheel (model local Y). */
+  readonly tailBottomY: number;
+}
+
 export interface AircraftSpec extends VehicleSpec {
   readonly vehicleClass: 'aircraft';
   readonly inertiaDiag: readonly [number, number, number];
@@ -87,6 +99,7 @@ export interface AircraftSpec extends VehicleSpec {
   readonly propBlades?: 2 | 3 | 4;
   readonly bombs?: readonly BombRackSpec[];
   readonly cockpit?: CockpitLayoutSpec;
+  readonly groundContact: GroundContactSpec;
   /** Short one-line description for the aircraft selection card. */
   readonly tagline?: string;
 }
@@ -104,8 +117,17 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     rank: 1,
     battleRating: '1.7',
     modelPath: './assets/models/i16_type10.glb',
-    propBlades: 3,
-    massKg: 1541,
+    // Real I-16 Type 10 (M-25V): two-blade AV-1 / V-25 propeller.
+    propBlades: 2,
+    groundContact: {
+      mainX: 1.52,
+      mainZ: -0.92,
+      mainBottomY: -1.46,
+      tailZ: 2.52,
+      tailBottomY: -0.45,
+    },
+    // Loaded weight 1716 kg, empty 1327 kg (airwar.ru / airpages).
+    massKg: 1716,
     inertiaDiag: [1480, 2150, 1280],
     engineName: 'Shvetsov M-25V (750 hp)',
     enginePowerHp: 750,
@@ -271,6 +293,13 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     modelPath: '',
     proceduralModel: 'i153',
     propBlades: 2,
+    groundContact: {
+      mainX: 1.66,
+      mainZ: -0.77,
+      mainBottomY: -1.33,
+      tailZ: 2.78,
+      tailBottomY: -0.71,
+    },
     massKg: 1850,
     inertiaDiag: [1250, 1950, 1180],
     engineName: 'Shvetsov M-62 (1000 hp)',
@@ -437,18 +466,26 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     modelPath: '',
     proceduralModel: 'lagg3',
     propBlades: 3,
-    massKg: 2968,
-    inertiaDiag: [3400, 4700, 3000],
-    engineName: 'Klimov M-105PF (1180 hp)',
-    enginePowerHp: 1180,
-    wepPowerHp: 1240,
-    maxStaticThrustN: 15800,
+    groundContact: {
+      mainX: 1.73,
+      mainZ: -0.95,
+      mainBottomY: -1.42,
+      tailZ: 3.39,
+      tailBottomY: -0.69,
+    },
+    massKg: 3080,
+    inertiaDiag: [3550, 4900, 3150],
+    // 11th series (Sept 1941): Klimov M-105PA, 1050 hp takeoff (airwar.ru).
+    engineName: 'Klimov M-105PA (1050 hp)',
+    enginePowerHp: 1050,
+    wepPowerHp: 1100,
+    maxStaticThrustN: 14100,
     propEfficiency: 0.82,
     optimalAltM: 4200,
     wepOverheatSec: 55,
     wingSpanM: 9.8,
-    wingAreaM2: 17.5,
-    aspectRatio: 5.49,
+    wingAreaM2: 17.62,
+    aspectRatio: 5.45,
     oswaldEfficiency: 0.78,
     stallAngleDeg: 16.5,
     clZeroAlpha: 0.15,
@@ -464,17 +501,19 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     rollAuthority: 0.85,
     pitchAuthority: 0.95,
     yawAuthority: 0.92,
+    // 11th series: engine-mounted 20 mm ShVAK + one 12.7 mm Berezin UBS
+    // (the ShKAS pair was deleted during the 10th series; wio.ru / airwar.ru).
     guns: [
-      { weaponId: 'shvak_20', attachedTo: 'fuselage', localPos: [0, 0.02, -4.05], ammo: 120, pan: 0 },
-      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [-0.2, 0.54, -3.25], ammo: 750, pan: -0.2 },
-      { weaponId: 'shkas_762', attachedTo: 'fuselage', localPos: [0.2, 0.54, -3.25], ammo: 750, pan: 0.2 },
+      { weaponId: 'shvak_20', attachedTo: 'fuselage', localPos: [0, 0.02, -4.05], ammo: 160, pan: 0 },
+      { weaponId: 'ub_127', attachedTo: 'fuselage', localPos: [-0.18, 0.6, -3.25], ammo: 220, pan: -0.18 },
     ],
+    // D3-40 racks carried bombs up to 50 kg (FAB-50) or 6 RS-82 rockets.
     bombs: [
-      { bombId: 'fab_100', attachedTo: 'wing_l', localPos: [-2.2, -0.55, -0.5], count: 1, spacingM: 0 },
-      { bombId: 'fab_100', attachedTo: 'wing_r', localPos: [2.2, -0.55, -0.5], count: 1, spacingM: 0 },
+      { bombId: 'fab_50', attachedTo: 'wing_l', localPos: [-2.2, -0.55, -0.5], count: 1, spacingM: 0 },
+      { bombId: 'fab_50', attachedTo: 'wing_r', localPos: [2.2, -0.55, -0.5], count: 1, spacingM: 0 },
     ],
     cockpit: { variant: 'lagg3', offset: [0, -0.12, 0.95], scale: 1.08, placard: 'LaGG-3 SER. 11' },
-    tagline: 'All-wood inline fighter · 20 mm ShVAK · 2 × FAB-100',
+    tagline: 'All-wood inline fighter · 20 mm ShVAK + 12.7 mm UBS · 2 × FAB-50',
     parts: {
       fuselage: {
         id: 'fuselage',

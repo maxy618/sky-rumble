@@ -1,6 +1,6 @@
-# STATE — Sky Rumble v0.6.0 Rank I USSR combined arms + v0.7.0 ground vehicles
+# STATE — Sky Rumble v0.7.1 Rank I audit fixes + v0.8.0 ground vehicles (in progress)
 
-Last updated: 2026-12-18 14:20
+Last updated: 2026-12-18 17:58
 
 ## Permanent protocol (read first)
 - Work ledger: `TODO.md` (detailed, compaction-proof). Acceptance gates: `QA-GATES.md`.
@@ -67,3 +67,4 @@ Last updated: 2026-12-18 14:20
 - 08:48 inspected new shots: vehicles were mostly hidden behind cards → added ground showcase profile to `cameraRig.updateTitleOrbit` (orbit radius 20.5, vehicle pushed right/low, eased blend), brightened olive palette; rebuilt.
 - 08:50 ground QA rerun: desktop shots 00–05 + mobile 06–07 all OK, 0 errors, mobile overflow clean (flyBottom 376/390); crops inspected (T-28 3 turrets, T-35 5 turrets, GAZ-AAA quad Maxim, BT-7 Christie wheels); temp debug script removed.
 - 08:52 v0.7.0 committed `1bf1c89`, tag + release created, run 49987234304 build+deploy success, live bundle verified (`index-CKDK83SC.js`, v0.7.0, T-35).
+- 17:57 v0.7.1 intermediate release prep: facts (`aircraftFacts.test.ts` 3, 19 files/99 tests total), positional reticle/nose, ground brake/throttle, LaGG-3 + per-aircraft ground contact, runway paint offsets, WT `GUNS | BOMBS` weapon strip with `X`/tap/click, AI runway takeoff from own airfields (blue allied_main, red enemy_main) + 10 s ghost (`aiTakeoff.test.ts` 6, `qa-verify.log`: weapon-after-X/click true, mobile-tap-weapon true, 0 console errors, ai-t0/t5/t10 + red shots inspected). Toast stack moved below weapon panel (desktop y94, mobile pending re-shot).

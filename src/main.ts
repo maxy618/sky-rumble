@@ -33,6 +33,9 @@ import { resolveBuildingCollisions } from './physics/buildingCollision';
 import { DamageEvent, applyPartDamage, triggerFullBreakup } from './physics/damage';
 import { DebrisSystem } from './physics/debris';
 import { BombImpact, BombSolution, BombSystem, predictBombImpact } from './physics/bombs';
+import { applyAimConeLimit, computeScreenAimLimitRad } from './physics/aimLimit';
+import { SPAWN_GHOST_SEC } from './physics/airfieldTakeoff';
+import { getGroundPose } from './physics/groundContact';
 import { WarThunderInstructor } from './physics/instructor';
 import { clamp, lerp, qInvRotateVec, qRotateVec, v3, v3Add, v3DistSq, v3Len, v3Sub } from './physics/math';
 import { CAMERA_LABELS_RU, CameraMode, CameraRig } from './render/cameraRig';
@@ -127,7 +130,12 @@ async function bootstrap(): Promise<void> {
   let spec: AircraftSpec = AIRCRAFT_SPECS.i16_type10;
 
   const playerAf = AIRFIELDS.find((a) => a.id === mission.playerAirfieldId) ?? AIRFIELDS[0];
-  const spawnPos = { x: playerAf.cx, y: playerAf.elevation + 0.175 + 1.16, z: playerAf.maxZ - 150 };
+  const spawnPosFor = (s: AircraftSpec) => ({
+    x: playerAf.cx,
+    y: playerAf.elevation + 0.175 + getGroundPose(s).spawnHeightM,
+    z: playerAf.maxZ - 150,
+  });
+  let spawnPos = spawnPosFor(spec);
   const createPlayerEntity = (s: AircraftSpec): AircraftEntity => {
     const template = templates.get(s.id);
     if (!template) throw new Error(`No template for aircraft ${s.id}`);
@@ -136,7 +144,7 @@ async function bootstrap(): Promise<void> {
       s,
       LIVERIES.ussr_classic,
       template,
-      spawnPos,
+      spawnPosFor(s),
       playerAf.spawnYaw,
       0,
       true,
@@ -320,7 +328,7 @@ let playerSpawnGraceSec = 0;
     cameraRig.resetToFlight(player.flight);
     player.setCockpitView(mode !== 'title' && cameraRig.mode === 'hood');
     respawnDelayTimer = 0;
-    playerSpawnGraceSec = 8;
+    playerSpawnGraceSec = SPAWN_GHOST_SEC;
   };
 
   // --- Ground war & ordnance state -----------------------------------------
@@ -369,6 +377,7 @@ let playerSpawnGraceSec = 0;
     clearGroundPreview();
     sceneMgr.scene.remove(player.root);
     spec = next;
+    spawnPos = spawnPosFor(spec);
     player = createPlayerEntity(spec);
     sceneMgr.scene.add(player.root);
     cameraRig.setCockpitLayout(spec.cockpit);
@@ -861,6 +870,21 @@ let playerSpawnGraceSec = 0;
       player.handleDamageEvents(evs, debris);
       processDamageNotifications(evs, true);
     },
+    getAiDebug: () => aiFleet.flying.map((s) => ({
+      id: s.entity.id,
+      team: s.team,
+      phase: s.takeoffPhase,
+      graceSec: Number(s.spawnGraceSec.toFixed(2)),
+      launchDelaySec: Number(s.launchDelaySec.toFixed(2)),
+      x: Number(s.entity.flight.pos.x.toFixed(1)),
+      y: Number(s.entity.flight.pos.y.toFixed(1)),
+      z: Number(s.entity.flight.pos.z.toFixed(1)),
+      iasKmh: Math.round(s.entity.flight.iasKmh),
+      onGround: s.entity.flight.isOnGround,
+      gearDown: s.entity.flight.gearDown,
+      destroyed: s.entity.damage.destroyed,
+    })),
+    getSpawnGhostSec: () => SPAWN_GHOST_SEC,
     getState: () => ({
       mode,
       pos: { ...player.flight.pos },
@@ -1088,55 +1112,38 @@ let playerSpawnGraceSec = 0;
         );
       } else if (!actions.freeLook && !actions.altCursorMode && !manualKeysHeld) {
         // War Thunder delta aim (+aimYawDelta = RIGHT, +aimPitchDelta = UP).
-        // Soft aim-radius limiter is active ONLY in cockpit (hood) view and
-        // only while the mouse is idle: an active drag is never opposed, and
-        // chase view is completely free.
-        instructor.softLimitEnabled = cameraRig.mode === 'hood';
+        // Soft aim-radius limiter runs in cockpit view and on every touch
+        // viewport (where the aim circle must stay on-screen). Relaxed pulls
+        // use the classic soft spring; an active touch drag gets a firm
+        // elastic stop instead of flying past the screen edge.
+        const isTouch = input.isTouchDevice();
+        instructor.softLimitEnabled = cameraRig.mode === 'hood' || isTouch;
         const hasAimDelta =
           Math.abs(actions.aimYawDelta) > 1e-6 || Math.abs(actions.aimPitchDelta) > 1e-6;
         if (hasAimDelta) {
           instructor.rotateAimByDelta(actions.aimYawDelta, actions.aimPitchDelta);
-        } else if (instructor.softLimitEnabled) {
-          const f = player.flight;
-          const nose = qRotateVec(f.quat, { x: 0, y: 0, z: -1 });
-          const aDir = instructor.aimDir;
-          const dot = clamp(aDir.x * nose.x + aDir.y * nose.y + aDir.z * nose.z, -1, 1);
-          const angleOff = Math.acos(dot);
-          const LIMIT_RAD = (52 * Math.PI) / 180;
-          const TARGET_RAD = (50.5 * Math.PI) / 180;
-          if (angleOff > LIMIT_RAD) {
-            // Aim a hair inside the 52 deg limit so discrete frames settle
-            // strictly inside the radius instead of hovering on the boundary.
-            const excess = angleOff - TARGET_RAD;
-            const rate = excess * 1.8 + excess * excess * 2.2;
-            const step = Math.min(excess, rate * realDt);
-            // Shortest-arc axis taking aimDir toward nose: u = normalize(aim x nose).
-            // rotateAimByDelta moves aim toward +aimRight for +yaw and toward
-            // +aimUp for +pitch, so project u on aimUp/aimRight accordingly:
-            // yawStep = -u.aimUp, pitchStep = u.aimRight.
-            const ax = aDir.y * nose.z - aDir.z * nose.y;
-            const ay = aDir.z * nose.x - aDir.x * nose.z;
-            const az = aDir.x * nose.y - aDir.y * nose.x;
-            const aLen = Math.hypot(ax, ay, az);
-            const aUp = instructor.aimUp;
-            const rx = aDir.y * aUp.z - aDir.z * aUp.y;
-            const ry = aDir.z * aUp.x - aDir.x * aUp.z;
-            const rz = aDir.x * aUp.y - aDir.y * aUp.x;
-            const rLen = Math.hypot(rx, ry, rz) || 1;
-            let yawStep: number;
-            let pitchStep: number;
-            if (aLen > 1e-5) {
-              const ux = ax / aLen;
-              const uy = ay / aLen;
-              const uz = az / aLen;
-              yawStep = -(ux * aUp.x + uy * aUp.y + uz * aUp.z) * step;
-              pitchStep = ((ux * rx + uy * ry + uz * rz) / rLen) * step;
-            } else {
-              yawStep = 0;
-              pitchStep = step;
-            }
-            instructor.rotateAimByDelta(yawStep, pitchStep);
+        }
+        if (instructor.softLimitEnabled && (isTouch || !hasAimDelta)) {
+          const nose = qRotateVec(player.flight.quat, { x: 0, y: 0, z: -1 });
+          let limitRad = (52 * Math.PI) / 180;
+          if (isTouch) {
+            const vw = Math.max(1, window.innerWidth);
+            const vh = Math.max(1, window.innerHeight);
+            const screenLimit = computeScreenAimLimitRad(
+              sceneMgr.camera.fov,
+              vw / vh,
+              vw,
+              vh,
+            );
+            limitRad = Math.min(limitRad, screenLimit);
           }
+          applyAimConeLimit(
+            instructor,
+            nose,
+            limitRad,
+            realDt,
+            isTouch && hasAimDelta ? 20 : 1.8,
+          );
         }
       }
 
@@ -1210,6 +1217,7 @@ let playerSpawnGraceSec = 0;
         if (!player.damage.destroyed && playerSpawnGraceSec <= 0) {
           for (const other of allTargets) {
             if (other.id === 'player' || other.damage.destroyed) continue;
+            if (aiFleet.isGhost(other.id)) continue;
             if (v3DistSq(player.flight.pos, other.flight.pos) > 100) continue;
 
             // Check wingtip & fuselage intersections

@@ -509,7 +509,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
     this.isPlayer = isPlayer;
     this.isParked = isParked;
 
-    this.flight = createFlightState(id, pos, yawRad, initialSpeedMs, gearDown);
+    this.flight = createFlightState(id, pos, yawRad, initialSpeedMs, gearDown, spec);
     this.damage = createDamageState(spec);
     this.guns = createGunRuntimes(spec);
 
@@ -874,7 +874,7 @@ export class AircraftEntity extends BaseVehicleEntity<AircraftSpec> {
   }
 
   public reset(pos: Vec3, yawRad: number, initialSpeedMs: number, gearDown: boolean): void {
-    this.flight = createFlightState(this.id, pos, yawRad, initialSpeedMs, gearDown);
+    this.flight = createFlightState(this.id, pos, yawRad, initialSpeedMs, gearDown, this.spec);
     this.damage = createDamageState(this.spec);
     this.guns = createGunRuntimes(this.spec);
     this.pilotEjected = false;

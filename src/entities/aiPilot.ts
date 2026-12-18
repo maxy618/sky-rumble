@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AircraftSpec, PartId } from '../data/aircraft';
 import { LiverySpec } from '../data/liveries';
-import { stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
+import { FlightControlsInput, stepFlightPhysics, TerrainQueryFn } from '../physics/aerodynamics';
 import {
   BallisticsSystem,
   FiredShotAudioEvent,
@@ -9,6 +9,13 @@ import {
 } from '../physics/ballistics';
 import { DebrisSystem } from '../physics/debris';
 import { resolveBuildingCollisions } from '../physics/buildingCollision';
+import {
+  hasLiftedOff,
+  runwayLaunchPose,
+  SPAWN_GHOST_SEC,
+  takeoffControls,
+  takeoffRotateKmh,
+} from '../physics/airfieldTakeoff';
 import { WarThunderInstructor } from '../physics/instructor';
 import { Vec3, clamp, qRotateVec, v3Add, v3DistSq, v3Dot, v3Len, v3Norm, v3Sub } from '../physics/math';
 import { applyPartDamage, triggerFullBreakup } from '../physics/damage';
@@ -82,10 +89,14 @@ export interface AiSlot {
   targetId: string | null;
   evadeTimer: number;
   respawnTimer: number;
-  /** Seconds of post-spawn collision grace left (no collision damage while
-   *  > 0): fresh spawns at the airfields must not ram each other in the
-   *  first seconds of the match / after respawn. */
+  /** Seconds of post-spawn collision grace left (no ghost collisions while
+   *  > 0): every launch is untouchable for the first 10 seconds. */
   spawnGraceSec: number;
+  /** Runway departure state: queued (brakes held), roll (accelerating),
+   *  flying (normal instructor + patrol/dogfight). */
+  takeoffPhase: 'queued' | 'roll' | 'flying';
+  /** Brake-release delay that staggers slots lined up on the same strip. */
+  launchDelaySec: number;
   smokeTimer: number;
   fuelLeakTimer: number;
   thinkTimer: number;
@@ -174,34 +185,26 @@ export class AiFleetManager {
     });
   }
 
-  /** Launch slot for the idx-th AI of a team: all launch from the team's main airfield. */
-  private fleetSpawn(team: 'blue' | 'red', idx: number): { pos: Vec3; yaw: number; wps: Vec3[] } {
+  /** Launch slot for the idx-th AI: a real runway departure from the team's
+   *  own airfield, two lanes with staggered brake release (no ramp spawns). */
+  private fleetSpawn(
+    team: 'blue' | 'red',
+    idx: number,
+    spec: AircraftSpec,
+  ): { pos: Vec3; yaw: number; wps: Vec3[]; launchDelaySec: number } {
     const isBlue = team === 'blue';
     const base = AIRFIELDS.find((a) => a.id === (isBlue ? 'allied_main' : 'enemy_main'))!;
-    const flight = isBlue ? Math.floor(idx / 3) : idx % 3;
-    const wing = isBlue ? idx % 3 : Math.floor(idx / 3);
-    const laneX = isBlue
-      ? (flight - 1) * 220 + (wing - 1) * 34
-      : (flight - 1) * 230 + (wing - 1.5) * 33;
-    const yaw = isBlue ? 0 : Math.PI;
-    // Launch in the air above the home strip, climbing toward the front.
-    const z = isBlue
-      ? base.minZ + 360 - flight * 180 + Math.abs(wing - 1) * 90 + 200
-      : base.maxZ - 360 + flight * 170 - wing * 80 - 200;
-    const pos: Vec3 = {
-      x: base.cx + laneX,
-      y: 520 + flight * 70 + wing * 28,
-      z,
-    };
-    const wps = (isBlue ? PATROL_BLUE : PATROL_RED)[isBlue ? flight : idx % 3];
-    return { pos, yaw, wps };
+    const launch = runwayLaunchPose(team, idx, spec, base);
+    const patrolIdx = isBlue ? Math.floor(idx / 3) : idx % 3;
+    const wps = (isBlue ? PATROL_BLUE : PATROL_RED)[patrolIdx];
+    return { pos: launch.pos, yaw: launch.yaw, wps, launchDelaySec: launch.launchDelaySec };
   }
 
   private spawnTeamSquadrons(): void {
-    // 9 Allied AI fighters (Player + 9 AI = 10 BLUE), launching North from Allied Main.
+    // 9 Allied AI fighters (Player + 9 AI = 10 BLUE), taking off North from Allied Main.
     for (let i = 0; i < 9; i++) {
-      const { pos, yaw, wps } = this.fleetSpawn('blue', i);
       const type = this.typeFor(i);
+      const { pos, yaw, wps, launchDelaySec } = this.fleetSpawn('blue', i, type.spec);
       const ent = new AircraftEntity(
         `ally_${i}`,
         type.spec,
@@ -209,13 +212,13 @@ export class AiFleetManager {
         type.template,
         pos,
         yaw,
-        88,
-        false,
+        0,
+        true,
         false,
         false,
         'blue',
       );
-      ent.flight.throttle = 0.88;
+      ent.flight.throttle = 0;
       this.scene.add(ent.root);
       this.flying.push({
         entity: ent,
@@ -226,21 +229,23 @@ export class AiFleetManager {
         targetId: null,
         evadeTimer: 0,
         respawnTimer: 0,
+        spawnGraceSec: SPAWN_GHOST_SEC,
+        takeoffPhase: 'queued',
+        launchDelaySec,
         smokeTimer: 0,
         fuelLeakTimer: 0,
         thinkTimer: (i * 0.011) % 0.1,
         physAccum: 0,
-        throttleCmd: 0.88,
+        throttleCmd: 0,
         triggerHeld: false,
         killReported: false,
-        spawnGraceSec: 8,
       });
     }
 
-    // 10 Enemy AI fighters (10 RED), launching South from Enemy Main.
+    // 10 Enemy AI fighters (10 RED), taking off South from Enemy Main.
     for (let i = 0; i < 10; i++) {
-      const { pos, yaw, wps } = this.fleetSpawn('red', i);
       const type = this.typeFor(i + 2);
+      const { pos, yaw, wps, launchDelaySec } = this.fleetSpawn('red', i, type.spec);
       const ent = new AircraftEntity(
         `enemy_${i}`,
         type.spec,
@@ -248,13 +253,13 @@ export class AiFleetManager {
         type.template,
         pos,
         yaw,
-        88,
-        false,
+        0,
+        true,
         false,
         false,
         'red',
       );
-      ent.flight.throttle = 0.88;
+      ent.flight.throttle = 0;
       this.scene.add(ent.root);
       this.flying.push({
         entity: ent,
@@ -265,16 +270,56 @@ export class AiFleetManager {
         targetId: null,
         evadeTimer: 0,
         respawnTimer: 0,
+        spawnGraceSec: SPAWN_GHOST_SEC,
+        takeoffPhase: 'queued',
+        launchDelaySec,
         smokeTimer: 0,
         fuelLeakTimer: 0,
         thinkTimer: (i * 0.013) % 0.1,
         physAccum: 0,
-        throttleCmd: 0.88,
+        throttleCmd: 0,
         triggerHeld: false,
         killReported: false,
-        spawnGraceSec: 8,
       });
     }
+  }
+
+  /** Reset a slot back onto its team's runway for a fresh takeoff. */
+  private relaunchSlot(slot: AiSlot): void {
+    const idx = slot.team === 'blue'
+      ? this.flying.filter((s) => s.team === 'blue').indexOf(slot)
+      : this.flying.filter((s) => s.team === 'red').indexOf(slot);
+    const spec = slot.entity.spec;
+    const launch = runwayLaunchPose(
+      slot.team,
+      idx,
+      spec,
+      AIRFIELDS.find((a) => a.id === (slot.team === 'blue' ? 'allied_main' : 'enemy_main'))!,
+    );
+    const ent = slot.entity;
+    ent.reset(launch.pos, launch.yaw, 0, true);
+    ent.damage.destroyed = false;
+    ent.damage.pilotDead = false;
+    ent.damage.engineDead = false;
+    ent.root.visible = true;
+    ent.flight.throttle = 0;
+    slot.wpIndex = 0;
+    slot.targetId = null;
+    slot.evadeTimer = 0;
+    slot.killReported = false;
+    slot.triggerHeld = false;
+    slot.spawnGraceSec = SPAWN_GHOST_SEC;
+    slot.takeoffPhase = 'queued';
+    slot.launchDelaySec = launch.launchDelaySec;
+    slot.throttleCmd = 0;
+    slot.physAccum = 0;
+    slot.instructor = new WarThunderInstructor(v3Norm(v3Sub(slot.patrolWaypoints[0], launch.pos)));
+  }
+
+  /** True while this slot is inside its 10-second post-spawn ghost window. */
+  public isGhost(id: string): boolean {
+    const slot = this.flying.find((s) => s.entity.id === id);
+    return Boolean(slot && slot.spawnGraceSec > 0);
   }
 
   public getAllTargetable(): AircraftEntity[] {
@@ -364,29 +409,7 @@ export class AiFleetManager {
     this.redScore = 0;
     this.matchWinner = null;
 
-    let blueIdx = 0;
-    let redIdx = 0;
-
-    for (const slot of this.flying) {
-      const idx = slot.team === 'blue' ? blueIdx++ : redIdx++;
-      const { pos, yaw } = this.fleetSpawn(slot.team, idx);
-      slot.entity.reset(pos, yaw, 88, false);
-      slot.entity.flight.throttle = 0.88;
-      slot.instructor.syncToNose(slot.entity.flight);
-      slot.entity.damage.destroyed = false;
-      slot.entity.damage.pilotDead = false;
-      slot.entity.damage.engineDead = false;
-      slot.entity.root.visible = true;
-      slot.wpIndex = 0;
-      slot.targetId = null;
-      slot.evadeTimer = 0;
-      slot.respawnTimer = 0;
-      slot.spawnGraceSec = 8;
-      slot.smokeTimer = 0;
-      slot.fuelLeakTimer = 0;
-      slot.killReported = false;
-      slot.triggerHeld = false;
-    }
+    for (const slot of this.flying) this.relaunchSlot(slot);
 
     const spots = this.parkedSpots();
     this.parked.forEach((p, idx) => {
@@ -414,31 +437,20 @@ export class AiFleetManager {
       const ent = slot.entity;
       if (slot.respawnTimer > 0) {
         slot.respawnTimer -= dt;
-        if (slot.respawnTimer <= 0) {
-          const isBlue = slot.team === 'blue';
-          // Respawn from a random friendly airfield (main or forward strip)
-          const bases = AIRFIELDS.filter((a) => (isBlue ? a.team === 'blue' : a.team === 'red'));
-          const base = bases[Math.floor(Math.random() * bases.length)];
-          const spawnZ = isBlue ? base.minZ + 360 : base.maxZ - 360;
-          const jitterX = (Math.random() - 0.5) * 420;
-          const yaw = isBlue ? 0 : Math.PI;
-          ent.reset({ x: base.cx + jitterX, y: 520 + Math.random() * 90, z: spawnZ }, yaw, 88, false);
-          ent.damage.destroyed = false;
-          ent.damage.pilotDead = false;
-          ent.damage.engineDead = false;
-          ent.root.visible = true;
-          ent.flight.throttle = 0.88;
-          slot.wpIndex = 0;
-          slot.targetId = null;
-          slot.evadeTimer = 0;
-          slot.killReported = false;
-          slot.triggerHeld = false;
-          slot.spawnGraceSec = 8;
-        }
+        if (slot.respawnTimer <= 0) this.relaunchSlot(slot);
         continue;
       }
 
       if (slot.spawnGraceSec > 0) slot.spawnGraceSec = Math.max(0, slot.spawnGraceSec - dt);
+
+      // Runway departure: queued slots hold brakes, then roll on full power
+      // and rotate at the wing-loading-derived speed. No mouse aim until the
+      // wheels are off the deck; then the normal patrol/dogfight brain takes over.
+      if (slot.takeoffPhase === 'queued') {
+        slot.launchDelaySec -= dt;
+        if (slot.launchDelaySec <= 0) slot.takeoffPhase = 'roll';
+      }
+      const takingOff = slot.takeoffPhase !== 'flying';
 
       const deadOrCrippled =
         ent.damage.destroyed ||
@@ -456,9 +468,10 @@ export class AiFleetManager {
 
       if (slot.evadeTimer > 0) slot.evadeTimer -= dt;
 
-      // 10 Hz Fair-Vision BFM Tactical Decision
+      // 10 Hz Fair-Vision BFM Tactical Decision (only after runway departure)
       slot.thinkTimer -= dt;
-      if (!deadOrCrippled && slot.thinkTimer <= 0) {
+      if (takingOff) slot.triggerHeld = false;
+      if (!takingOff && !deadOrCrippled && slot.thinkTimer <= 0) {
         slot.thinkTimer = 0.1;
         const pos = ent.flight.pos;
         const fwd = qRotateVec(ent.flight.quat, { x: 0, y: 0, z: -1 });
@@ -582,23 +595,40 @@ export class AiFleetManager {
 
       // Distant AI outside visual dogfight (> 1100 m) step cleanly at 30 Hz (saves ~50% AI physics CPU!)
       const camDist = v3Len(v3Sub(ent.flight.pos, cameraPos));
-      const physDtTarget = camDist > 1100 ? 1 / 30 : 0;
+      const physDtTarget = takingOff || camDist <= 1100 ? 0 : 1 / 30;
       slot.physAccum += dt;
       if (slot.physAccum >= physDtTarget) {
         const effDt = Math.min(0.05, slot.physAccum);
         slot.physAccum = 0;
 
-        const instCmd = slot.instructor.update(
-          ent.flight,
-          ent.spec,
-          ent.damage,
-          {
-            roll: deadOrCrippled ? 0.35 : 0,
-            pitch: 0,
-            yaw: 0,
-          },
-          effDt,
-        );
+        let controls: FlightControlsInput;
+        if (takingOff) {
+          controls =
+            slot.takeoffPhase === 'queued' || deadOrCrippled
+              ? { roll: 0, pitch: 0, yaw: 0, throttle: 0, gearDown: true, flapsStage: 2, brake: 1 }
+              : takeoffControls(ent.flight, takeoffRotateKmh(ent.spec));
+        } else {
+          const instCmd = slot.instructor.update(
+            ent.flight,
+            ent.spec,
+            ent.damage,
+            {
+              roll: deadOrCrippled ? 0.35 : 0,
+              pitch: 0,
+              yaw: 0,
+            },
+            effDt,
+          );
+          controls = {
+            roll: clamp(instCmd.roll, -1, 1),
+            pitch: clamp(instCmd.pitch, -1, 1),
+            yaw: clamp(instCmd.yaw, -1, 1),
+            throttle: deadOrCrippled ? 0 : slot.throttleCmd,
+            gearDown: false,
+            flapsStage: 0,
+            brake: 0,
+          };
+        }
 
         const subSteps = effDt > 1 / 55 ? 2 : 1;
         const subDt = effDt / subSteps;
@@ -608,15 +638,7 @@ export class AiFleetManager {
             ent.flight,
             ent.spec,
             ent.damage,
-            {
-              roll: clamp(instCmd.roll, -1, 1),
-              pitch: clamp(instCmd.pitch, -1, 1),
-              yaw: clamp(instCmd.yaw, -1, 1),
-              throttle: deadOrCrippled ? 0 : slot.throttleCmd,
-              gearDown: false,
-              flapsStage: 0,
-              brake: 0,
-            },
+            controls,
             subDt,
             terrainQuery,
           );
@@ -625,6 +647,17 @@ export class AiFleetManager {
           if (ctx.colliders && !ent.damage.destroyed) {
             const colEvs = resolveBuildingCollisions(ctx.colliders, ent, prevAiPos);
             if (colEvs.length > 0) ent.handleDamageEvents(colEvs, debris);
+          }
+        }
+
+        if (takingOff) {
+          const base = AIRFIELDS.find((a) => a.id === (slot.team === 'blue' ? 'allied_main' : 'enemy_main'))!;
+          if (
+            slot.takeoffPhase === 'roll' &&
+            hasLiftedOff(ent.flight, base.elevation + 0.175)
+          ) {
+            slot.takeoffPhase = 'flying';
+            slot.throttleCmd = 0.92;
           }
         }
       }
