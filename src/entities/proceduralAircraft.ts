@@ -405,16 +405,24 @@ function buildI153(spec: AircraftSpec): THREE.Group {
     b.box(wing, s < 0 ? 'Mat_NavRed' : 'Mat_NavGreen', 0.16, 0.1, 0.22, s * 4.96, 0.37, -0.16, 0, 0, 0, 0.03);
     // Red star on the upper wing
     b.star(wing, s * 2.9, 0.29, -0.42, 0.36, true, s < 0 ? Math.PI : 0);
-    // Interplane N-struts and cabane struts
-    b.beam(wing, 'Mat_Metal', new THREE.Vector3(s * 1.9, 0.16, -0.85), new THREE.Vector3(s * 1.9, -0.27, -0.85), 0.036);
-    b.beam(wing, 'Mat_Metal', new THREE.Vector3(s * 2.75, 0.24, -0.75), new THREE.Vector3(s * 2.75, -0.23, -0.75), 0.034);
-    b.beam(wing, 'Mat_Metal', new THREE.Vector3(s * 3.35, 0.29, -0.62), new THREE.Vector3(s * 3.35, -0.21, -0.62), 0.032);
-    b.beam(wing, 'Mat_Metal', new THREE.Vector3(s * 0.55, 0.34, -0.9), new THREE.Vector3(s * 0.55, 0.03, -0.9), 0.036);
+    // Interplane N-struts. Endpoints sit on the actual wing surfaces (upper
+    // y≈0.17 at x=1.9, lower y≈-0.30; z follows the wing chord) and the
+    // diagonals make them read as a braced bay instead of floating rods.
+    const u1 = new THREE.Vector3(s * 1.9, 0.17, -0.43);
+    const l1 = new THREE.Vector3(s * 1.9, -0.30, -0.42);
+    const u2 = new THREE.Vector3(s * 3.35, 0.21, -0.40);
+    const l2 = new THREE.Vector3(s * 3.35, -0.25, -0.39);
+    b.beam(wing, 'Mat_Metal', u1.clone().add(new THREE.Vector3(0, 0.03, 0)), l1.clone().add(new THREE.Vector3(0, -0.03, 0)), 0.036);
+    b.beam(wing, 'Mat_Metal', u2.clone().add(new THREE.Vector3(0, 0.03, 0)), l2.clone().add(new THREE.Vector3(0, -0.03, 0)), 0.034);
+    b.beam(wing, 'Mat_Metal', u1, l2, 0.024);
+    b.beam(wing, 'Mat_Metal', u2, l1, 0.024);
+    // Cabane struts: fuselage roof (y≈0.54) to the upper wing centre section.
+    b.beam(wing, 'Mat_Metal', new THREE.Vector3(s * 0.55, 0.34, -0.48), new THREE.Vector3(s * 0.55, 0.54, -0.40), 0.036);
     // Rigging wires
     b.beam(wing, 'Mat_Dark', new THREE.Vector3(s * 0.5, 0.3, -1.0), new THREE.Vector3(s * 3.2, 0.3, -0.62), 0.012);
     b.beam(wing, 'Mat_Dark', new THREE.Vector3(s * 0.5, 0.3, 0.25), new THREE.Vector3(s * 3.2, 0.3, -0.35), 0.012);
-    // Bomb pylon under the lower wing
-    b.box(wing, 'Mat_Dark', 0.12, 0.16, 0.42, s * 1.85, -0.5, -0.55, 0, 0, 0, 0.02);
+    // Bomb pylon welded to the lower wing (top flush with its underside)
+    b.box(wing, 'Mat_Dark', 0.14, 0.18, 0.44, s * 1.85, -0.38, -0.42, 0, 0, 0, 0.02);
   }
 
   const aileronL = b.node('aileron_l', -2.9, 0.26, 0.05);
@@ -476,21 +484,25 @@ function buildI153(spec: AircraftSpec): THREE.Group {
   tailV.add(rudder);
 
   // ---- Landing gear ------------------------------------------------------
-  const gearL = b.node('gear_l', -1.5, -0.45, -0.85);
-  b.beam(gearL, 'Mat_Metal', new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.16, -0.52, 0.06), 0.05);
-  b.beam(gearL, 'Mat_Metal', new THREE.Vector3(0.05, 0, -0.2), new THREE.Vector3(-0.12, -0.5, 0.02), 0.035);
-  b.cylinder(gearL, 'Mat_Tire', 0.3, 0.3, 0.16, 14, -0.16, -0.58, 0.08, 0, 0, Math.PI / 2);
-  b.cylinder(gearL, 'Mat_Metal', 0.11, 0.11, 0.2, 10, -0.16, -0.58, 0.08, 0, 0, Math.PI / 2);
-  b.box(gearL, 'Mat_BodyTop', 0.34, 0.4, 0.06, -0.16, -0.42, -0.02, 0, 0, 0, 0.08);
-  const gearR = b.node('gear_r', 1.5, -0.45, -0.85);
-  b.beam(gearR, 'Mat_Metal', new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.16, -0.52, 0.06), 0.05);
-  b.beam(gearR, 'Mat_Metal', new THREE.Vector3(-0.05, 0, -0.2), new THREE.Vector3(0.12, -0.5, 0.02), 0.035);
-  b.cylinder(gearR, 'Mat_Tire', 0.3, 0.3, 0.16, 14, 0.16, -0.58, 0.08, 0, 0, Math.PI / 2);
-  b.cylinder(gearR, 'Mat_Metal', 0.11, 0.11, 0.2, 10, 0.16, -0.58, 0.08, 0, 0, Math.PI / 2);
-  b.box(gearR, 'Mat_BodyTop', 0.34, 0.4, 0.06, 0.16, -0.42, -0.02, 0, 0, 0, 0.08);
+  // Gear leg starts ON the lower wing (y≈-0.30, z≈-0.42) and reaches the
+  // same tyre bottom as groundContact.mainBottomY (-1.33), so wheels never
+  // hang in mid-air or bury the wing.
+  const gearL = b.node('gear_l', -1.5, -0.30, -0.42);
+  b.beam(gearL, 'Mat_Metal', new THREE.Vector3(0, 0, 0), new THREE.Vector3(-0.16, -0.73, 0.06), 0.05);
+  b.beam(gearL, 'Mat_Metal', new THREE.Vector3(0.05, 0, -0.18), new THREE.Vector3(-0.12, -0.70, 0.02), 0.035);
+  b.cylinder(gearL, 'Mat_Tire', 0.3, 0.3, 0.16, 14, -0.16, -0.73, 0.08, 0, 0, Math.PI / 2);
+  b.cylinder(gearL, 'Mat_Metal', 0.11, 0.11, 0.2, 10, -0.16, -0.73, 0.08, 0, 0, Math.PI / 2);
+  b.box(gearL, 'Mat_BodyTop', 0.34, 0.4, 0.06, -0.16, -0.56, -0.02, 0, 0, 0, 0.08);
+  const gearR = b.node('gear_r', 1.5, -0.30, -0.42);
+  b.beam(gearR, 'Mat_Metal', new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.16, -0.73, 0.06), 0.05);
+  b.beam(gearR, 'Mat_Metal', new THREE.Vector3(-0.05, 0, -0.18), new THREE.Vector3(0.12, -0.70, 0.02), 0.035);
+  b.cylinder(gearR, 'Mat_Tire', 0.3, 0.3, 0.16, 14, 0.16, -0.73, 0.08, 0, 0, Math.PI / 2);
+  b.cylinder(gearR, 'Mat_Metal', 0.11, 0.11, 0.2, 10, 0.16, -0.73, 0.08, 0, 0, Math.PI / 2);
+  b.box(gearR, 'Mat_BodyTop', 0.34, 0.4, 0.06, 0.16, -0.56, -0.02, 0, 0, 0, 0.08);
 
   // ---- Pilot & windscreen ------------------------------------------------
-  const pilot = b.node('pilot');
+  // Seat the pilot slightly inside the open cockpit instead of on the deck.
+  const pilot = b.node('pilot', 0, -0.08, 0);
   b.box(pilot, 'Mat_Leather', 0.36, 0.42, 0.3, 0, 0.72, 0.52, 0, 0, 0, 0.1);
   b.sphere(pilot, 'Mat_Leather', 0.17, 0, 0.99, 0.48, 1, 1.05, 0.95);
   b.box(pilot, 'Mat_Dark', 0.28, 0.08, 0.05, 0, 0.99, 0.31, 0, 0, 0, 0.02);
@@ -498,23 +510,30 @@ function buildI153(spec: AircraftSpec): THREE.Group {
   b.sphere(pilot, 'Mat_Dark', 0.07, 0.07, 1.0, 0.36, 1, 0.8, 0.6);
 
   const windscreen = b.node('windscreen');
-  const glass = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.5, 0.26),
-    new THREE.MeshStandardMaterial({
-      color: 0xbfe4ef,
-      transparent: true,
-      opacity: 0.3,
-      roughness: 0.12,
-      metalness: 0.1,
-      side: THREE.DoubleSide,
-    }),
-  );
-  glass.rotation.x = -0.24;
-  glass.position.set(0, 0.78, -0.08);
-  windscreen.add(glass);
-  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.26, 0.65, -0.03), new THREE.Vector3(-0.23, 0.91, -0.15), 0.02);
-  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(0.26, 0.65, -0.03), new THREE.Vector3(0.23, 0.91, -0.15), 0.02);
-  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.23, 0.91, -0.15), new THREE.Vector3(0.23, 0.91, -0.15), 0.02);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xbfe4ef,
+    transparent: true,
+    opacity: 0.24,
+    roughness: 0.12,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+  });
+  // Small sloping I-153 windscreen: a short front pane plus two side cheeks,
+  // all inside the cockpit coaming instead of a tall loose square panel.
+  const frontPane = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), glassMat);
+  frontPane.rotation.x = -0.52;
+  frontPane.position.set(0, 0.71, -0.11);
+  windscreen.add(frontPane);
+  for (const sx of [-1, 1]) {
+    const cheek = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.17), glassMat);
+    cheek.rotation.set(-0.52, sx * Math.PI / 2, 0);
+    cheek.position.set(sx * 0.235, 0.71, -0.045);
+    windscreen.add(cheek);
+  }
+  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.25, 0.64, -0.02), new THREE.Vector3(-0.22, 0.79, -0.18), 0.02);
+  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(0.25, 0.64, -0.02), new THREE.Vector3(0.22, 0.79, -0.18), 0.02);
+  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.22, 0.79, -0.18), new THREE.Vector3(0.22, 0.79, -0.18), 0.02);
+  b.beam(windscreen, 'Mat_Metal', new THREE.Vector3(-0.25, 0.64, -0.02), new THREE.Vector3(0.25, 0.64, -0.02), 0.018);
 
   // ---- Propeller ---------------------------------------------------------
   b.propeller(-3.42, 0.03, 1.28, 0.24);

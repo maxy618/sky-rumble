@@ -21,7 +21,7 @@ import {
 } from '../input/settings';
 import { TIME_PRESET_HOURS } from '../render/skyAtmosphere';
 
-export const APP_VERSION = 'v0.7.1';
+export const APP_VERSION = 'v0.7.3';
 
 /** Hangar order: the starter I-16 first, then the two Rank I additions. */
 export const SELECTABLE_AIRCRAFT: readonly AircraftSpec[] = [
@@ -120,24 +120,16 @@ export interface MenuCallbacks {
   onCheckForUpdate: () => Promise<'updated' | 'up-to-date'>;
 }
 
-function isRunningStandalone(): boolean {
-  if (typeof window === 'undefined') return false;
-  const mql = window.matchMedia?.('(display-mode: standalone)').matches;
-  const iosStandalone = (navigator as unknown as { standalone?: boolean }).standalone === true;
-  return Boolean(mql || iosStandalone);
-}
-
 export class MenusView {
   private readonly root: HTMLElement;
   private readonly titleOverlay: HTMLElement;
   private readonly settingsModal: HTMLElement;
   private readonly matchModal: HTMLElement;
   private readonly updateBanner: HTMLElement;
-  private readonly installCard: HTMLElement;
-  private readonly installHint: HTMLElement;
   private readonly installTitleBtn: HTMLButtonElement;
   private readonly checkUpdateBtn: HTMLButtonElement;
   private readonly updateStatusText: HTMLElement;
+  private readonly hangarEl: HTMLElement;
   private readonly hangarCardsEl: HTMLElement;
   private readonly hangarCards = new Map<string, HTMLButtonElement>();
   private readonly hangarLabelEl: HTMLElement;
@@ -151,9 +143,6 @@ export class MenusView {
   private callbacks: MenuCallbacks;
   private isPausedMode = false;
   private listeningKey: keyof Keybinds | null = null;
-  private installDismissed = (() => {
-    try { return localStorage.getItem('sr-install-dismissed') === '1'; } catch { return false; }
-  })();
   private hasNativeInstallPrompt = false;
   private hasPendingUpdate = false;
 
@@ -179,35 +168,17 @@ export class MenusView {
               <button type="button" class="hangar-tab is-active" data-tab="aircraft" role="tab" aria-selected="true">AIRCRAFT</button>
               <button type="button" class="hangar-tab" data-tab="ground" role="tab" aria-selected="false">GROUND</button>
             </div>
+            <button class="close-x hangar-close" id="btn-hangar-close" aria-label="Close roster">✕</button>
           </div>
           <div class="hangar-cards" id="hangar-cards"></div>
           <div class="reserved-slots hidden" id="reserved-slots"></div>
         </div>
 
         <div class="title-bottom-stack">
-          <!-- Proactive Install App Prompt Card (auto-hidden when already installed) -->
-          <div class="pwa-install-card hidden" id="pwa-install-card">
-            <img class="pwa-install-icon" src="./icons/icon-192.png" alt="Sky Rumble" />
-            <div class="pwa-install-copy">
-              <div class="pwa-install-title">Install Sky Rumble</div>
-              <div class="pwa-install-sub" id="pwa-install-hint">Play offline in full-screen landscape without browser bars</div>
-            </div>
-            <button class="fly-btn fly-btn-sm" id="btn-install-card">Install</button>
-            <button class="close-x pwa-install-dismiss" id="btn-install-dismiss" aria-label="Dismiss">✕</button>
-          </div>
-
           <div class="title-actions">
             <button class="fly-btn" id="btn-fly">FLY</button>
+            <button class="roster-btn" id="btn-roster" aria-label="Toggle vehicle roster">ROSTER</button>
             <div class="title-sub-icons">
-              <button class="icon-pill icon-pill-lg" id="btn-title-tod" title="Time of Day">
-                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-              </button>
-              <button class="icon-pill icon-pill-lg" id="btn-title-weather" title="Weather">
-                <svg viewBox="0 0 24 24"><path d="M18 16H8a3.5 3.5 0 0 1-.5-6.9A5 5 0 0 1 17 10a3 3 0 0 1 1 6z"/><circle cx="17" cy="6" r="2"/></svg>
-              </button>
-              <button class="icon-pill icon-pill-lg" id="btn-title-update" title="Check for Updates (${APP_VERSION})">
-                <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15.4-6.4L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15.4 6.4L21 16"/><path d="M21 21v-5h-5"/></svg>
-              </button>
               <button class="icon-pill icon-pill-lg" id="btn-title-settings" title="Settings &amp; Controls">
                 <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1z"/></svg>
               </button>
@@ -365,11 +336,10 @@ export class MenusView {
     this.settingsModal = this.root.querySelector('#settings-modal')!;
     this.matchModal = this.root.querySelector('#match-modal')!;
     this.updateBanner = this.root.querySelector('#pwa-update')!;
-    this.installCard = this.root.querySelector('#pwa-install-card')!;
-    this.installHint = this.root.querySelector('#pwa-install-hint')!;
     this.installTitleBtn = this.root.querySelector('#btn-title-install')!;
     this.checkUpdateBtn = this.root.querySelector('#btn-check-update')!;
     this.updateStatusText = this.root.querySelector('#update-status-text')!;
+    this.hangarEl = this.root.querySelector('#hangar')!;
     this.hangarCardsEl = this.root.querySelector('#hangar-cards')!;
     this.hangarLabelEl = this.root.querySelector('#hangar-label')!;
     this.hangarTabsEl = this.root.querySelector('#hangar-tabs')!;
@@ -387,9 +357,11 @@ export class MenusView {
     this.refreshInstallCardVisibility();
   }
 
+  /** Only the compact Install icon survives on the title bar now. */
   private refreshInstallCardVisibility(): void {
-    const showCard = !isRunningStandalone() && !this.installDismissed;
-    this.installCard.classList.toggle('hidden', !showCard);
+    if (this.installTitleBtn && !this.hasNativeInstallPrompt) {
+      this.installTitleBtn.classList.add('hidden');
+    }
   }
 
   /** Aircraft tab: three Rank I cards built from their real flight data. */
@@ -492,7 +464,18 @@ export class MenusView {
     this.syncSubtitle();
   }
 
+  /** Roster panel is collapsible so it never covers the showcase model. */
+  public setHangarOpen(open: boolean): void {
+    this.hangarEl.classList.toggle('is-collapsed', !open);
+    this.root.querySelector('#btn-roster')?.classList.toggle('is-active', open);
+  }
+
+  public toggleHangar(): void {
+    this.setHangarOpen(this.hangarEl.classList.contains('is-collapsed'));
+  }
+
   public setHangarTab(tab: HangarTab): void {
+    if (this.hangarEl.classList.contains('is-collapsed')) this.setHangarOpen(true);
     if (tab === this.activeTab) return;
     this.activeTab = tab;
     if (tab === 'aircraft') {
@@ -582,14 +565,7 @@ export class MenusView {
   }
 
   private async handleInstallClick(): Promise<void> {
-    const res = await this.callbacks.onInstallPwa();
-    if (res === 'unavailable' && !this.hasNativeInstallPrompt) {
-      const ua = navigator.userAgent || '';
-      const isIos = /iPad|iPhone|iPod/i.test(ua);
-      this.installHint.textContent = isIos
-        ? 'Tap Share (↑) → "Add to Home Screen"'
-        : 'Open browser menu (⋮) → "Install Sky Rumble"';
-    }
+    await this.callbacks.onInstallPwa();
   }
 
   private async handleUpdateCheckClick(): Promise<void> {
@@ -616,37 +592,12 @@ export class MenusView {
       this.openSettings(false);
     });
 
-    this.root.querySelector('#btn-title-tod')!.addEventListener('click', () => {
-      const order: TimeOfDay[] = ['cycle', 'dawn', 'day', 'sunset', 'night'];
-      const next = order[(order.indexOf(this.settings.timeOfDay) + 1) % order.length];
-      this.settings.timeOfDay = next;
-      this.syncInputs();
-      this.callbacks.onSettingsChanged(this.settings);
-    });
-
-    this.root.querySelector('#btn-title-weather')!.addEventListener('click', () => {
-      const order: WeatherMode[] = ['auto', 'clear', 'cloudy', 'rain', 'storm'];
-      const next = order[(order.indexOf(this.settings.weather) + 1) % order.length];
-      this.settings.weather = next;
-      this.syncInputs();
-      this.callbacks.onSettingsChanged(this.settings);
-    });
-
-    this.root.querySelector('#btn-title-update')!.addEventListener('click', () => {
-      this.openSettings(false);
-      void this.handleUpdateCheckClick();
-    });
+    // Compact nested roster: opens/closes without covering the exhibit.
+    this.root.querySelector('#btn-roster')!.addEventListener('click', () => this.toggleHangar());
+    this.root.querySelector('#btn-hangar-close')!.addEventListener('click', () => this.setHangarOpen(false));
 
     this.installTitleBtn.addEventListener('click', () => {
       void this.handleInstallClick();
-    });
-    this.root.querySelector('#btn-install-card')!.addEventListener('click', () => {
-      void this.handleInstallClick();
-    });
-    this.root.querySelector('#btn-install-dismiss')!.addEventListener('click', () => {
-      this.installDismissed = true;
-      try { localStorage.setItem('sr-install-dismissed', '1'); } catch { /* private mode */ }
-      this.refreshInstallCardVisibility();
     });
 
     this.checkUpdateBtn.addEventListener('click', () => {
@@ -792,10 +743,8 @@ export class MenusView {
   }
 
   public markInstalled(): void {
-    this.installDismissed = true;
     this.hasNativeInstallPrompt = false;
     this.installTitleBtn.classList.add('hidden');
-    this.installCard.classList.add('hidden');
   }
 
   public showUpdateBanner(): void {

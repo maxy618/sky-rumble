@@ -533,64 +533,98 @@ body,
   color: rgba(154, 210, 255, 0.9);
 }
 
+/* War Thunder style weapon selector: left-side nested list, each station
+   carries its own quantity, the right arrow marks the active station. */
 .weapon-panel {
   position: fixed;
-  left: 50%;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
+  left: max(12px, env(safe-area-inset-left));
+  top: 96px;
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 5px;
+  width: 176px;
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(9, 16, 26, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(5px);
   pointer-events: auto;
   cursor: pointer;
   z-index: 24;
 }
 
-.weapon-slot {
+.wt-weapon-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(10, 14, 19, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(226, 233, 241, 0.62);
+}
+
+.wt-weapon-group.is-active {
+  background: rgba(28, 40, 52, 0.78);
+  border-color: rgba(255, 214, 90, 0.62);
+  color: #ffe9a8;
+  box-shadow: 0 0 10px rgba(255, 200, 70, 0.14);
+}
+
+.wt-weapon-group.is-empty {
+  opacity: 0.55;
+}
+
+.wt-weapon-head {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
-  border-radius: 4px;
-  background: rgba(10, 14, 19, 0.52);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: rgba(226, 233, 241, 0.55);
-  font-size: 9.6px;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
+}
+
+.wt-weapon-arrow {
+  color: #ffd66a;
+  opacity: 0;
+  font-size: 11px;
+}
+
+.wt-weapon-group.is-active .wt-weapon-arrow {
+  opacity: 1;
+}
+
+.wt-weapon-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  backdrop-filter: blur(3px);
+  letter-spacing: 0.02em;
+  color: rgba(224, 234, 245, 0.78);
 }
 
-.weapon-slot.is-active {
-  background: rgba(28, 40, 52, 0.76);
-  border-color: rgba(255, 214, 90, 0.65);
-  color: #ffe9a8;
-  box-shadow: 0 0 10px rgba(255, 200, 70, 0.18);
-}
-
-.weapon-slot.is-empty {
-  opacity: 0.45;
-}
-
-.weapon-key {
-  font-size: 8.4px;
-  padding: 0 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.13);
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.weapon-slot.is-active .weapon-key {
-  background: rgba(255, 214, 90, 0.28);
-  color: #fff3c4;
-}
-
-.weapon-ammo {
+.wt-weapon-qty {
   font-variant-numeric: tabular-nums;
-  color: rgba(255, 255, 255, 0.72);
+  color: #ffffff;
 }
 
-.weapon-slot.is-active .weapon-ammo {
+.wt-weapon-group.is-active .wt-weapon-qty {
   color: #ffe9a8;
+}
+
+.wt-weapon-hint {
+  font-size: 8px;
+  letter-spacing: 0.1em;
+  text-align: center;
+  color: rgba(198, 212, 228, 0.7);
+}
+
+.mobile-active .weapon-panel {
+  top: 64px;
+  width: 150px;
+  padding: 6px;
 }
 
 .bombsight {
@@ -616,14 +650,7 @@ body,
   white-space: nowrap;
 }
 
-.mobile-active .weapon-panel {
-  bottom: 96px;
-}
 
-.mobile-active .weapon-slot {
-  font-size: 8.6px;
-  padding: 4px 8px;
-}
 
 /* Top-right Radar + Icon Bar */
 .hud-top-right {
@@ -1253,7 +1280,7 @@ body.mobile-active .quick-icons {
 }
 
 .title-header {
-  max-width: 480px;
+  max-width: 360px;
 }
 
 .title-badge {
@@ -1270,7 +1297,7 @@ body.mobile-active .quick-icons {
 
 .game-logo {
   margin: 0;
-  font-size: clamp(36px, 6vw, 62px);
+  font-size: clamp(30px, 4.4vw, 48px);
   font-weight: 900;
   letter-spacing: 0.04em;
   line-height: 0.96;
@@ -1671,16 +1698,57 @@ body.flight-cursor-hidden .pwa-update {
   cursor: pointer;
 }
 
-/* Aircraft hangar / selection on the title screen */
+/* Aircraft hangar / selection on the title screen — compact nested panel
+   pinned to the left edge so the 3D exhibit stays visible and untouched. */
 .hangar {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  top: 92px;
+  width: min(268px, 30vw);
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  align-self: center;
-  width: 100%;
-  max-width: 680px;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(10, 18, 30, 0.74);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
   pointer-events: auto;
-  margin: auto 0;
+  z-index: 8;
+}
+
+.hangar.is-collapsed {
+  display: none;
+}
+
+.hangar-head {
+  position: sticky;
+  top: -10px;
+  z-index: 2;
+  padding: 2px 0 6px;
+  background: rgba(10, 18, 30, 0.94);
+  flex-wrap: wrap;
+}
+
+.roster-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  padding: 9px 14px;
+  background: rgba(14, 26, 42, 0.78);
+  color: #dbe9f8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.roster-btn.is-active {
+  border-color: rgba(255, 214, 90, 0.8);
+  color: #ffe7a8;
 }
 
 .hangar-label {
@@ -1693,8 +1761,8 @@ body.flight-cursor-hidden .pwa-update {
 
 .hangar-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 
 .hangar-card {
@@ -1788,12 +1856,7 @@ body.flight-cursor-hidden .pwa-update {
 }
 
 .hangar-meta {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  font-size: 8.2px;
-  color: rgba(184, 199, 216, 0.68);
-  font-variant-numeric: tabular-nums;
+  display: none;
 }
 
 /* Hangar tabs (AIRCRAFT / GROUND) and the ground roster */
@@ -1838,8 +1901,8 @@ body.flight-cursor-hidden .pwa-update {
 }
 
 .hangar-cards.is-ground {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 
 .hangar-card-ground {
@@ -1874,7 +1937,8 @@ body.flight-cursor-hidden .pwa-update {
 
 .reserved-slots {
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   align-items: stretch;
   pointer-events: none;
 }
@@ -1963,8 +2027,10 @@ body.flight-cursor-hidden .pwa-update {
     gap: 6px;
   }
   .hangar {
-    max-width: 640px;
-    margin: 4px 0;
+    width: min(222px, 34vw);
+    top: 62px;
+    max-height: calc(100vh - 124px);
+    padding: 7px;
   }
   .hangar-meta {
     display: none;

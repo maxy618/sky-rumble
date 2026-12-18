@@ -1,6 +1,6 @@
-# STATE — Sky Rumble v0.7.1 Rank I audit fixes + v0.8.0 ground vehicles (in progress)
+# STATE — Sky Rumble v0.7.3 hangar/model/UI audit (release candidate)
 
-Last updated: 2026-12-18 17:58
+Last updated: 2026-12-18 18:30
 
 ## Permanent protocol (read first)
 - Work ledger: `TODO.md` (detailed, compaction-proof). Acceptance gates: `QA-GATES.md`.
@@ -68,3 +68,5 @@ Last updated: 2026-12-18 17:58
 - 08:50 ground QA rerun: desktop shots 00–05 + mobile 06–07 all OK, 0 errors, mobile overflow clean (flyBottom 376/390); crops inspected (T-28 3 turrets, T-35 5 turrets, GAZ-AAA quad Maxim, BT-7 Christie wheels); temp debug script removed.
 - 08:52 v0.7.0 committed `1bf1c89`, tag + release created, run 49987234304 build+deploy success, live bundle verified (`index-CKDK83SC.js`, v0.7.0, T-35).
 - 17:57 v0.7.1 intermediate release prep: facts (`aircraftFacts.test.ts` 3, 19 files/99 tests total), positional reticle/nose, ground brake/throttle, LaGG-3 + per-aircraft ground contact, runway paint offsets, WT `GUNS | BOMBS` weapon strip with `X`/tap/click, AI runway takeoff from own airfields (blue allied_main, red enemy_main) + 10 s ghost (`aiTakeoff.test.ts` 6, `qa-verify.log`: weapon-after-X/click true, mobile-tap-weapon true, 0 console errors, ai-t0/t5/t10 + red shots inspected). Toast stack moved below weapon panel (desktop y94, mobile pending re-shot).
+- 18:07 FETCHED 52 upstream commits from origin/main (GPT chat model fixes: I-16 prop count, LaGG-3 tail/cowling/canopy/hinges, cockpit variants, visual QA scripts), merged into local R2–R6 work (`34fc42f`), tsc 0, 20 files/104 tests passed.
+- 18:22 v0.7.3 fixes: title hangar freezes AI fleet (`qa-final.log` 19 queued, max IAS 0), size-aware orbit camera + collapsible left roster, left WT weapon list with per-gun ammo/arrow (`WEAPON_BEFORE rect [12,96,176,135]`, `WEAPON_AFTER_X arrow 1`), cockpit placard/centre-bow/name labels removed, I-153 struts/windscreen/gear/bomb pylon rebuilt, building collider↔visual test + ground-vehicle push-out (`buildingCollisionAccuracy.test.ts` 2/2). `qa-final.log` 21 screenshots, all inspected, 0 console errors; `npx vitest run` 21 files / 106 tests, `npm run build` OK.

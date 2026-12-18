@@ -46,6 +46,8 @@ export interface HudCombatTarget {
 
 export interface HudCombatState {
   weapon: 'guns' | 'bombs';
+  /** One row per gun type with live ammunition, as in War Thunder's left panel. */
+  gunGroups: ReadonlyArray<{ name: string; ammo: number }>;
   bombsRemaining: number;
   bombName: string;
   bombSolution: { point: Vec3; timeSec: number } | null;
@@ -694,7 +696,9 @@ export class HudView {
         }
       }
 
-      if (d <= 1000) {
+      // Cockpit view stays clean: no floating aircraft-name labels over the
+      // instruments or the gunsight (player request; WT keeps the sight clear).
+      if (d <= 1000 && !isCockpitView) {
         this.tmpLead.set(
           lerp(tf.prevPos.x, tf.pos.x, alpha),
           lerp(tf.prevPos.y, tf.pos.y, alpha),
@@ -789,17 +793,24 @@ export class HudView {
 
     // 6b. Weapon selector, ground targets and the bombsight impact ring.
     if (combat) {
+      const gunRows = combat.gunGroups.length
+        ? combat.gunGroups
+            .map(
+              (g) =>
+                `<div class="wt-weapon-row"><span>${g.name}</span><span class="wt-weapon-qty">${g.ammo}</span></div>`,
+            )
+            .join('')
+        : `<div class="wt-weapon-row"><span>GUNS</span><span class="wt-weapon-qty">${magAmmo}/${reserveAmmo}</span></div>`;
       const weaponHtml = `
-        <div class="weapon-slot ${combat.weapon === 'guns' ? 'is-active' : ''}" id="weapon-slot-guns">
-          <span class="weapon-name">GUNS</span>
-          <span class="weapon-ammo">${magAmmo}/${reserveAmmo}</span>
+        <div class="wt-weapon-group ${combat.weapon === 'guns' ? 'is-active' : ''}" id="weapon-slot-guns">
+          <div class="wt-weapon-head"><span>GUNS</span><span class="wt-weapon-arrow">▶</span></div>
+          ${gunRows}
         </div>
-        <span class="weapon-sep" aria-hidden="true"></span>
-        <div class="weapon-slot ${combat.weapon === 'bombs' ? 'is-active' : ''} ${combat.bombsRemaining === 0 ? 'is-empty' : ''}" id="weapon-slot-bombs">
-          <span class="weapon-name">BOMBS</span>
-          <span class="weapon-ammo">${combat.bombsRemaining}× ${combat.bombName}</span>
+        <div class="wt-weapon-group ${combat.weapon === 'bombs' ? 'is-active' : ''} ${combat.bombsRemaining === 0 ? 'is-empty' : ''}" id="weapon-slot-bombs">
+          <div class="wt-weapon-head"><span>BOMBS</span><span class="wt-weapon-arrow">▶</span></div>
+          <div class="wt-weapon-row"><span>${combat.bombName || '—'}</span><span class="wt-weapon-qty">${combat.bombsRemaining}</span></div>
         </div>
-        <span class="weapon-cycle-key" aria-hidden="true">X</span>`;
+        <div class="wt-weapon-hint">X / TAP · SWITCH</div>`;
       if (weaponHtml !== this.prevWeaponHtml) {
         this.prevWeaponHtml = weaponHtml;
         this.weaponPanelEl.innerHTML = weaponHtml;

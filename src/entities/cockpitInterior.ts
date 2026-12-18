@@ -187,18 +187,8 @@ function getGaugePanelTexture(placard: string): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  // Small brass maker's plate in the bottom-right corner.
-  ctx.fillStyle = '#9b7a3d';
-  ctx.fillRect(424, 158, 72, 20);
-  ctx.strokeStyle = '#4a3819';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(424, 158, 72, 20);
-  ctx.fillStyle = '#2a2113';
-  ctx.font = 'bold 8px monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(placard, 460, 168.5);
-  ctx.textBaseline = 'alphabetic';
+  // No aircraft-name placard: the panel shows only real instruments and lamps.
+  // (The per-type identity comes from the cockpit geometry, not a printed label.)
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -544,15 +534,9 @@ export function createCockpitInterior(layout?: CockpitLayoutSpec): CockpitInteri
     ));
     staticGeos.push(makeCylinder(0.035, 0.035, 0.62, 10, 0, 0.892, 0.42, COL.leather, Math.PI / 2));
   } else {
-    // LaGG-3 enclosed cockpit: a raised centre canopy bow and a compact radio
-    // set behind the right console distinguish its greenhouse arrangement.
-    staticGeos.push(makeBeamBetween(
-      new THREE.Vector3(0, 1.165, -0.185),
-      new THREE.Vector3(0, 1.20, 0.36),
-      0.014,
-      COL.frame,
-      0.02,
-    ));
+    // LaGG-3 enclosed cockpit: a compact radio set behind the right console
+    // distinguishes the greenhouse arrangement. The old raised centre canopy
+    // bow sat directly in the gunsight and blocked the aim circle — removed.
     staticGeos.push(makeColoredBox(0.105, 0.105, 0.145, 0.245, 0.86, 0.265, COL.metal));
     staticGeos.push(makeColoredBox(0.084, 0.064, 0.012, 0.245, 0.865, 0.188, COL.panelBezel));
     staticGeos.push(makeCylinder(0.011, 0.011, 0.014, 10, 0.245, 0.862, 0.179, COL.brass));

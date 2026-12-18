@@ -419,6 +419,7 @@ export class CameraRig {
     flight: FlightState,
     dt: number,
     groundShowcase = false,
+    focusRadiusM = 4.6,
   ): void {
     this.titleOrbitAngle += dt * 0.22;
     const targetBlend = groundShowcase ? 1 : 0;
@@ -426,14 +427,16 @@ export class CameraRig {
     const gb = this.titleGroundBlend * this.titleGroundBlend * (3 - 2 * this.titleGroundBlend);
 
     const angle = this.titleOrbitAngle;
-    const r = lerp(11.5, 20.5, gb);
+    // Zoom to the exhibit: a small fighter fills the frame up close, a wide
+    // T-35 or biplane needs more standoff to stay fully visible.
+    const r = clamp(focusRadiusM * 2.6 + 6 * gb, 9, 30);
     const bob = Math.sin(angle * 0.6);
     const orbitX = Math.cos(angle);
     const orbitZ = Math.sin(angle);
     const baseY = flight.pos.y - 1.16;
     this.tmpDesiredPos.set(
       flight.pos.x + orbitX * r,
-      lerp(flight.pos.y + 2.4 + bob * 0.5, baseY + 5.8 + bob * 0.45, gb),
+      lerp(flight.pos.y + 2.4 + bob * 0.5, baseY + 4.6 + bob * 0.3, gb),
       flight.pos.z + orbitZ * r,
     );
 
@@ -442,10 +445,10 @@ export class CameraRig {
     // the hangar cards and reserved slots never cover it.
     const rightX = orbitZ;
     const rightZ = -orbitX;
-    const shift = 4.0 * gb;
+    const shift = 2.0 + 2.0 * gb;
     this.tmpDesiredLook.set(
       flight.pos.x - rightX * shift,
-      lerp(flight.pos.y + 0.5, baseY + 6.9, gb),
+      lerp(flight.pos.y + 0.5, baseY + 1.9, gb),
       flight.pos.z - rightZ * shift - 0.5 * (1 - gb),
     );
     camera.up.set(0, 1, 0);

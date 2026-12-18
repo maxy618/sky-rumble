@@ -25,6 +25,79 @@ export const HULL_SAMPLES: Array<{ partId: PartId; offset: [number, number, numb
   { partId: 'fuselage', offset: [0, -0.5, 0.9], r: 0.8 },
 ];
 
+export interface GroundCollisionHost {
+  id: string;
+  /** World position of the vehicle chassis (Y is the terrain height). */
+  pos: Vec3;
+  /** Circular footprint radius in metres (half the vehicle width/length). */
+  radiusM: number;
+}
+
+/**
+ * Ground-vehicle vs building resolution. Ground units use the SAME collider
+ * registry as aircraft, so a house that stops a fighter also stops a tank —
+ * no invisible walls and no driving through visible buildings.
+ */
+export function resolveGroundVehicleBuildingCollisions(
+  colliders: ColliderWorld,
+  host: GroundCollisionHost,
+): boolean {
+  // Ground units need a strictly horizontal push-out. The generic point query
+  // would choose the shallowest axis, which is almost always the terrain-side
+  // Y face and would leave a tank inside a house.
+  for (const b of colliders.boxes) {
+    if (b.kind !== 'building') continue;
+    if (host.pos.y > b.maxY || host.pos.y + 2.4 < b.minY) continue;
+
+    let dx = host.pos.x;
+    let dz = host.pos.z;
+    let halfX = (b.maxX - b.minX) * 0.5;
+    let halfZ = (b.maxZ - b.minZ) * 0.5;
+    let cx = (b.minX + b.maxX) * 0.5;
+    let cz = (b.minZ + b.maxZ) * 0.5;
+    if (b.shape === 'cylinder' && b.cylX !== undefined && b.cylZ !== undefined && b.cylRadius !== undefined) {
+      cx = b.cylX;
+      cz = b.cylZ;
+      halfX = b.cylRadius;
+      halfZ = b.cylRadius;
+    } else if (b.shape === 'obb' && b.obbX !== undefined && b.obbZ !== undefined && b.obbHalfX !== undefined && b.obbHalfZ !== undefined && b.obbCos !== undefined && b.obbSin !== undefined) {
+      cx = b.obbX;
+      cz = b.obbZ;
+      halfX = b.obbHalfX;
+      halfZ = b.obbHalfZ;
+      const ox = host.pos.x - cx;
+      const oz = host.pos.z - cz;
+      dx = b.obbCos * ox - b.obbSin * oz;
+      dz = b.obbSin * ox + b.obbCos * oz;
+    }
+    const penX = halfX + host.radiusM - Math.abs(dx);
+    const penZ = halfZ + host.radiusM - Math.abs(dz);
+    if (penX <= 0 || penZ <= 0) continue;
+
+    let pushX = 0;
+    let pushZ = 0;
+    if (penX <= penZ) {
+      const sx = dx >= 0 ? 1 : -1;
+      pushX = sx * (penX + 0.02);
+    } else {
+      const sz = dz >= 0 ? 1 : -1;
+      pushZ = sz * (penZ + 0.02);
+    }
+    if (b.shape === 'obb' && b.obbCos !== undefined && b.obbSin !== undefined) {
+      const c = b.obbCos;
+      const s = b.obbSin;
+      const wx = c * pushX + s * pushZ;
+      const wz = -s * pushX + c * pushZ;
+      pushX = wx;
+      pushZ = wz;
+    }
+    host.pos.x += pushX;
+    host.pos.z += pushZ;
+    return true;
+  }
+  return false;
+}
+
 export interface BuildingCollisionHost {
   id: string;
   spec: AircraftSpec;

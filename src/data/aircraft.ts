@@ -334,8 +334,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
       { weaponId: 'shkas_762', attachedTo: 'wing_r', localPos: [2.15, 0.28, -1.2], ammo: 650, pan: 0.5 },
     ],
     bombs: [
-      { bombId: 'fab_100', attachedTo: 'wing_l', localPos: [-1.85, -0.62, -0.55], count: 1, spacingM: 0 },
-      { bombId: 'fab_100', attachedTo: 'wing_r', localPos: [1.85, -0.62, -0.55], count: 1, spacingM: 0 },
+      { bombId: 'fab_100', attachedTo: 'wing_l', localPos: [-1.85, -0.52, -0.42], count: 1, spacingM: 0 },
+      { bombId: 'fab_100', attachedTo: 'wing_r', localPos: [1.85, -0.52, -0.42], count: 1, spacingM: 0 },
     ],
     cockpit: { variant: 'i153', offset: [0, -0.11, 0.35], placard: 'I-153 CHAIKA' },
     tagline: 'Gull-wing biplane · 4 × ShKAS · 2 × FAB-100',

@@ -384,6 +384,17 @@ let playerSpawnGraceSec = 0;
     player.root.visible = false;
   };
 
+  /** Orbit distance follows the physical size of the selected exhibit. */
+  const showcaseBox = new THREE.Box3();
+  const showcaseSize = new THREE.Vector3();
+  const getShowcaseRadius = (): number => {
+    const root = groundPreview.visible ? groundPreview : player.root;
+    root.updateMatrixWorld(true);
+    showcaseBox.setFromObject(root);
+    showcaseBox.getSize(showcaseSize);
+    return clamp(Math.max(showcaseSize.x, showcaseSize.z) * 0.5, 2.5, 9);
+  };
+
   /** Swaps the player's mount from the hangar (title screen only). */
   const selectAircraft = (next: AircraftSpec) => {
     if (next.id === spec.id || mode !== 'title') return;
@@ -1063,25 +1074,20 @@ let playerSpawnGraceSec = 0;
 
     if (mode === 'title') {
       player.setCockpitView(false);
-      // Idling propeller on sunlit apron + background AI flights
+      // HANGAR MODE: the aircraft idles on the apron with a slowly turning
+      // propeller. The match fleet stays parked/queued until FLY is pressed —
+      // no AI takeoffs, no gunfire, no collision damage to the showcase model.
       player.flight.rpm = 0.22;
       player.flight.propAngle = (player.flight.propAngle + 18 * frameDt) % (Math.PI * 2);
       player.syncVisuals();
 
-      aiFleet.step({
-        dt: frameDt,
-        player,
-        cameraPos: sceneMgr.camera.position,
-        terrainQuery: queryTerrainForPhysics,
-        colliders,
-        debris,
-        ballistics,
-        onSmoke: (pos) => vfx.spawnEngineSmoke(pos),
-        onFuelLeak: (pos, vel) => vfx.spawnFuelLeakTrail(pos, vel),
-        onShotAudio: () => {},
-        onAircraftDown: () => {},
-      });
-      cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt, groundPreview.visible);
+      cameraRig.updateTitleOrbit(
+        sceneMgr.camera,
+        player.flight,
+        frameDt,
+        groundPreview.visible,
+        getShowcaseRadius(),
+      );
       applyVisualQaCameraOverride();
       for (const s of aiFleet.flying) {
         if (s.respawnTimer > 0) continue;
@@ -1702,6 +1708,14 @@ let playerSpawnGraceSec = 0;
         ejection.active,
         {
           weapon,
+          gunGroups: (() => {
+            const groups = new Map<string, number>();
+            for (const gun of player.guns) {
+              if (player.damage.parts[gun.attachedTo].detached) continue;
+              groups.set(gun.weapon.name, (groups.get(gun.weapon.name) ?? 0) + gun.ammo);
+            }
+            return [...groups].map(([name, ammo]) => ({ name, ammo }));
+          })(),
           bombsRemaining: player.bombsRemaining,
           bombName: (() => {
             const next = player.peekNextBomb();
