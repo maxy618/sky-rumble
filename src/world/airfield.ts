@@ -5,6 +5,15 @@ import { ColliderWorld } from './colliderWorld';
 import { mergeStaticGroup } from './geometryBatcher';
 import { MAIN_AIRFIELDS, type AirfieldSpec } from './legacyTerrain';
 
+export function createQuonsetArchGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.CylinderGeometry(18, 18, 38, 24, 1, false, 0, Math.PI);
+  geometry.rotateZ(Math.PI / 2);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+
 export interface AirfieldRuntime {
   update: (dt: number, nightFactor: number) => void;
 }
@@ -82,17 +91,15 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
   const markMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.04, 1), paintMat, 360);
   markMesh.receiveShadow = true;
   let mIdx = 0;
-  // Surface top heights relative to base `y` (runway box top = y+0.125,
-  // taxiway/connector top = y+0.25, apron top = y+0.06). Paint sits 6 mm above
-  // the surface it belongs to instead of hovering above the whole airfield.
+  // Paint sits 6 mm above the surface it belongs to: the runway box top is
+  // y+0.125, the taxiway top y+0.25 and the apron top y+0.06.
   const RUNWAY_SURFACE_DY = 0.125;
   const TAXIWAY_SURFACE_DY = 0.25;
   const APRON_SURFACE_DY = 0.06;
-  const PAINT_HALF_THICKNESS = 0.02;
-  const PAINT_GAP = 0.006;
+  const PAINT_DY = 0.026;
   const addMark = (mx: number, mz: number, mw: number, md: number, surfaceDy = RUNWAY_SURFACE_DY) => {
     if (mIdx >= 360) return;
-    markDummy.position.set(mx, y + surfaceDy + PAINT_HALF_THICKNESS + PAINT_GAP, mz);
+    markDummy.position.set(mx, y + surfaceDy + PAINT_DY, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     markMesh.setMatrixAt(mIdx++, markDummy.matrix);
@@ -104,7 +111,7 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
   let tIdx = 0;
   const addTaxiMark = (mx: number, mz: number, mw: number, md: number, surfaceDy = APRON_SURFACE_DY) => {
     if (tIdx >= 220) return;
-    markDummy.position.set(mx, y + surfaceDy + PAINT_HALF_THICKNESS + PAINT_GAP, mz);
+    markDummy.position.set(mx, y + surfaceDy + PAINT_DY, mz);
     markDummy.scale.set(mw, 1, md);
     markDummy.updateMatrix();
     taxiMesh.setMatrixAt(tIdx++, markDummy.matrix);
@@ -201,11 +208,13 @@ export function buildAirfield(scene: THREE.Object3D, colliders: ColliderWorld): 
       const hz = centerZ - 165 + i * 108;
       const hx = L(216);
       const arch = new THREE.Mesh(
-        new THREE.CylinderGeometry(18, 18, 38, 14, 1, false, 0, Math.PI),
+        createQuonsetArchGeometry(),
         i % 2 === 1 ? accentMat : hangarMat,
       );
-      arch.rotation.z = Math.PI / 2;
-      arch.rotation.y = Math.PI / 2;
+      // The mesh's local cylinder axis is X after createQuonsetArchGeometry.
+      // Keep the 38 m hangar length along X and the upper semicircle above
+      // the apron. The old thetaStart=0 + extra Y rotation exposed a sideways
+      // half-cylinder as a black polygon behind the aircraft.
       arch.scale.set(1, 1, 0.8);
       arch.position.set(hx, y, hz);
       arch.castShadow = true;

@@ -31,25 +31,6 @@ export interface InputActions {
   weaponTogglePressed: boolean;
 }
 
-/** Wheel brake mixing: key, below-zero wheel drag, touch brake pad and
- *  automatic idle-throttle braking. Never brakes while airborne. */
-export function resolveGroundBrake(args: {
-  keyBrake: boolean;
-  onGround: boolean;
-  holdBrake: number;
-  wheelBrake: number;
-  touchBrake: number;
-  throttle: number;
-}): number {
-  if (!args.onGround) return 0;
-  const autoBrake = args.throttle <= 0.001 ? 1 : 0;
-  return clamp(
-    Math.max(args.keyBrake ? 1 : 0, args.holdBrake, args.wheelBrake, args.touchBrake, autoBrake),
-    0,
-    1,
-  );
-}
-
 export class InputManager {
   private keys = new Set<string>();
   private settings: GameSettings;
@@ -63,8 +44,8 @@ export class InputManager {
   /** Mobile free-look MODE (toggle): while on, touch drags look around instead of steering. */
   public touchLookMode = false;
   public touchRoll = 0;
-  /** Mobile wheel brake (throttle dragged below 0 or brake pad held). */
-  public touchBrake = 0;
+  /** Mobile throttle dragged below its zero detent; wheel-brake input, ground-gated in sample(). */
+  public touchThrottleBrake = false;
   public zooming = false;
   public pointerLocked = false;
   public isFlightActive = false;
@@ -178,7 +159,7 @@ export class InputManager {
 
   public resetBrakes(): void {
     this.wheelBrake = 0;
-    this.touchBrake = 0;
+    this.touchThrottleBrake = false;
   }
 
   public queueRespawn(): void {
@@ -392,14 +373,7 @@ export class InputManager {
       cursorNdcY: this.cursorNdcY,
       hasCursorPos: this.hasCursorPos,
       altCursorMode: this.altCursorMode,
-      brake: resolveGroundBrake({
-        keyBrake: this.keys.has(kb.brake),
-        onGround: isOnGround,
-        holdBrake,
-        wheelBrake: this.wheelBrake,
-        touchBrake: this.touchBrake,
-        throttle: this.throttle,
-      }),
+      brake: clamp(Math.max(this.keys.has(kb.brake) ? 1 : 0, isOnGround ? Math.max(holdBrake, this.wheelBrake, this.touchThrottleBrake ? 1 : 0) : 0), 0, 1),
       toggleGearPressed: this.toggleGearQueued,
       cycleFlapsPressed: this.cycleFlapsQueued,
       cycleCameraPressed: this.cycleCameraQueued,

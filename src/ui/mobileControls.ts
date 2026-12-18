@@ -12,40 +12,13 @@ export function mapTouchRatioToThrottle(ratio: number): number {
   return clamp(ratio, 0, 1);
 }
 
+/** A short pull below the throttle's zero detent is a ground-only brake input. */
+export function isTouchThrottleBrake(rawRatio: number): boolean {
+  return Number.isFinite(rawRatio) && rawRatio < -0.05;
+}
+
 export function mapThrottleToTouchRatio(throttle: number): number {
   return clamp(throttle, 0, 1);
-}
-
-/** Pull distance below the throttle track bottom that reaches full wheel brake. */
-export const TOUCH_BRAKE_PULL_PX = 26;
-
-export interface TouchThrottleDrag {
-  ratio: number;
-  brake: number;
-}
-
-/**
- * Map a pointer Y on/below the throttle slider.
- * - Above/inside the track: ratio 0..1 (snap near top to 100% for WEP arming).
- * - Below the track bottom: throttle is exactly 0 and the surplus pull drives
- *   the wheel brake 0..1 (the knob stays parked at 0 and visually springs back).
- */
-export function mapTouchThrottleDrag(
-  clientY: number,
-  rectTop: number,
-  rectHeight: number,
-): TouchThrottleDrag {
-  const h = Math.max(1, rectHeight);
-  const raw = 1 - (clientY - rectTop) / h;
-  if (raw <= 0) {
-    return {
-      ratio: 0,
-      brake: clamp(-raw * h / TOUCH_BRAKE_PULL_PX, 0, 1),
-    };
-  }
-  let ratio = clamp(raw, 0, 1);
-  if (ratio > 0.95) ratio = 1;
-  return { ratio, brake: 0 };
 }
 
 /**
@@ -61,7 +34,6 @@ export class MobileControls {
   private readonly throttleTrack: HTMLElement;
   private readonly throttleFill: HTMLElement;
   private readonly throttleKnob: HTMLElement;
-  private readonly brakePad: HTMLElement;
   private readonly rollLBtn: HTMLElement;
   private readonly rollRBtn: HTMLElement;
   private readonly gearBtn: HTMLElement;
@@ -82,8 +54,6 @@ export class MobileControls {
   private fireLastY = 0;
 
   private thrPointerId: number | null = null;
-  private dragBrake = 0;
-  private brakePadHeld = false;
   /** Afterburner toggle: only engageable at 100% throttle (flame button). */
   private wepOn = false;
   private rollLActive = false;
@@ -105,20 +75,12 @@ export class MobileControls {
         <div class="touch-throttle-knob" id="touch-thr-knob"></div>
       </div>
 
-      <!-- Wheel-brake pad directly below the throttle (pull past 0 or hold) -->
-      <div class="touch-brake" id="touch-brake" role="button" aria-label="Wheel Brakes">
-        <svg viewBox="0 0 30 22" aria-hidden="true">
-          <circle cx="15" cy="10" r="7"/>
-          <path d="M9 10h12M15 3v14M4 19h22"/>
-        </svg>
-      </div>
-
-      <!-- WEP flame button directly above the throttle, stroke-style toy icon -->
+      <!-- WEP flame button aligned with the throttle rail -->
       <div class="touch-wep-btn" id="m-wep" role="button" aria-label="Afterburner (WEP)">
         <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2.5c.8 3.2-2.6 4.9-2.6 7.6a4.9 4.9 0 0 0 9.8 0c0-1.9-1-3.2-2-4.4-.4 1-1.1 1.6-2 1.9.3-1.8-.8-3.7-3.2-5.1z"/>
-          <path d="M12 12.5c.5 1.6-1.1 2.4-1.1 3.8a2.6 2.6 0 0 0 5.2 0c0-1.4-1.1-2.2-1.9-3.1-.3.8-.9 1.3-1.6 1.5.2-.8-.1-1.6-.6-2.2z"/>
-          <path d="M8 21.5c1.8.9 6.2.9 8 0"/>
+          <path d="M3 7.5h8.2l3.2 4.5-3.2 4.5H3z"/>
+          <path d="M14.4 9.2 21 5.8l-2.2 6.2 2.2 6.2-6.6-3.4"/>
+          <path d="M5.2 10h4.2M5.2 14h4.2" />
         </svg>
       </div>
 
@@ -172,7 +134,6 @@ export class MobileControls {
     this.throttleTrack = this.root.querySelector('#touch-throttle')!;
     this.throttleFill = this.root.querySelector('#touch-thr-fill')!;
     this.throttleKnob = this.root.querySelector('#touch-thr-knob')!;
-    this.brakePad = this.root.querySelector('#touch-brake')!;
     this.rollLBtn = this.root.querySelector('#m-roll-l')!;
     this.rollRBtn = this.root.querySelector('#m-roll-r')!;
     this.gearBtn = this.root.querySelector('#m-gear')!;
@@ -210,7 +171,6 @@ export class MobileControls {
       this.aimPad,
       this.fireBtn,
       this.throttleTrack,
-      this.brakePad,
       this.rollLBtn,
       this.rollRBtn,
       this.gearBtn,
@@ -274,23 +234,20 @@ export class MobileControls {
     this.fireBtn.addEventListener('pointerup', endFire);
     this.fireBtn.addEventListener('pointercancel', endFire);
 
-    // 3. Left vertical throttle bar + pull-below-zero wheel brake
-    const applyTouchBrake = () => {
-      this.input.touchBrake = this.brakePadHeld ? 1 : this.dragBrake;
-      const braking = this.input.touchBrake > 0.01;
-      this.brakePad.classList.toggle('active', braking || this.brakePadHeld);
-      this.throttleTrack.classList.toggle('is-braking', braking);
-    };
+    // 3. Left vertical throttle bar with 100% Stop Gate before WEP
     const updateThrottleFromY = (clientY: number) => {
       const rect = this.throttleTrack.getBoundingClientRect();
-      const { ratio, brake } = mapTouchThrottleDrag(clientY, rect.top, rect.height);
+      const rawRatio = 1 - (clientY - rect.top) / rect.height;
+      // The throttle rail has a small detent below 0%. Dragging past it
+      // engages the ordinary wheel brakes while rolling on the ground.
+      // No separate brake button exists; InputManager gates this by isOnGround.
+      this.input.touchThrottleBrake = isTouchThrottleBrake(rawRatio);
+      let ratio = clamp(rawRatio, 0, 1);
+      if (ratio > 0.95) ratio = 1; // snap near-top taps to full throttle so WEP arms reliably
       const thr = mapTouchRatioToThrottle(ratio);
       // Dragging below 100% kills the afterburner; the flame button owns WEP.
       if (thr < 1.0) this.wepOn = false;
-      this.dragBrake = brake;
-      // While braking below zero the throttle knob parks at 0 (spring-back).
-      this.input.throttle = this.wepOn && brake <= 0 ? 1.1 : thr;
-      applyTouchBrake();
+      this.input.throttle = this.wepOn ? 1.1 : thr;
     };
     this.throttleTrack.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -304,28 +261,17 @@ export class MobileControls {
       updateThrottleFromY(e.clientY);
     });
     const endThr = (e: PointerEvent) => {
-      if (e.pointerId !== this.thrPointerId) return;
-      this.thrPointerId = null;
-      this.dragBrake = 0;
-      applyTouchBrake();
+      if (e.pointerId === this.thrPointerId) {
+        this.thrPointerId = null;
+        this.input.touchThrottleBrake = false;
+      }
     };
     this.throttleTrack.addEventListener('pointerup', endThr);
     this.throttleTrack.addEventListener('pointercancel', endThr);
-
-    // 3a. Dedicated wheel-brake pad right under the throttle track.
-    this.brakePad.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      onFirstGesture();
-      this.brakePadHeld = true;
-      this.safeCapture(this.brakePad, e.pointerId);
-      applyTouchBrake();
+    this.throttleTrack.addEventListener('lostpointercapture', () => {
+      this.thrPointerId = null;
+      this.input.touchThrottleBrake = false;
     });
-    const endBrake = () => {
-      this.brakePadHeld = false;
-      applyTouchBrake();
-    };
-    this.brakePad.addEventListener('pointerup', endBrake);
-    this.brakePad.addEventListener('pointercancel', endBrake);
 
     // 3b. WEP flame button: tap toggles afterburner, only at 100% throttle.
     this.wepBtn.addEventListener('pointerdown', (e) => {
@@ -410,7 +356,10 @@ export class MobileControls {
 
   public sync(visible: boolean, throttle: number, gearDown = true, flapsStage = 0): void {
     this.root.classList.toggle('hidden', !visible);
-    if (!visible) return;
+    if (!visible) {
+      this.input.touchThrottleBrake = false;
+      return;
+    }
     const pct = mapThrottleToTouchRatio(throttle) * 100;
     this.throttleFill.style.height = `${pct}%`;
     this.throttleKnob.style.bottom = `calc(${pct}% - 8px)`;

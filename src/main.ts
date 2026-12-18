@@ -136,6 +136,7 @@ async function bootstrap(): Promise<void> {
     z: playerAf.maxZ - 150,
   });
   let spawnPos = spawnPosFor(spec);
+
   const createPlayerEntity = (s: AircraftSpec): AircraftEntity => {
     const template = templates.get(s.id);
     if (!template) throw new Error(`No template for aircraft ${s.id}`);
@@ -175,6 +176,18 @@ async function bootstrap(): Promise<void> {
   const shadowTargetTmp = new THREE.Vector3();
   const planePosTmp = new THREE.Vector3();
   let overviewCam: { x: number; y: number; z: number; noFog: boolean } | null = null;
+  let visualQaCameraOverride: {
+    position: THREE.Vector3;
+    target: THREE.Vector3;
+    up: THREE.Vector3;
+  } | null = null;
+  const applyVisualQaCameraOverride = (): void => {
+    if (!visualQaCameraOverride) return;
+    sceneMgr.camera.position.copy(visualQaCameraOverride.position);
+    sceneMgr.camera.up.copy(visualQaCameraOverride.up);
+    sceneMgr.camera.lookAt(visualQaCameraOverride.target);
+    sceneMgr.camera.updateMatrixWorld();
+  };
 
   let mode: 'title' | 'flight' | 'paused' = 'title';
   let flapsStage: FlapsStage = 0;
@@ -377,7 +390,6 @@ let playerSpawnGraceSec = 0;
     clearGroundPreview();
     sceneMgr.scene.remove(player.root);
     spec = next;
-    spawnPos = spawnPosFor(spec);
     player = createPlayerEntity(spec);
     sceneMgr.scene.add(player.root);
     cameraRig.setCockpitLayout(spec.cockpit);
@@ -731,6 +743,9 @@ let playerSpawnGraceSec = 0;
       horizon: sky.currentTheme.horizonColor ? '#' + sky.currentTheme.horizonColor.getHexString() : null,
       cloudImmersion: sky.cloudImmersion,
       exposure: sceneMgr.renderer.toneMappingExposure,
+      fogDensity: sceneMgr.scene.fog instanceof THREE.FogExp2 ? sceneMgr.scene.fog.density : 0,
+      fogColor: sceneMgr.scene.fog instanceof THREE.FogExp2 ? '#' + sceneMgr.scene.fog.color.getHexString() : null,
+      cameraFar: sceneMgr.camera.far,
       themeType: typeof sky.currentTheme,
       themeKeys: Object.keys(sky.currentTheme),
     }),
@@ -869,6 +884,53 @@ let playerSpawnGraceSec = 0;
       );
       player.handleDamageEvents(evs, debris);
       processDamageNotifications(evs, true);
+    },
+    setVisualQaCamera: (
+      position: [number, number, number] | null,
+      target?: [number, number, number],
+      up: [number, number, number] = [0, 1, 0],
+    ) => {
+      if (!position || !target) {
+        visualQaCameraOverride = null;
+        return;
+      }
+      visualQaCameraOverride = {
+        position: new THREE.Vector3(position[0], position[1], position[2]),
+        target: new THREE.Vector3(target[0], target[1], target[2]),
+        up: new THREE.Vector3(up[0], up[1], up[2]).normalize(),
+      };
+      applyVisualQaCameraOverride();
+    },
+    getVisualQaGeometry: () => {
+      const root = groundPreview.visible ? groundPreview : player.root;
+      root.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(root);
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      bounds.getCenter(center);
+      bounds.getSize(size);
+      let meshes = 0;
+      root.traverse((object) => {
+        if (object instanceof THREE.Mesh) meshes++;
+      });
+      const propeller = root.getObjectByName('propeller');
+      const propellerBlades = (propeller?.children ?? []).filter((child) =>
+        /^prop_blade_(?:-1|\d+)$/.test(child.name),
+      );
+      const visiblePropellerBlades = propellerBlades.filter((blade) => blade.visible);
+      return {
+        isGround: groundPreview.visible,
+        visible: root.visible,
+        center: { x: center.x, y: center.y, z: center.z },
+        size: { x: size.x, y: size.y, z: size.z },
+        min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
+        max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
+        yaw: root.rotation.y,
+        meshes,
+        propellerBladeCount: visiblePropellerBlades.length,
+        propellerBladeNames: visiblePropellerBlades.map((blade) => blade.name),
+        propellerBladeAngles: visiblePropellerBlades.map((blade) => Number(blade.rotation.z.toFixed(4))),
+      };
     },
     getAiDebug: () => aiFleet.flying.map((s) => ({
       id: s.entity.id,
@@ -1020,6 +1082,7 @@ let playerSpawnGraceSec = 0;
         onAircraftDown: () => {},
       });
       cameraRig.updateTitleOrbit(sceneMgr.camera, player.flight, frameDt, groundPreview.visible);
+      applyVisualQaCameraOverride();
       for (const s of aiFleet.flying) {
         if (s.respawnTimer > 0) continue;
         const d = v3Len(v3Sub(s.entity.flight.pos, sceneMgr.camera.position));
@@ -1613,6 +1676,7 @@ let playerSpawnGraceSec = 0;
           frameDt,
           queryGroundHeight,
         );
+        applyVisualQaCameraOverride();
       }
 
       sound.updateFlightAudio(
@@ -1696,9 +1760,18 @@ let playerSpawnGraceSec = 0;
       sceneMgr.camera.lookAt(overviewCam.x, 0, overviewCam.z);
       sceneMgr.camera.updateMatrixWorld();
       const prevFog = sceneMgr.scene.fog;
+      const prevFar = sceneMgr.camera.far;
+      // The low-quality preset uses a 10.5 km far plane for flight performance.
+      // A top-down survey camera can be 27 km above the island, so that plane
+      // clips the entire terrain and makes the map appear black. Expand it only
+      // for this one overview render and restore the gameplay value immediately.
+      sceneMgr.camera.far = Math.max(prevFar, 60000);
+      sceneMgr.camera.updateProjectionMatrix();
       if (overviewCam.noFog) sceneMgr.scene.fog = null;
       sceneMgr.render(water);
       if (overviewCam.noFog) sceneMgr.scene.fog = prevFog;
+      sceneMgr.camera.far = prevFar;
+      sceneMgr.camera.updateProjectionMatrix();
     } else {
       sceneMgr.render(water);
     }

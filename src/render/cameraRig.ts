@@ -792,10 +792,6 @@ export class CameraRig {
 
 
 
-      const lookHeight = lerp(0.65, 1.35, this.zoomBlend);
-
-
-
 
 
 
@@ -924,61 +920,11 @@ export class CameraRig {
 
 
 
-        const followBias = this.zoomBlend > 0.3 ? 0.32 : 0.20;
-
-
-
-        const targetFollowX = aimVec.x * (1 - followBias) + planeFwd.x * followBias;
-
-
-
-        const targetFollowY = aimVec.y * (1 - followBias) + planeFwd.y * followBias;
-
-
-
-        const targetFollowZ = aimVec.z * (1 - followBias) + planeFwd.z * followBias;
-
-
-
-        const tfLen = Math.hypot(targetFollowX, targetFollowY, targetFollowZ) || 1;
-
-
-
-        const alphaDir = 1 - Math.exp(-6.2 * dt);
-
-
-
-        this.camDir
-
-
-
-          .set(
-
-
-
-            lerp(this.camDir.x, targetFollowX / tfLen, alphaDir),
-
-
-
-            lerp(this.camDir.y, targetFollowY / tfLen, alphaDir),
-
-
-
-            lerp(this.camDir.z, targetFollowZ / tfLen, alphaDir),
-
-
-
-          )
-
-
-
-          .normalize();
-
-
-
-
-
-
+        // Keep the chase camera on the actual aircraft nose axis. Mouse aim is
+        // a separate HUD marker (reticle-cursor); mixing aimDir into this
+        // direction moved the aircraft-direction cross away from the nose.
+        const alphaDir = 1 - Math.exp(-10.5 * dt);
+        this.camDir.lerp(planeFwd, alphaDir).normalize();
 
         // Gram-Schmidt orthogonalize existing camUp cleanly during vertical loops
 
@@ -1108,7 +1054,10 @@ export class CameraRig {
 
 
 
-        this.tmpDesiredLook.copy(planePos).addScaledVector(this.camDir, 44).addScaledVector(this.camUp, lookHeight);
+        // Match the camera's vertical offset at its position and look target.
+        // This keeps its optical axis parallel to planeFwd, so the nose cross
+        // projects to screen centre instead of appearing below/aside the nose.
+        this.tmpDesiredLook.copy(planePos).addScaledVector(this.camDir, 44).addScaledVector(this.camUp, height);
 
 
 

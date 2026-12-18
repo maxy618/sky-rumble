@@ -70,6 +70,34 @@ describe('Camera Horizon Recovery, Free-Look (C) & Hood View', () => {
     expect(viewDir.x).toBeGreaterThan(0.25);
   });
 
+  it('keeps the aircraft nose reticle aligned while the mouse aim marker moves independently', () => {
+    const rig = new CameraRig();
+    const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.4, 18000);
+    const flight = createFlightState('player', { x: 0, y: 450, z: 0 }, 0, 95, false);
+    flight.quat = qFromYawPitchRoll(0, 0.03, 0);
+    rig.resetToFlight(flight);
+
+    const aimAngle = 38 * Math.PI / 180;
+    const aimDir = { x: Math.sin(aimAngle), y: 0.02, z: -Math.cos(aimAngle) };
+    const aimUp = { x: 0, y: 1, z: 0 };
+    for (let i = 0; i < 180; i++) {
+      rig.updateFlight(camera, flight, aimDir, aimUp, false, 0, 0, false, 1, 1 / 60);
+    }
+
+    camera.updateMatrixWorld(true);
+    const planeForward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+      new THREE.Quaternion(flight.quat.x, flight.quat.y, flight.quat.z, flight.quat.w),
+    ).normalize();
+    const cameraForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    expect(cameraForward.dot(planeForward)).toBeGreaterThan(0.995);
+
+    const noseAimPoint = new THREE.Vector3(flight.pos.x, flight.pos.y, flight.pos.z)
+      .addScaledVector(planeForward, 800)
+      .project(camera);
+    expect(Math.abs(noseAimPoint.x)).toBeLessThan(0.015);
+    expect(Math.abs(noseAimPoint.y)).toBeLessThan(0.015);
+  });
+
   it('tracks left/right aim smoothly in first-person hood view so turning stays visible', () => {
     const rig = new CameraRig();
     rig.mode = 'hood';

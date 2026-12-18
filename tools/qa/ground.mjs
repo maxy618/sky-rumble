@@ -38,11 +38,17 @@ const waitReady = async (page) => {
 };
 
 // ---- Desktop 1600×900 ------------------------------------------------------
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+const page = await browser.newPage({ viewport: { width: 1024, height: 576 }, deviceScaleFactor: 1 });
 const logs = attachLogs(page);
+await page.addInitScript(() => {
+  localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
+    timeOfDay: 'day', customHour: 12, weather: 'clear', quality: 'low',
+    showFps: false, touchMode: 'off',
+  }));
+});
 const shot = async (target, name) => {
   const file = path.join(outDir, `${name}.png`);
-  await target.screenshot({ path: file });
+  await target.screenshot({ path: file, timeout: 60000, animations: 'disabled' });
   console.log('shot', file);
 };
 
@@ -65,8 +71,13 @@ for (const [id, name] of [
   ['gaz_aaa_4m', '05-ground-gaz-aaa'],
 ]) {
   await page.click(`#hangar-cards [data-ground="${id}"]`);
-  await page.waitForTimeout(900);
-  await shot(page, name);
+  await page.waitForTimeout(500);
+  await shot(page, name + '-orbit-front');
+  // Three clean samples ~120° apart cover front, side/rear obliques and rear.
+  for (let quarter = 2; quarter <= 3; quarter++) {
+    await page.waitForTimeout(9500);
+    await shot(page, name + (quarter === 2 ? '-orbit-side' : '-orbit-rear'));
+  }
   console.log(id, JSON.stringify(await page.evaluate(() => window.__SKY_RUMBLE__.getGroundPreview())));
 }
 console.log('subtitle', JSON.stringify(await page.locator('#plane-subtitle').textContent()));
@@ -87,6 +98,12 @@ const mobile = await browser.newPage({
 });
 await mobile.addInitScript(() => {
   Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 });
+});
+await mobile.addInitScript(() => {
+  localStorage.setItem('sky_rumble_settings_v4', JSON.stringify({
+    timeOfDay: 'day', customHour: 12, weather: 'clear', quality: 'low',
+    showFps: false, touchMode: 'on',
+  }));
 });
 const mobileLogs = attachLogs(mobile);
 await mobile.goto(url, { waitUntil: 'load', timeout: 180000 });

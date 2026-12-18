@@ -1,0 +1,104 @@
+name: Visual QA screenshots
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-qa-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  visual-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install browser automation
+        run: |
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Start preview server
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > /tmp/sky-rumble-preview.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4173/ > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/sky-rumble-preview.log
+          exit 1
+
+      # Aircraft geometry is the highest-priority visual audit. Capture it
+      # before the expensive full-map survey so a slow overview cannot skip it.
+      - name: Capture every aircraft and ground model from all sides and distances
+        run: node tools/qa/model-visuals.mjs screenshots/visual-audit/models
+        timeout-minutes: 15
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload all model photos and orbit videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-all-model-photos-and-videos
+          path: screenshots/visual-audit/models
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Capture daylight, night and weather visibility
+        run: node tools/qa/atmosphere-visuals.mjs screenshots/visual-audit/atmosphere
+        timeout-minutes: 6
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload atmosphere photos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-atmosphere-photos
+          path: screenshots/visual-audit/atmosphere
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Capture mobile HUD and touch layout
+        run: node tools/qa/mobile.mjs screenshots/visual-audit/mobile
+        timeout-minutes: 4
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload mobile evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-mobile-visual
+          path: screenshots/visual-audit/mobile
+          if-no-files-found: warn
+          retention-days: 14
+
+      # World survey is last and bounded. A stalled overview must not prevent
+      # aircraft/ground/mobile evidence from being uploaded.
+      - name: Capture world, roads, bridges and lighting
+        continue-on-error: true
+        run: node tools/qa/capture.mjs screenshots/visual-audit/world tools/qa/world_visual_shots.json
+        timeout-minutes: 8
+        env:
+          QA_URL: http://127.0.0.1:4173/
+
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-rumble-visual-audit
+          path: screenshots/visual-audit
+          if-no-files-found: warn
+          retention-days: 14

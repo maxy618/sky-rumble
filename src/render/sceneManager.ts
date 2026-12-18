@@ -87,7 +87,7 @@ export class SceneManager {
     this.renderer.shadowMap.needsUpdate = true;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x9bd2f7, 0.00013);
+    this.scene.fog = new THREE.FogExp2(0x9bd2f7, 0.00008);
 
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.4, 22000);
 
@@ -191,7 +191,7 @@ export class SceneManager {
     this.sunLight.shadow.camera.bottom = -shadowHalf;
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
-    this.camera.far = quality === 'high' ? 22000 : quality === 'medium' ? 14500 : 10500;
+    this.camera.far = quality === 'high' ? 30000 : quality === 'medium' ? 23000 : 16000;
     this.camera.updateProjectionMatrix();
 
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -265,7 +265,7 @@ export class SceneManager {
     // Exposure follows the day/night cycle with a wide mood range: bright by
     // day, deep and dark at night (moonlit ≠ dim day), plus a gloomy dim
     // under heavy overcast. Lightning flashes spike it back up briefly.
-    const nightDim = 1.15 - theme.nightFactor * 0.55;
+    const nightDim = 1.15 - theme.nightFactor * 0.35;
     const overcastDim = 1 - overcast * 0.15;
     this.renderer.toneMappingExposure = nightDim * overcastDim + lightningFlash * 0.25;
   }
