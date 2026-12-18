@@ -1,6 +1,13 @@
 # STATE — Sky Rumble v0.6.0 Rank I USSR combined arms + v0.7.0 ground vehicles
 
-Last updated: 2026-12-17 08:56
+Last updated: 2026-12-18 14:20
+
+## Permanent protocol (read first)
+- Work ledger: `TODO.md` (detailed, compaction-proof). Acceptance gates: `QA-GATES.md`.
+  Every-chat protocol: `AGENTS.md`. Dashboard/validator: `node tools/todo.mjs [--check]`.
+- Done = evidence (command+exit, log, screenshot the agent actually looked at, real tool reply).
+- Current cycle: **v0.7.1 audit/bugfix** (live-site bugs, facts, cockpits, weapon selector, city, AI takeoff)
+  followed by **v0.8.0 playable ground vehicles** (capture points, ballistics, WT penetration marker).
 
 ## Assumptions
 - Assumed: every uncommitted file in the repo is ours; v0.6.0 shipped in its own commit/tag (`6ef578d`),
